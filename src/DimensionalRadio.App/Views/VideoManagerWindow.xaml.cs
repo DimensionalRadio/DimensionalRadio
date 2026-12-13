@@ -4,7 +4,6 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core;
@@ -52,6 +51,7 @@ public sealed partial class VideoItemVm : ObservableObject
     [ObservableProperty] private ImageSource? _thumbnail;
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private string _actionStatus = string.Empty;
+    [ObservableProperty] private bool _isDesktop;
 
     public string SizeText => StorageCategoryVm.FormatBytes(Bytes);
     public string MetaText => string.IsNullOrEmpty(Resolution)
@@ -59,11 +59,13 @@ public sealed partial class VideoItemVm : ObservableObject
         : $"· {Resolution} · {ModifiedLocal:yyyy-MM-dd HH:mm}";
     public bool CanOperate => !IsBusy;
     public bool HasActionStatus => !string.IsNullOrWhiteSpace(ActionStatus);
+    public string DesktopText => IsDesktop ? "退出桌面" : "设为桌面";
 
     partial void OnBytesChanged(long value) => OnPropertyChanged(nameof(SizeText));
     partial void OnResolutionChanged(string value) => OnPropertyChanged(nameof(MetaText));
     partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanOperate));
     partial void OnActionStatusChanged(string value) => OnPropertyChanged(nameof(HasActionStatus));
+    partial void OnIsDesktopChanged(bool value) => OnPropertyChanged(nameof(DesktopText));
 
     private static Brush FreezeBrush(string hex)
     {
@@ -75,8 +77,6 @@ public sealed partial class VideoItemVm : ObservableObject
 
 public partial class VideoManagerWindow : Window
 {
-    private static readonly string[] VideoExtensions = [".mp4", ".flv", ".mkv", ".webm", ".mov"];
-
     private readonly RadioRuntime _runtime;
     private readonly PluginHost _host;
     private readonly ObservableCollection<VideoItemVm> _items = [];
@@ -126,7 +126,8 @@ public partial class VideoManagerWindow : Window
             _runtime.Settings.VideoDirectory,
             _runtime.Library.BoundResourcePaths(),
             _runtime.Library.ReadResourceUsage(),
-            TimeSpan.Zero));
+            TimeSpan.Zero,
+            _runtime.Settings.DefaultScenePath));
 
         if (deleted > 0)
         {
@@ -147,7 +148,7 @@ public partial class VideoManagerWindow : Window
 
         if (!MpvLibrary.IsAvailable())
         {
-            ShowBanner("视频引擎未安装，无法预览（请先在插件中心安装 libmpv）");
+            ShowBanner("视频引擎未安装，无法预览（请先在扩展中心安装 libmpv）");
             return;
         }
 
@@ -181,7 +182,7 @@ public partial class VideoManagerWindow : Window
         var providers = _host.Loaded.OfType<IVideoPanelPlugin>().ToList();
         if (providers.Count == 0)
         {
-            ShowBanner("未加载视频源插件，请先在插件中心安装哔哩哔哩视频源");
+            ShowBanner("未加载视频源插件，请先在扩展中心安装哔哩哔哩视频源");
             return;
         }
 
@@ -270,94 +271,11 @@ public partial class VideoManagerWindow : Window
         UpdateSummary();
 
         // 在后台 STA 线程逐条拉取 Windows 资源管理器原生缩略图与视频分辨率，不阻塞 UI。
-        StartShellMetadataWorker(list, _cts.Token);
+        VideoDirectoryScanner.LoadMetadata(list, Dispatcher, _cts.Token);
     }
 
-    private List<VideoItemVm> ScanVideos()
-    {
-        var dir = _runtime.Settings.VideoDirectory;
-        if (!Directory.Exists(dir)) return [];
-
-        var providers = _host.Loaded.OfType<IVideoPanelPlugin>().ToList();
-        var works = _runtime.Library.GetWorks().ToDictionary(w => w.Id, w => w.Name);
-        var scenes = _runtime.Library.GetScenes();
-
-        var sceneMap = new Dictionary<string, (List<string> Names, int? FirstSceneId)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var scene in scenes)
-        {
-            if (string.IsNullOrWhiteSpace(scene.ResourcePath)) continue;
-            string full;
-            try { full = Path.GetFullPath(scene.ResourcePath); }
-            catch { continue; }
-
-            var workName = works.TryGetValue(scene.WorkId, out var name) ? name : "未归类";
-            var label = $"{workName} / {scene.Name}";
-            if (!sceneMap.TryGetValue(full, out var entry))
-            {
-                entry = ([], scene.Id);
-                sceneMap[full] = entry;
-            }
-            entry.Names.Add(label);
-        }
-
-        var result = new List<VideoItemVm>();
-        foreach (var file in Directory.EnumerateFiles(dir))
-        {
-            if (!VideoExtensions.Contains(Path.GetExtension(file).ToLowerInvariant())) continue;
-
-            try
-            {
-                var info = new FileInfo(file);
-                var full = Path.GetFullPath(file);
-                sceneMap.TryGetValue(full, out var bound);
-                var canRedownload = providers.Any(p => p.CanRedownload(full));
-                result.Add(new VideoItemVm(full, info.Length, info.LastWriteTime,
-                    bound.Names ?? [], bound.FirstSceneId, canRedownload));
-            }
-            catch
-            {
-                // 跳过无法读取的文件。
-            }
-        }
-
-        result.Sort((a, b) => b.Bytes.CompareTo(a.Bytes));
-        return result;
-    }
-
-    private void StartShellMetadataWorker(List<VideoItemVm> items, CancellationToken token)
-    {
-        var thread = new Thread(() =>
-        {
-            foreach (var item in items)
-            {
-                if (token.IsCancellationRequested) return;
-
-                ImageSource? thumb = null;
-                if (item.FirstSceneId is { } sceneId)
-                {
-                    var sceneThumb = Path.Combine(AppPaths.ThumbnailDirectory, $"scene-{sceneId}.jpg");
-                    if (File.Exists(sceneThumb)) thumb = LoadBitmap(sceneThumb);
-                }
-
-                thumb ??= ShellVideoInfo.TryGetThumbnail(item.FullPath);
-                var resolution = ShellVideoInfo.TryGetResolution(item.FullPath);
-
-                if (token.IsCancellationRequested) return;
-                if (thumb is null && string.IsNullOrEmpty(resolution)) continue;
-
-                Dispatcher.BeginInvoke(() =>
-                {
-                    if (thumb is not null) item.Thumbnail = thumb;
-                    if (!string.IsNullOrEmpty(resolution)) item.Resolution = resolution;
-                });
-            }
-        })
-        {
-            IsBackground = true
-        };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-    }
+    private List<VideoItemVm> ScanVideos() =>
+        VideoDirectoryScanner.Scan(_runtime, _host.Loaded.OfType<IVideoPanelPlugin>().ToList());
 
     private static Task<T> RunOnStaAsync<T>(Func<T> func)
     {
@@ -402,25 +320,5 @@ public partial class VideoManagerWindow : Window
         var item = new MenuItem { Header = header };
         item.Click += (_, _) => click();
         return item;
-    }
-
-    private static BitmapImage? LoadBitmap(string path)
-    {
-        try
-        {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            bmp.DecodePixelWidth = 240;
-            bmp.UriSource = new Uri(path);
-            bmp.EndInit();
-            bmp.Freeze();
-            return bmp;
-        }
-        catch
-        {
-            return null;
-        }
     }
 }

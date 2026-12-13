@@ -21,18 +21,18 @@
                     HorizontalAlignment="Left" VerticalAlignment="Bottom"
                     Margin="258,0,0,-7" IsHitTestVisible="False">
             <Polygon Points="6,0 0,5 6,10" Fill="#EB181D2B" VerticalAlignment="Center" Margin="0,0,-1,0" />
-            <Border Padding="11,5" CornerRadius="10"
+            <Border Padding="11,5" CornerRadius="{StaticResource R10}"
                     Background="#EB181D2B" BorderBrush="#44FFFFFF" BorderThickness="1">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.4" Color="#000000" />
                 </Border.Effect>
-                <TextBlock Text="进度不准？这里来调整哦！" FontSize="12" FontWeight="Medium" Foreground="#F4F7FF" />
+                <TextBlock Text="进度不准？这里来调整哦！" FontSize="{StaticResource Fs12}" FontWeight="Medium" Foreground="#F4F7FF" />
             </Border>
         </StackPanel>
 
         <Border x:Name="Shell" Width="52" Height="14"
                 HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                CornerRadius="7"
+                CornerRadius="{StaticResource R7}"
                 Background="#EB131722"
                 BorderBrush="#38FFFFFF"
                 BorderThickness="1"
@@ -40,7 +40,7 @@
 
             <Grid>
                 <!-- 收起态：与桌面歌词横条一致的极简发光胶囊杠 -->
-                <Border x:Name="IdlePill" Width="22" Height="3" CornerRadius="1.5"
+                <Border x:Name="IdlePill" Width="22" Height="3" CornerRadius="{StaticResource R1_5}"
                         HorizontalAlignment="Center" VerticalAlignment="Center"
                         Background="#B8FFFFFF" />
 
@@ -57,17 +57,17 @@
                     <!-- 顶行：身份标识 + 壁纸时间 + 同步状态胶囊 -->
                     <Grid Grid.Row="0">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="11.5"
+                            <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs11_5}"
                                        Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
-                            <TextBlock Text="壁纸进度" FontSize="11.5" FontWeight="SemiBold"
+                            <TextBlock Text="壁纸进度" FontSize="{StaticResource Fs11_5}" FontWeight="SemiBold"
                                        Foreground="#D8FFFFFF" Margin="6,0,0,0" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TimeText" Text="--:-- / --:--" FontSize="11.5"
+                            <TextBlock x:Name="TimeText" Text="--:-- / --:--" FontSize="{StaticResource Fs11_5}"
                                        Foreground="#99FFFFFF" Margin="10,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
 
                         <Border x:Name="OffsetBadge" HorizontalAlignment="Right" VerticalAlignment="Center"
                                 CornerRadius="9" Padding="9,2" Background="#16FFFFFF">
-                            <TextBlock x:Name="OffsetText" Text="自动同步" FontSize="10.5"
+                            <TextBlock x:Name="OffsetText" Text="自动同步" FontSize="{StaticResource Fs10_5}"
                                        Foreground="#B8FFFFFF" />
                         </Border>
                     </Grid>
@@ -82,13 +82,13 @@
                     <Grid Grid.Row="2" Margin="0,8,0,0">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
                             <Button Content="−0.5s" Style="{StaticResource GhostButton}" Padding="10,3"
-                                    FontSize="11.5" Click="RewindClicked" />
+                                    FontSize="{StaticResource Fs11_5}" Click="RewindClicked" />
                             <Button Content="+0.5s" Style="{StaticResource GhostButton}" Padding="10,3"
-                                    FontSize="11.5" Margin="6,0,0,0" Click="ForwardClicked" />
+                                    FontSize="{StaticResource Fs11_5}" Margin="6,0,0,0" Click="ForwardClicked" />
                         </StackPanel>
 
                         <Button x:Name="ResetButton" Content="恢复自动" Style="{StaticResource GhostButton}"
-                                HorizontalAlignment="Right" Padding="10,3" FontSize="11.5"
+                                HorizontalAlignment="Right" Padding="10,3" FontSize="{StaticResource Fs11_5}"
                                 Visibility="Collapsed" Click="ResetClicked" />
                     </Grid>
                 </Grid>

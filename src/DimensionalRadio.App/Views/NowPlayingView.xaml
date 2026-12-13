@@ -9,7 +9,7 @@
         <!-- 有封面高斯模糊时底板降到 42% 呈通透毛玻璃，无封面时恢复实底；文字独立在上层不受透明度影响 -->
         <Style x:Key="GlassCardBackdrop" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
-            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="CornerRadius" Value="{StaticResource R14}" />
             <Setter Property="Opacity" Value="1" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding HasCover}" Value="True">
@@ -20,7 +20,7 @@
 
         <Style x:Key="GlassPillBackdrop" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
-            <Setter Property="CornerRadius" Value="11" />
+            <Setter Property="CornerRadius" Value="{StaticResource R11}" />
             <Setter Property="Opacity" Value="1" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding HasCover}" Value="True">
@@ -30,7 +30,7 @@
         </Style>
 
         <Style x:Key="GlassCardShell" TargetType="Border">
-            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="CornerRadius" Value="{StaticResource R14}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Background" Value="Transparent" />
@@ -58,7 +58,7 @@
 
         <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
                       HorizontalContentAlignment="Stretch">
-            <Grid Margin="44,95,40,36" VerticalAlignment="Top">
+            <Grid Margin="44,95,40,36" VerticalAlignment="Top" MaxWidth="1140" HorizontalAlignment="Center">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="336" />
                     <ColumnDefinition Width="36" />
@@ -70,7 +70,7 @@
                     <!-- 320×320 圆角专辑封面 -->
                     <Grid Width="320" Height="320" HorizontalAlignment="Left">
                         <!-- 无封面时的黑胶唱片占位 -->
-                        <Border CornerRadius="18" Background="{DynamicResource PanelBrush}"
+                        <Border CornerRadius="{StaticResource R18}" Background="{DynamicResource PanelBrush}"
                                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
                             <Grid>
                                 <Ellipse Width="176" Height="176" Stroke="{DynamicResource BorderBrush}"
@@ -78,7 +78,7 @@
                                 <Ellipse Width="120" Height="120" Stroke="{DynamicResource BorderBrush}"
                                          StrokeThickness="1" Opacity="0.45" />
                                 <Ellipse Width="54" Height="54" Fill="{DynamicResource PanelAltBrush}" />
-                                <TextBlock Text="♪" FontSize="24" Foreground="{DynamicResource MutedBrush}"
+                                <TextBlock Text="♪" FontSize="{StaticResource Fs24}" Foreground="{DynamicResource MutedBrush}"
                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
@@ -93,6 +93,15 @@
                                 <ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" />
                             </Rectangle.Fill>
                         </Rectangle>
+
+                        <!-- 已换成高清封面：右上角一个小角标，和画质对比的标签同一套观感。 -->
+                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
+                                Background="#A5101218" BorderBrush="#41FFFFFF" BorderThickness="1"
+                                CornerRadius="{StaticResource R7}" Padding="9,3" Cursor="Hand"
+                                MouseLeftButtonUp="OnCoverBadgeClick"
+                                Visibility="{Binding CoverEnhanced, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="高清" Foreground="White" FontSize="{StaticResource Fs11_5}" FontWeight="SemiBold" />
+                        </Border>
                     </Grid>
 
                     <!-- 进度条与时间 -->
@@ -101,9 +110,9 @@
                         <ProgressBar Style="{StaticResource ThinProgress}" Height="4"
                                      Value="{Binding Progress.Fraction}" />
                         <Grid Margin="0,8,0,0">
-                            <TextBlock Text="{Binding Progress.PositionText}" FontSize="11.5"
+                            <TextBlock Text="{Binding Progress.PositionText}" FontSize="{StaticResource Fs11_5}"
                                        Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Left" />
-                            <TextBlock Text="{Binding Progress.DurationText}" FontSize="11.5"
+                            <TextBlock Text="{Binding Progress.DurationText}" FontSize="{StaticResource Fs11_5}"
                                        Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Right" />
                         </Grid>
                     </StackPanel>
@@ -144,9 +153,9 @@
                                                         <BeginStoryboard>
                                                             <Storyboard>
                                                                 <DoubleAnimation Storyboard.TargetName="DiscScale" Storyboard.TargetProperty="ScaleX"
-                                                                                 To="0.93" Duration="0:0:0.08" />
+                                                                                 To="0.93" Duration="{StaticResource Dur80}" />
                                                                 <DoubleAnimation Storyboard.TargetName="DiscScale" Storyboard.TargetProperty="ScaleY"
-                                                                                 To="0.93" Duration="0:0:0.08" />
+                                                                                 To="0.93" Duration="{StaticResource Dur80}" />
                                                             </Storyboard>
                                                         </BeginStoryboard>
                                                     </Trigger.EnterActions>
@@ -154,13 +163,13 @@
                                                         <BeginStoryboard>
                                                             <Storyboard>
                                                                 <DoubleAnimation Storyboard.TargetName="DiscScale" Storyboard.TargetProperty="ScaleX"
-                                                                                 To="1" Duration="0:0:0.15">
+                                                                                 To="1" Duration="{StaticResource Dur150}">
                                                                     <DoubleAnimation.EasingFunction>
                                                                         <CubicEase EasingMode="EaseOut" />
                                                                     </DoubleAnimation.EasingFunction>
                                                                 </DoubleAnimation>
                                                                 <DoubleAnimation Storyboard.TargetName="DiscScale" Storyboard.TargetProperty="ScaleY"
-                                                                                 To="1" Duration="0:0:0.15">
+                                                                                 To="1" Duration="{StaticResource Dur150}">
                                                                     <DoubleAnimation.EasingFunction>
                                                                         <CubicEase EasingMode="EaseOut" />
                                                                     </DoubleAnimation.EasingFunction>
@@ -205,9 +214,9 @@
                     <Grid Width="320" Height="52" HorizontalAlignment="Left" Margin="0,20,0,0">
                         <StackPanel VerticalAlignment="Center"
                                     Visibility="{Binding HasLyricLine, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock Text="{Binding LyricLine1}" FontSize="14.5" FontWeight="SemiBold"
+                            <TextBlock Text="{Binding LyricLine1}" FontSize="{StaticResource Fs14_5}" FontWeight="SemiBold"
                                        TextAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding LyricLine2}" FontSize="12"
+                            <TextBlock Text="{Binding LyricLine2}" FontSize="{StaticResource Fs12}"
                                        Foreground="{DynamicResource MutedBrush}"
                                        TextAlignment="Center" TextTrimming="CharacterEllipsis"
                                        Margin="0,5,0,0"
@@ -221,31 +230,31 @@
                     <!-- 顶部状态胶囊行 -->
                     <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
                         <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="11" Padding="10,4">
-                            <TextBlock Text="{Binding PlaybackText}" FontSize="11.5" FontWeight="SemiBold"
+                            <TextBlock Text="{Binding PlaybackText}" FontSize="{StaticResource Fs11_5}" FontWeight="SemiBold"
                                        Foreground="{DynamicResource AccentBrush}" />
                         </Border>
                         <Grid Margin="8,0,0,0">
                             <Border Style="{StaticResource GlassPillBackdrop}" />
-                            <TextBlock Text="{Binding SourceName}" FontSize="11.5" Padding="10,4"
+                            <TextBlock Text="{Binding SourceName}" FontSize="{StaticResource Fs11_5}" Padding="10,4"
                                        Foreground="{DynamicResource MutedBrush}" />
                         </Grid>
                         <Grid Margin="8,0,0,0">
                             <Border Style="{StaticResource GlassPillBackdrop}" />
                             <StackPanel Orientation="Horizontal" Margin="10,4">
-                                <TextBlock Text="{Binding MatchText}" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
-                                <TextBlock Text=" · " FontSize="11.5" Foreground="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="{Binding ConfidenceText}" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" />
+                                <TextBlock Text="{Binding MatchText}" FontSize="{StaticResource Fs11_5}" Foreground="{DynamicResource MutedBrush}" />
+                                <TextBlock Text=" · " FontSize="{StaticResource Fs11_5}" Foreground="{DynamicResource BorderBrush}" />
+                                <TextBlock Text="{Binding ConfidenceText}" FontSize="{StaticResource Fs11_5}" Foreground="{DynamicResource AccentBrush}" />
                             </StackPanel>
                         </Grid>
                     </StackPanel>
 
                     <!-- 大号曲名 + 歌手 + 专辑 -->
-                    <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="30" FontWeight="Bold" Margin="0,16,0,0"
+                    <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="{StaticResource Fs30}" FontWeight="Bold" Margin="0,16,0,0"
                                TextWrapping="Wrap" MaxHeight="84" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Artist}" FontSize="16" FontWeight="SemiBold"
+                    <TextBlock Text="{Binding Artist}" FontSize="{StaticResource Fs16}" FontWeight="SemiBold"
                                Foreground="{DynamicResource AccentBrush}" Margin="0,8,0,0"
                                TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Album}" FontSize="13" Foreground="{DynamicResource MutedBrush}"
+                    <TextBlock Text="{Binding Album}" FontSize="{StaticResource Fs13}" Foreground="{DynamicResource MutedBrush}"
                                Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
 
                     <!-- 作品与场景 Bento 双小卡 -->
@@ -264,15 +273,15 @@
                                     <Grid>
                                         <TextBlock Text="所属作品" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
                                         <Button HorizontalAlignment="Right" Style="{StaticResource GhostButton}"
-                                                Padding="10,3" FontSize="11.5" Content="查看"
+                                                Padding="10,3" FontSize="{StaticResource Fs11_5}" Content="查看"
                                                 Visibility="{Binding HasMatchedWork, Converter={StaticResource BoolToVisibility}}"
                                                 Command="{Binding OpenLibraryCommand}" />
                                     </Grid>
-                                    <TextBlock Text="{Binding WorkName}" FontSize="15" FontWeight="SemiBold"
+                                    <TextBlock Text="{Binding WorkName}" FontSize="{StaticResource Fs15}" FontWeight="SemiBold"
                                                Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
                                     <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Opacity="0.45" Margin="0,12,0,10" />
                                     <TextBlock Text="当前场景" Style="{StaticResource SectionTitle}" />
-                                    <TextBlock Text="{Binding SceneName}" FontSize="13" Margin="0,5,0,0"
+                                    <TextBlock Text="{Binding SceneName}" FontSize="{StaticResource Fs13}" Margin="0,5,0,0"
                                                Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                             </Grid>
@@ -284,7 +293,7 @@
                                 <Border Style="{StaticResource GlassCardBackdrop}" />
                                 <StackPanel Margin="18,16">
                                     <TextBlock Text="自动推荐" Style="{StaticResource SectionTitle}" />
-                                    <TextBlock Text="{Binding SuggestedScene}" FontSize="15" FontWeight="SemiBold"
+                                    <TextBlock Text="{Binding SuggestedScene}" FontSize="{StaticResource Fs15}" FontWeight="SemiBold"
                                                Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
                                     <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Opacity="0.45" Margin="0,12,0,10" />
                                     <TextBlock Text="匹配说明" Style="{StaticResource SectionTitle}" />
@@ -305,7 +314,7 @@
                                     <Button Style="{StaticResource PrimaryButton}" Padding="16,9" Margin="0,0,10,10"
                                             Command="{Binding AssignLocalWallpaperCommand}">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE8B9;" FontFamily="Segoe MDL2 Assets" FontSize="13"
+                                            <TextBlock Text="&#xE8B9;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
                                                        VerticalAlignment="Center" Margin="0,0,7,0" />
                                             <TextBlock Text="本地壁纸" VerticalAlignment="Center" />
                                         </StackPanel>
@@ -313,7 +322,7 @@
                                     <Button Style="{StaticResource GhostButton}" Padding="16,9" Margin="0,0,10,10"
                                             Command="{Binding AssignBiliWallpaperCommand}">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="13"
+                                            <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
                                                        VerticalAlignment="Center" Margin="0,0,7,0"
                                                        Foreground="{DynamicResource AccentBrush}" />
                                             <TextBlock Text="从视频源选片" VerticalAlignment="Center" />
@@ -322,7 +331,7 @@
                                     <Button Style="{StaticResource GhostButton}" Padding="16,9" Margin="0,0,10,10"
                                             Command="{Binding AutoMatchLyricsCommand}">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="13"
+                                            <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
                                                        VerticalAlignment="Center" Margin="0,0,7,0"
                                                        Foreground="{DynamicResource AccentBrush}" />
                                             <TextBlock Text="自动匹配歌词" VerticalAlignment="Center" />
@@ -332,7 +341,7 @@
                                             Command="{Binding ImportSubtitleCommand}"
                                             Visibility="{Binding HasLyricsImporter, Converter={StaticResource BoolToVisibility}}">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xED1E;" FontFamily="Segoe MDL2 Assets" FontSize="13"
+                                            <TextBlock Text="&#xED1E;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
                                                        VerticalAlignment="Center" Margin="0,0,7,0"
                                                        Foreground="{DynamicResource AccentBrush}" />
                                             <TextBlock Text="导入字幕" VerticalAlignment="Center" />
@@ -350,21 +359,21 @@
                                     <TextBlock Text="手动指定作品与场景" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
                                     <Border Grid.Column="1" Background="{DynamicResource PanelAltBrush}"
                                             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                                            CornerRadius="10" Padding="9,4" Width="196">
+                                            CornerRadius="{StaticResource R10}" Padding="9,4" Width="196">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="11.5"
+                                            <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs11_5}"
                                                        Foreground="{DynamicResource MutedBrush}"
                                                        VerticalAlignment="Center" Margin="0,0,7,0" />
                                             <TextBox Grid.Column="1" Text="{Binding WorkSearchQuery, UpdateSourceTrigger=PropertyChanged}"
                                                      Background="Transparent" BorderThickness="0"
                                                      Foreground="{DynamicResource TextBrush}"
                                                      CaretBrush="{DynamicResource AccentBrush}"
-                                                     FontSize="12" VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="1" Text="筛选作品…" FontSize="12"
+                                                     FontSize="{StaticResource Fs12}" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="筛选作品…" FontSize="{StaticResource Fs12}"
                                                        Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False"
                                                        VerticalAlignment="Center">
                                                 <TextBlock.Style>

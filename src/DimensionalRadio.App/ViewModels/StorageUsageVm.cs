@@ -97,6 +97,10 @@ public static class StorageAnalyzer
             .Select(Path.GetFullPath)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        // 默认场景没有作品绑定，也算在用，别在空间管理里显示成可清理。
+        if (!string.IsNullOrWhiteSpace(runtime.Settings.DefaultScenePath))
+            boundPaths.Add(Path.GetFullPath(runtime.Settings.DefaultScenePath));
+
         // 0. 主程序本体（安装目录，排除刚好嵌套在数据目录内的极端情况）
         var appDir = AppContext.BaseDirectory;
         var appBytes = !AppPaths.IsInside(AppPaths.Root, appDir) ? DirectorySize(appDir) : 0;
@@ -179,7 +183,7 @@ public static class StorageAnalyzer
         {
             new(CategoryApp, "主程序", "次元电台程序本体与运行库", "#818CF8", appBytes, 0, false, string.Empty),
             new(CategoryVideos, "下载视频", videoDesc, "#38BDF8", videoTotal, videoUnused, videoCount > 0, "管理视频"),
-            new(CategoryRuntime, "组件与插件", "libmpv、插件与配色包", "#A78BFA", runtimeBytes, 0, true, "插件中心"),
+            new(CategoryRuntime, "组件与插件", "libmpv、插件与配色包", "#A78BFA", runtimeBytes, 0, true, "扩展中心"),
             new(CategoryCache, "预览缓存", cacheDesc, "#34D399", cacheBytes, cacheBytes, cacheBytes > 0, "清理缓存"),
             new(CategoryLogs, "运行日志", logDesc, "#FBBF24", logBytes, logBytes, logBytes > 0, "清理日志"),
             new(CategoryData, "曲库与配置", "曲库数据库、设置与插件状态", "#F472B6", dataBytes, 0, false, string.Empty)
@@ -224,7 +228,7 @@ public static class StorageAnalyzer
         var dir = runtime.Settings.VideoDirectory;
         var before = DirectorySize(dir);
         DownloadSweeper.Clean(dir, runtime.Library.BoundResourcePaths(),
-            runtime.Library.ReadResourceUsage(), TimeSpan.Zero);
+            runtime.Library.ReadResourceUsage(), TimeSpan.Zero, runtime.Settings.DefaultScenePath);
         var after = DirectorySize(dir);
         return Math.Max(0, before - after);
     }

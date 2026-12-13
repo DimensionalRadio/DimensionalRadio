@@ -6,7 +6,6 @@ using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core;
 using DimensionalRadio.Core.Plugins;
 using DimensionalRadio.Core.Themes;
-using DimensionalRadio.Core.Wallpaper;
 using DimensionalRadio.Plugins;
 
 namespace DimensionalRadio.App;
@@ -204,6 +203,14 @@ public sealed class PluginHost : IDisposable
 
     /// <summary>插件启停切换后通知所有监听者（歌词板、场景库、正在播放页）即时刷新。</summary>
     internal void NotifyPluginsStateChanged() => Changed?.Invoke();
+
+    /// <summary>
+    /// 这个插件此刻正被演出嵌着用：演出开着、当前一眼是唱片，面板已经挂在舞台上。
+    /// 卸载和换 DLL 得等演出松手，不然舞台上的内容当场没了。
+    /// </summary>
+    public bool IsHeldByShow(string pluginId) =>
+        Loaded.OfType<IShowPanelPlugin>()
+            .Any(plugin => plugin.ShowHosted && string.Equals(plugin.Id, pluginId, StringComparison.Ordinal));
 
     public IReadOnlyList<IVideoSourcePlugin> VideoSources =>
         Loaded.OfType<IVideoSourcePlugin>().Where(p => IsPluginEnabled(p.Id)).ToArray();

@@ -4,8 +4,8 @@
 // - 标准与逐字歌词（.lrc / .yrc）：统一解析为宿主 LyricDocument，并自动合并同目录翻译/罗马音伴随文件
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
-using DimensionalRadio.Plugins;
 using Lyricify.Lyrics.Models;
 using Lyricify.Lyrics.Parsers;
 using KrcDecrypter = Lyricify.Lyrics.Decrypter.Krc.Decrypter;
@@ -55,9 +55,32 @@ internal static class LocalLyricsLoader
         @"^\s*\[\d+,\d+\]<-?\d+,\d+,\d+>",
         RegexOptions.Compiled | RegexOptions.Multiline);
 
+    // KRC 把译文和罗马音塞在 [language:base64] 里；type=1 是译文，type=2 才是罗马音。
+    private static readonly Regex KrcLanguageRegex = new(
+        @"^\[language:([A-Za-z0-9+/=]+)\]\s*$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Multiline);
+
     private static readonly Regex QrcLineRegex = new(
         @"^\s*\[\d+,\d+\][^\r\n]*\(-?\d+,\d+\)",
         RegexOptions.Compiled | RegexOptions.Multiline);
+
+    // QQ 音乐缓存里的 qrc 解密出来是整份 XML，歌词正文塞在 LyricContent 属性里。
+    // XML 规范会把属性里的换行压成空格，所以得先把正文抠出来再交给解析器。
+    // 有些歌词正文自己带未转义的英文引号，不能用第一个引号收尾，得认到属性闭合的 "/> 或 ">。
+    private static readonly Regex QrcContentRegex = new(
+        "LyricContent=\"([\\s\\S]*?)\"\\s*/?>",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    // 罗马音伴随文件是 QRC 行格式：[开始,时长]音节(开始,时长)…，没有时间轴以外的结构。
+    private static readonly Regex QrcMapLineRegex = new(
+        @"^\[(\d+),\d+\](.*)$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex QrcWordTagRegex = new(
+        @"\(\d+,\d+\)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex SpaceRegex = new(@"\s+", RegexOptions.Compiled);
 
     static LocalLyricsLoader()
     {
@@ -127,7 +150,7 @@ internal static class LocalLyricsLoader
                 m.Main.StartMs / 1000.0,
                 Math.Max(m.Main.StartMs / 1000.0 + 0.1, m.Main.EndMs / 1000.0),
                 m.Main.Text,
-                m.Trans ?? MatchNearby(extTrans, (int)m.Main.StartMs),
+                Secondary(m.Trans) ?? MatchNearby(extTrans, (int)m.Main.StartMs),
                 MatchNearby(extRoma, (int)m.Main.StartMs),
                 m.Main.Words)).ToList();
             return new LyricDocument(fallbackLines, source);
@@ -137,8 +160,8 @@ internal static class LocalLyricsLoader
         var lines = new List<LyricLine>(mains.Count);
         foreach (var main in mains)
         {
-            var trans = FindNearestCue(transList, main.StartMs) ?? MatchNearby(extTrans, (int)main.StartMs);
-            var roma = FindNearestCue(romaList, main.StartMs) ?? MatchNearby(extRoma, (int)main.StartMs);
+            var trans = Secondary(FindNearestCue(transList, main.StartMs)) ?? MatchNearby(extTrans, (int)main.StartMs);
+            var roma = Secondary(FindNearestCue(romaList, main.StartMs)) ?? MatchNearby(extRoma, (int)main.StartMs);
             lines.Add(new LyricLine(
                 main.StartMs / 1000.0,
                 Math.Max(main.StartMs / 1000.0 + 0.1, main.EndMs / 1000.0),
@@ -188,22 +211,113 @@ internal static class LocalLyricsLoader
             return ConvertLyricifyData(YrcParser.Parse(text), source, extTrans, extRoma);
 
         if (KrcLineRegex.IsMatch(text))
-            return ConvertLyricifyData(KrcParser.Parse(text), source, extTrans, extRoma);
+        {
+            var embedded = ParseKrcLanguages(text);
+            return ConvertLyricifyData(KrcParser.Parse(text), source, extTrans, extRoma,
+                embedded.Translation, embedded.Romanization);
+        }
 
-        if (QrcLineRegex.IsMatch(text) || text.Contains("LyricContent=", StringComparison.OrdinalIgnoreCase))
+        // 缓存里的 qrc 是 XML 外壳，先把 LyricContent 抠出来，按正文解析。
+        if (text.Contains("LyricContent=", StringComparison.OrdinalIgnoreCase))
+        {
+            var lyricContent = QrcContentRegex.Match(text);
+            if (lyricContent.Success)
+                return ConvertLyricifyData(QrcParser.Parse(lyricContent.Groups[1].Value), source, extTrans, extRoma);
+        }
+
+        if (QrcLineRegex.IsMatch(text))
             return ConvertLyricifyData(QrcParser.Parse(text), source, extTrans, extRoma);
 
         // 2. 标准 / 增强型 LRC（含 ASS 转换出来的逐字 LRC，及同时间戳双语自动合并）
         return ParseLrc(text, source, extTrans, extRoma);
     }
 
+    /// <summary>
+    /// KRC 的 [language:base64] 里按 type 分轨：0 原文、1 译文、2 音译。
+    /// 只取 1 和 2；字段缺、行数不对都由调用方兜住。
+    /// </summary>
+    private static (IReadOnlyList<string>? Translation, IReadOnlyList<string>? Romanization)
+        ParseKrcLanguages(string text)
+    {
+        var match = KrcLanguageRegex.Match(text);
+        if (!match.Success) return (null, null);
+
+        try
+        {
+            using var document = JsonDocument.Parse(
+                Encoding.UTF8.GetString(Convert.FromBase64String(match.Groups[1].Value)));
+            if (!document.RootElement.TryGetProperty("content", out var content) ||
+                content.ValueKind != JsonValueKind.Array)
+            {
+                return (null, null);
+            }
+
+            IReadOnlyList<string>? translation = null;
+            IReadOnlyList<string>? romanization = null;
+
+            foreach (var entry in content.EnumerateArray())
+            {
+                if (!entry.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.Number) continue;
+
+                var lines = ReadLanguageLines(entry);
+                if (lines.Count == 0) continue;
+
+                if (type.GetInt32() == 1) translation ??= lines;
+                else if (type.GetInt32() == 2) romanization ??= lines;
+            }
+
+            return (translation, romanization);
+        }
+        catch
+        {
+            return (null, null);
+        }
+    }
+
+    private static List<string> ReadLanguageLines(JsonElement entry)
+    {
+        var lines = new List<string>();
+        if (!entry.TryGetProperty("lyricContent", out var content) ||
+            content.ValueKind != JsonValueKind.Array)
+        {
+            return lines;
+        }
+
+        foreach (var line in content.EnumerateArray())
+        {
+            if (line.ValueKind != JsonValueKind.Array)
+            {
+                lines.Add(string.Empty);
+                continue;
+            }
+
+            var builder = new StringBuilder();
+            foreach (var part in line.EnumerateArray())
+            {
+                if (part.ValueKind == JsonValueKind.String) builder.Append(part.GetString());
+            }
+
+            lines.Add(builder.ToString());
+        }
+
+        return lines;
+    }
+
     private static LyricDocument? ConvertLyricifyData(LyricsData? data, string source,
-        SortedDictionary<int, string>? extTrans, SortedDictionary<int, string>? extRoma)
+        SortedDictionary<int, string>? extTrans, SortedDictionary<int, string>? extRoma,
+        IReadOnlyList<string>? embeddedTrans = null, IReadOnlyList<string>? embeddedRoma = null)
     {
         if (data?.Lines is not { Count: > 0 } rawLines) return null;
 
+        // KRC 的 [language] 按行对齐；行数对不上就不硬套，免得译文整体错位。
+        var embeddedTransByStart = MapEmbedded(rawLines, embeddedTrans);
+        var embeddedRomaByStart = MapEmbedded(rawLines, embeddedRoma);
+
+        // 空行先拿文本排掉：逐字行的开始时间是取第一个音节的，空行没音节会直接抛异常。
         var ordered = rawLines
-            .Where(l => l.StartTime is not null && !string.IsNullOrWhiteSpace(l.Text))
+            .Where(l => !string.IsNullOrWhiteSpace(l.Text))
+            .Where(l => l is not SyllableLineInfo syllable || syllable.Syllables is { Count: > 0 })
+            .Where(l => l.StartTime is not null)
             .OrderBy(l => l.StartTime!.Value)
             .ToList();
         if (ordered.Count == 0) return null;
@@ -228,12 +342,30 @@ internal static class LocalLyricsLoader
             }
 
             var translation = MatchNearby(extTrans, startMs);
+            if (translation is null) translation = Secondary(embeddedTransByStart.GetValueOrDefault(startMs));
             var romanization = MatchNearby(extRoma, startMs);
+            if (romanization is null) romanization = Secondary(embeddedRomaByStart.GetValueOrDefault(startMs));
+
             result.Add(new LyricLine(startMs / 1000.0, Math.Max(startMs / 1000.0 + 0.1, endMs / 1000.0),
                 cur.Text!.Trim(), translation, romanization, words));
         }
 
         return new LyricDocument(result, source);
+    }
+
+    /// <summary>把 KRC 内嵌的逐行译文/音译按开始时间挂到原始行上；行数不一致直接放弃。</summary>
+    private static Dictionary<int, string> MapEmbedded(IReadOnlyList<ILineInfo> rawLines,
+        IReadOnlyList<string>? lines)
+    {
+        var map = new Dictionary<int, string>();
+        if (lines is null || lines.Count != rawLines.Count) return map;
+
+        for (var i = 0; i < rawLines.Count; i++)
+        {
+            if (rawLines[i].StartTime is { } start) map.TryAdd(start, lines[i]);
+        }
+
+        return map;
     }
 
     private static LyricDocument? ParseLrc(string text, string source,
@@ -292,7 +424,7 @@ internal static class LocalLyricsLoader
             if (cur.Words.Count > 0 && cur.Words[^1].End > end)
                 end = cur.Words[^1].End;
 
-            var trans = cur.Trans ?? MatchNearby(extTrans, cur.StartMs);
+            var trans = Secondary(cur.Trans) ?? MatchNearby(extTrans, cur.StartMs);
             var roma = MatchNearby(extRoma, cur.StartMs);
             lines.Add(new LyricLine(start, Math.Max(start + 0.1, end), cur.Text, trans, roma, cur.Words));
         }
@@ -386,12 +518,27 @@ internal static class LocalLyricsLoader
         var map = new SortedDictionary<int, string>();
         foreach (var raw in text.Split('\n'))
         {
-            var m = LrcLineRegex.Match(raw.Trim());
-            if (!m.Success) continue;
-            var body = EnhancedWordRegex.Replace(m.Groups[2].Value, string.Empty).Trim();
-            if (body.Length == 0) continue;
-            foreach (Match tag in LrcTagRegex.Matches(m.Groups[1].Value))
-                map.TryAdd(ParseTagMs(tag), body);
+            var line = raw.Trim();
+            if (line.Length == 0) continue;
+
+            var lrc = LrcLineRegex.Match(line);
+            if (lrc.Success)
+            {
+                var body = EnhancedWordRegex.Replace(lrc.Groups[2].Value, string.Empty).Trim();
+                if (body.Length == 0) continue;
+                foreach (Match tag in LrcTagRegex.Matches(lrc.Groups[1].Value))
+                    map.TryAdd(ParseTagMs(tag), body);
+                continue;
+            }
+
+            // QQ 缓存的罗马音伴随文件是 QRC 行格式，词被 (开始,时长) 切碎，去掉时间标签拼回整行。
+            var qrc = QrcMapLineRegex.Match(line);
+            if (!qrc.Success) continue;
+
+            var qrcBody = SpaceRegex.Replace(QrcWordTagRegex.Replace(qrc.Groups[2].Value, string.Empty), " ").Trim();
+            if (qrcBody.Length == 0) continue;
+
+            map.TryAdd(int.Parse(qrc.Groups[1].Value, CultureInfo.InvariantCulture), qrcBody);
         }
 
         return map.Count > 0 ? map : null;
@@ -400,16 +547,20 @@ internal static class LocalLyricsLoader
     private static string? MatchNearby(SortedDictionary<int, string>? map, int startMs)
     {
         if (map is null || map.Count == 0) return null;
-        if (map.TryGetValue(startMs, out var exact)) return exact;
+        if (map.TryGetValue(startMs, out var exact)) return Secondary(exact);
 
         foreach (var (k, v) in map)
         {
-            if (Math.Abs(k - startMs) <= 250) return v;
+            if (Math.Abs(k - startMs) <= 250) return Secondary(v);
             if (k > startMs + 250) break;
         }
 
         return null;
     }
+
+    /// <summary>译文/音译里 trim 完只剩 // 或 \\ 的，是源拿来标"这行没有内容"，按没给处理。</summary>
+    private static string? Secondary(string? value) =>
+        string.IsNullOrWhiteSpace(value) || value.Trim() is "//" or "\\\\" ? null : value;
 
     private static string? DecryptQrc(byte[] bytes)
     {

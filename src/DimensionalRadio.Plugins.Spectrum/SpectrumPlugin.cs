@@ -1,7 +1,3 @@
-using DimensionalRadio.Plugins;
-using DimensionalRadio.Plugins.Shared;
-using Microsoft.Win32;
-
 namespace DimensionalRadio.Plugins.Spectrum;
 
 using System.Windows.Media;
@@ -10,10 +6,11 @@ using System.Windows.Media;
 /// 桌面频谱插件。消费宿主统一采集的实时频谱数据，
 /// 六种样式，样式参数都能在设置页调。视觉树照 AF Media Bar 移植。
 /// </summary>
-public sealed class SpectrumPlugin : IDesktopPanelPlugin, ILockablePanelPlugin
+public sealed class SpectrumPlugin : IDesktopPanelPlugin, IShowPanelPlugin, ILockablePanelPlugin
 {
     private IPluginContext? _context;
     private DesktopSpectrumWindow? _window;
+    private bool _showHosted;
 
     /// <summary>窗口注册表：当前摆上桌面的频谱窗。收起时就是空数组，宿主全体锁定指令只发给在桌上的。</summary>
     public IReadOnlyList<IManagedPanelWindow> ManagedWindows => _window is null ? [] : [_window];
@@ -54,9 +51,41 @@ public sealed class SpectrumPlugin : IDesktopPanelPlugin, ILockablePanelPlugin
     public void Initialize(IPluginContext context) => _context = context;
 
     /// <summary>宿主在启动、重载、设置保存后调：按当前设置决定摆上桌面、收走还是重摆。</summary>
+    /// <summary>为演出新建一份频谱内容；舞台只负责给位置和尺寸。</summary>
+    public IShowPanel CreateShowPanel() => new EmbeddedSpectrumPanel(
+        _context ?? throw new InvalidOperationException("插件尚未初始化"), ReadShowConfig, WriteSetting);
+
+    /// <summary>演出用的频谱配置：样式听演出，颜色一直跟封面主色。</summary>
+    internal SpectrumConfig ReadShowConfig(string style) => new(
+        SpectrumRules.ParseStyle(style),
+        48,
+        ShowSpectrumHeight,
+        SpectrumRules.DefaultSensitivityPercent,
+        ReadCoverAccent() ?? ReadSystemAccent(),
+        false,
+        SpectrumAnchor.BottomCenter,
+        true,
+        false,
+        false,
+        true);
+
+    private const double ShowSpectrumHeight = 96;
+
+    /// <summary>演出里已经用了频谱，桌面窗口先收起；用户的启用设置原样保留。</summary>
+    public bool ShowHosted
+    {
+        get => _showHosted;
+        set
+        {
+            if (_showHosted == value) return;
+            _showHosted = value;
+            RefreshPanel();
+        }
+    }
+
     public void RefreshPanel()
     {
-        var enabled = ReadBool("enabled");
+        var enabled = ReadBool("enabled") && !_showHosted;
         if (enabled && _window is null && _context is not null)
         {
             _window = new DesktopSpectrumWindow(_context, ReadConfig, WriteSetting)
@@ -88,7 +117,7 @@ public sealed class SpectrumPlugin : IDesktopPanelPlugin, ILockablePanelPlugin
     /// 频谱上点锁、右键开关背景框和退出都走这里：设置写回宿主，
     /// 宿主落完盘会喊 RefreshPanel，窗口再按新设置重摆。
     /// </summary>
-    private void WriteSetting(string key, string value)
+    internal void WriteSetting(string key, string value)
     {
         try
         {

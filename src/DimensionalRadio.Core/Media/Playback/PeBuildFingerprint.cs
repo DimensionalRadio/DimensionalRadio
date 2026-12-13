@@ -4,8 +4,6 @@
 // PE 构建指纹：用时间戳和镜像大小识别一次具体构建，不依赖可能相同的文件版本号。
 // 思路参考 Renly1994/xiaotang-daozai（MIT）的 PE 头校验；此处按本项目只读/失败关闭约定重写。
 using System.Buffers.Binary;
-using System.IO;
-using DimensionalRadio.Core.Media.Playback;
 
 namespace DimensionalRadio.Core.Media.Playback;
 

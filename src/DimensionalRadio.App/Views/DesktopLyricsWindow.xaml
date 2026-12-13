@@ -36,11 +36,11 @@
                 -->
                 <Grid x:Name="LineHost">
                     <Grid x:Name="MainHost">
-                        <TextBlock x:Name="OriginalText" FontSize="18" FontWeight="SemiBold" Foreground="White"
+                        <TextBlock x:Name="OriginalText" FontSize="{StaticResource Fs18}" FontWeight="SemiBold" Foreground="White"
                                    HorizontalAlignment="Stretch" TextAlignment="Center" TextWrapping="NoWrap"
                                    LineHeight="26" LineStackingStrategy="BlockLineHeight"
                                    MinHeight="26" TextTrimming="CharacterEllipsis" />
-                        <TextBlock x:Name="ScanText" FontSize="18" FontWeight="SemiBold" Foreground="White"
+                        <TextBlock x:Name="ScanText" FontSize="{StaticResource Fs18}" FontWeight="SemiBold" Foreground="White"
                                    HorizontalAlignment="Stretch" TextAlignment="Center" TextWrapping="NoWrap"
                                    LineHeight="26" LineStackingStrategy="BlockLineHeight"
                                    MinHeight="26" TextTrimming="CharacterEllipsis" IsHitTestVisible="False" />
@@ -50,10 +50,10 @@
                 </Grid>
                 <!-- 副行换行也要跟主行一个节奏：残影装旧字原地糊掉，正式行浮进来 -->
                 <Grid x:Name="DetailHost" Margin="0,8,0,0" Visibility="Collapsed">
-                    <TextBlock x:Name="DetailGhost" FontSize="12.5" Foreground="#B8FFFFFF" Opacity="0"
+                    <TextBlock x:Name="DetailGhost" FontSize="{StaticResource Fs12_5}" Foreground="#B8FFFFFF" Opacity="0"
                                HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="NoWrap"
                                LineHeight="18" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
-                    <TextBlock x:Name="DetailText" FontSize="12.5" Foreground="#B8FFFFFF"
+                    <TextBlock x:Name="DetailText" FontSize="{StaticResource Fs12_5}" Foreground="#B8FFFFFF"
                                HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="NoWrap"
                                LineHeight="18" TextTrimming="CharacterEllipsis" Visibility="Collapsed">
                         <TextBlock.RenderTransform>
@@ -62,10 +62,10 @@
                     </TextBlock>
                 </Grid>
                 <Grid x:Name="RomanHost" Margin="0,4,0,0" Visibility="Collapsed">
-                    <TextBlock x:Name="RomanGhost" FontSize="12.5" Foreground="#B8FFFFFF" Opacity="0"
+                    <TextBlock x:Name="RomanGhost" FontSize="{StaticResource Fs12_5}" Foreground="#B8FFFFFF" Opacity="0"
                                HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="NoWrap"
                                LineHeight="18" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
-                    <TextBlock x:Name="RomanText" FontSize="12.5" Foreground="#B8FFFFFF"
+                    <TextBlock x:Name="RomanText" FontSize="{StaticResource Fs12_5}" Foreground="#B8FFFFFF"
                                HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="NoWrap"
                                LineHeight="18" TextTrimming="CharacterEllipsis" Visibility="Collapsed">
                         <TextBlock.RenderTransform>
@@ -82,7 +82,7 @@
         <Border x:Name="IdleHit" Width="120" Height="48"
                 HorizontalAlignment="Center" VerticalAlignment="Bottom"
                 Background="#01000000" Visibility="Collapsed">
-            <Border x:Name="IdleBar" Width="40" Height="12" CornerRadius="6"
+            <Border x:Name="IdleBar" Width="40" Height="12" CornerRadius="{StaticResource R6}"
                     VerticalAlignment="Bottom"
                     Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}"
                     BorderThickness="1" Opacity="0">

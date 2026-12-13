@@ -335,7 +335,7 @@ public partial class ImportWorkPackWindow : Window
 
         if (!MpvLibrary.IsAvailable())
         {
-            ConfirmWindow.Alert(this, "需要 libmpv", "预览视频需要 libmpv 运行时，请先在插件中心安装。");
+            ConfirmWindow.Alert(this, "需要 libmpv", "预览视频需要 libmpv 运行时，请先在扩展中心安装。");
             return;
         }
 

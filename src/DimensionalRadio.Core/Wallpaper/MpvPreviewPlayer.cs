@@ -15,6 +15,7 @@ public sealed class MpvPreviewPlayer : IDisposable
     private readonly MpvQualityOptions _quality;
     private readonly bool _loop;
     private readonly string _logFileName;
+    private readonly string? _cookie;
     private readonly bool _startPaused;
     private readonly double _startPosition;
     private readonly object _gate = new();
@@ -37,12 +38,14 @@ public sealed class MpvPreviewPlayer : IDisposable
         bool loop = false,
         string logFileName = "mpv-preview.log",
         bool startPaused = false,
-        double startPosition = 0)
+        double startPosition = 0,
+        string? cookie = null)
     {
         _dllPath = dllPath;
         _quality = quality ?? new MpvQualityOptions(false, false, false);
         _loop = loop;
         _logFileName = string.IsNullOrWhiteSpace(logFileName) ? "mpv-preview.log" : logFileName;
+        _cookie = cookie;
         _startPaused = startPaused;
         _startPosition = startPosition > 0 ? startPosition : 0;
         _volume = Math.Clamp(volume, 0, 100);
@@ -89,6 +92,8 @@ public sealed class MpvPreviewPlayer : IDisposable
             // 网络流要自己带请求头，不然 B 站 CDN 直接给 403。
             interop.SetOption("referrer", Referer);
             interop.SetOption("user-agent", BrowserUa);
+            if (!string.IsNullOrWhiteSpace(_cookie))
+                interop.SetOption("http-header-fields", "Cookie: " + _cookie);
             interop.SetOption("load-scripts", "no");
             interop.SetOption("ytdl", "no");
 

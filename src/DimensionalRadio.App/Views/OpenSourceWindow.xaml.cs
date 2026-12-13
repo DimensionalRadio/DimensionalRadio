@@ -1,6 +1,5 @@
 using System.Windows;
 using DimensionalRadio.App.ViewModels;
-using DimensionalRadio.App;
 
 namespace DimensionalRadio.App.Views;
 

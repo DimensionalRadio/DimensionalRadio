@@ -12,7 +12,7 @@ using DimensionalRadio.Core.Storage;
 namespace DimensionalRadio.App.ViewModels;
 
 /// <summary>
-/// 插件中心瀑布里的一张卡片。两种来源：仓库清单条目（有安装/更新/卸载），
+/// 扩展中心瀑布里的一张卡片。两种来源：仓库清单条目（有安装/更新/卸载），
 /// 或者本地已加载但清单里没有的插件（只展示，注明"本地插件"）。
 /// </summary>
 public sealed partial class PluginItemVm : ObservableObject
@@ -135,7 +135,7 @@ public sealed partial class PluginItemVm : ObservableObject
 }
 
 /// <summary>
-/// 插件中心：只负责插件本身的发现、下载和更新。
+/// 扩展中心：只负责插件本身的发现、下载和更新。
 ///
 /// 插件提供的能力（比如搜视频、下视频）由各自的界面承接，这里不掺和 ——
 /// 放这儿的话每加一个插件就得改一次这个页面。
@@ -257,7 +257,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
         RejectedExpanded = false;
     }
 
-    /// <summary>开发者选项：开着时插件中心常驻提示，来源校验是关着的。</summary>
+    /// <summary>开发者选项：开着时扩展中心常驻提示，来源校验是关着的。</summary>
     [ObservableProperty] private bool _developerMode;
 
     /// <summary>开发者模式横幅上的快捷入口：直接开插件目录，扔 DLL 进去省得自己翻路径。</summary>
@@ -541,6 +541,14 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
     {
         // 本地卡片没有装卸流程，按钮本来就藏着；再用 _busyPluginIds 按插件 ID 防重入，避免刷新卡片后反复点。
         if (item is null || item.Installing || item.IsLocal) return;
+
+        // 演出舞台上正嵌着这个插件的面板，卸载或换 DLL 会让舞台内容当场消失，先拦住。
+        if (_host.IsHeldByShow(item.Entry.Id))
+        {
+            (Application.Current.MainWindow as MainWindow)?.ShowToast($"演出正在使用「{item.Name}」，请关闭演出后再试");
+            return;
+        }
+
         if (!_busyPluginIds.Add(item.Entry.Id)) return;
 
         item.Installing = true;

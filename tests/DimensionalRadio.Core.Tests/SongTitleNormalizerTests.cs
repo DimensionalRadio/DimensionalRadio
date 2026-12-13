@@ -80,6 +80,16 @@ public class SongTitleNormalizerTests
     }
 
     [Fact]
+    public void AppleMusic歌手破折号专辑尾巴会剥离()
+    {
+        var artists = SongTitleNormalizer.SplitArtists("Aya Hirano — 冒険でしょでしょ? - EP");
+        Assert.Single(artists);
+        Assert.Equal("Aya Hirano", artists[0]);
+        Assert.Equal(SongTitleNormalizer.ArtistKey("Aya Hirano"),
+            SongTitleNormalizer.ArtistKey("Aya Hirano — 冒険でしょでしょ? - EP"));
+    }
+
+    [Fact]
     public void 空标题不会炸()
     {
         Assert.Equal(string.Empty, SongTitleNormalizer.Key(null));

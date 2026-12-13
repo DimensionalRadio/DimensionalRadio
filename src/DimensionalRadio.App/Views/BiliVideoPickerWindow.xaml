@@ -28,11 +28,11 @@
 
         <!-- 标题栏 -->
         <Grid Grid.Row="0" Margin="24,0,12,0">
-            <TextBlock Text="选择视频壁纸" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <TextBlock Text="选择视频壁纸" FontSize="{StaticResource Fs15}" FontWeight="SemiBold" VerticalAlignment="Center" />
             <Button HorizontalAlignment="Right" VerticalAlignment="Center"
                     Style="{StaticResource CloseCaptionButton}" Click="CancelClicked"
                     shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}" />
             </Button>
         </Grid>
 
@@ -49,7 +49,7 @@
             <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
                 <Button Content="搜索" Style="{StaticResource PrimaryButton}" Click="SearchClicked" />
                 <Button Content="导入歌名" Style="{StaticResource GhostButton}" Margin="0,6,0,0"
-                        Padding="10,3" FontSize="11" Click="ImportTitleClicked"
+                        Padding="10,3" FontSize="{StaticResource Fs11}" Click="ImportTitleClicked"
                         ToolTip="填入正在播放的歌名" />
             </StackPanel>
         </Grid>
@@ -83,13 +83,13 @@
                                     </Grid.ColumnDefinitions>
 
                                     <!-- 封面 16:9。取不到图就留一块深色底，不至于空得难看。 -->
-                                    <Border Width="88" Height="50" CornerRadius="6" Background="#000000"
+                                    <Border Width="88" Height="50" CornerRadius="{StaticResource R6}" Background="#000000"
                                             ClipToBounds="True">
                                         <Image Source="{Binding Cover}" Stretch="UniformToFill" />
                                     </Border>
 
                                     <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
+                                        <TextBlock Text="{Binding Title}" FontSize="{StaticResource Fs12_5}" FontWeight="SemiBold"
                                                    TextWrapping="Wrap" MaxHeight="34"
                                                    TextTrimming="CharacterEllipsis" />
                                         <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0"
@@ -115,7 +115,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- 预览画面。mpv 画在这块黑底子窗口里，WPF 内容叠不上去。 -->
-                <Border Background="#000000" CornerRadius="8" ClipToBounds="True">
+                <Border Background="#000000" CornerRadius="{StaticResource R8}" ClipToBounds="True">
                     <local:MpvViewHost x:Name="PreviewHost" />
                 </Border>
 
@@ -140,14 +140,14 @@
                     <Button x:Name="PlayPauseButton" Style="{StaticResource MediaButton}" IsEnabled="False"
                             VerticalAlignment="Center" Click="PlayPauseClicked"
                             ToolTip="播放 / 暂停（空格）">
-                        <TextBlock x:Name="PlayIcon" Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="13" />
+                        <TextBlock x:Name="PlayIcon" Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}" />
                     </Button>
 
                     <Button x:Name="RewindButton" Grid.Column="1" Content="−10s" Style="{StaticResource GhostButton}"
-                            Padding="10,3" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center"
+                            Padding="10,3" FontSize="{StaticResource Fs11_5}" Margin="10,0,0,0" VerticalAlignment="Center"
                             IsEnabled="False" Click="RewindClicked" ToolTip="后退十秒（←）" />
                     <Button x:Name="ForwardButton" Grid.Column="2" Content="+10s" Style="{StaticResource GhostButton}"
-                            Padding="10,3" FontSize="11.5" Margin="6,0,0,0" VerticalAlignment="Center"
+                            Padding="10,3" FontSize="{StaticResource Fs11_5}" Margin="6,0,0,0" VerticalAlignment="Center"
                             IsEnabled="False" Click="ForwardClicked" ToolTip="前进十秒（→）" />
 
                     <TextBlock x:Name="TimeText" Grid.Column="3" Style="{StaticResource Caption}"
@@ -160,7 +160,7 @@
                     <Button x:Name="MuteButton" Grid.Column="5" Style="{StaticResource IconButton}"
                             Width="28" Height="28" VerticalAlignment="Center"
                             Click="MuteClicked" ToolTip="静音（M）">
-                        <TextBlock x:Name="MuteIcon" Text="&#xE767;" FontFamily="Segoe MDL2 Assets" FontSize="13" />
+                        <TextBlock x:Name="MuteIcon" Text="&#xE767;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}" />
                     </Button>
 
                     <Slider x:Name="VolumeSlider" Grid.Column="6" Style="{StaticResource SliderStyle}" Width="96"
@@ -194,7 +194,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
 
-                                            <TextBlock Text="{Binding Label}" FontSize="12.5" VerticalAlignment="Center"
+                                            <TextBlock Text="{Binding Label}" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center"
                                                        TextTrimming="CharacterEllipsis" />
 
                                             <TextBlock Grid.Column="1" Text="{Binding Duration}"
@@ -202,9 +202,9 @@
                                                        VerticalAlignment="Center" />
 
                                             <Button Grid.Column="2" Content="预览" Style="{StaticResource GhostButton}"
-                                                    Padding="10,3" FontSize="11.5" Click="PreviewClicked" />
+                                                    Padding="10,3" FontSize="{StaticResource Fs11_5}" Click="PreviewClicked" />
                                             <Button Grid.Column="3" Content="{Binding DownloadButtonText}" Style="{StaticResource GhostButton}"
-                                                    Padding="10,3" FontSize="11.5" Margin="6,0,0,0"
+                                                    Padding="10,3" FontSize="{StaticResource Fs11_5}" Margin="6,0,0,0"
                                                     IsEnabled="{Binding CanDownload}"
                                                     Click="DownloadClicked" />
                                         </Grid>
@@ -220,7 +220,7 @@
         <!-- 悬浮下载队列：贴在右下角，不挤占上方结果与分P列表高度，支持一键收起 -->
         <Border x:Name="QueuePanel" Grid.RowSpan="3" Visibility="Collapsed"
                 Width="390" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                Margin="0,0,24,20" CornerRadius="14" Padding="16,12"
+                Margin="0,0,24,20" CornerRadius="{StaticResource R14}" Padding="16,12"
                 Background="{DynamicResource PanelBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
             <Border.Effect>
@@ -238,7 +238,7 @@
                     <TextBlock x:Name="QueueHint" Grid.Column="1" Style="{StaticResource Caption}"
                                Margin="10,0,10,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <Button x:Name="QueueToggleButton" Grid.Column="2" Content="收起"
-                            Style="{StaticResource GhostButton}" Padding="9,3" FontSize="11"
+                            Style="{StaticResource GhostButton}" Padding="9,3" FontSize="{StaticResource Fs11}"
                             VerticalAlignment="Center" Click="ToggleQueueClicked" />
                 </Grid>
 
@@ -257,7 +257,7 @@
                                     </Grid.ColumnDefinitions>
 
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Title}" FontSize="12"
+                                        <TextBlock Text="{Binding Title}" FontSize="{StaticResource Fs12}"
                                                    TextTrimming="CharacterEllipsis" />
                                         <ProgressBar Style="{StaticResource ThinProgress}" Margin="0,5,0,0"
                                                      Value="{Binding Progress}" Height="3" />
@@ -271,7 +271,7 @@
                                                Width="38" TextAlignment="Right" VerticalAlignment="Center" />
 
                                     <Button Grid.Column="3" Content="用作壁纸" Style="{StaticResource GhostButton}"
-                                            Padding="9,3" FontSize="11" Margin="8,0,0,0"
+                                            Padding="9,3" FontSize="{StaticResource Fs11}" Margin="8,0,0,0"
                                             Click="UseClicked"
                                             Visibility="{Binding CanUse, Converter={StaticResource BoolToVisibility}}" />
                                 </Grid>

@@ -14,7 +14,6 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
 using System.Windows.Threading;
-using DimensionalRadio.Plugins;
 using DimensionalRadio.Plugins.Shared;
 
 namespace DimensionalRadio.Plugins.Spectrum;
@@ -117,13 +116,16 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
     private bool _placed;
     private bool _buttonAtBottom;
     private readonly WindowChrome _chrome;
+    private readonly bool _embedded;
 
-    public DesktopSpectrumWindow(IPluginContext context, Func<SpectrumConfig> readConfig, Action<string, string> writeSetting)
+    public DesktopSpectrumWindow(IPluginContext context, Func<SpectrumConfig> readConfig,
+        Action<string, string> writeSetting, bool embedded = false)
     {
+        _embedded = embedded;
         _context = context;
         _readConfig = readConfig;
         _writeSetting = writeSetting;
-        _applied = readConfig();
+        _applied = embedded ? BuildEmbeddedConfig() : readConfig();
 
         // 无边框透明小条，允许透明就得把背景设成 null，不然 DWM 画一层黑底。
         WindowStyle = WindowStyle.None;
@@ -193,7 +195,7 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
         _content.Children.Add(_lockButton);
         _content.Children.Add(_frameBorder);
         _frameBorder.Child = _viewbox;
-        Content = _content;
+        if (!embedded) Content = _content;
 
         // 悬停面板才浮现锁钮，鼠标走了就藏；穿透时也藏，靠命中区把鼠标放回来再浮现。
         MouseEnter += (_, _) => _lockButton.Opacity = 1;
@@ -249,7 +251,19 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
             Remember();
         };
 
-        PlaceInitial();
+        if (embedded)
+        {
+            _lockButton.Visibility = Visibility.Collapsed;
+            _topButtonRow.Height = new GridLength(0);
+            RebuildVisuals(_applied);
+            _content.Width = _canvas.Width;
+            _content.Height = _canvas.Height;
+            _frame.Start();
+        }
+        else
+        {
+            PlaceInitial();
+        }
 
         Loaded += (_, _) =>
         {
@@ -306,7 +320,53 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
 
     public PanelBounds Bounds => new(Left, Top, Width, Height);
 
+    /// <summary>嵌入演出时只暴露频谱内容，不显示独立窗口。</summary>
+    public object EmbeddedContent
+    {
+        get
+        {
+            if (!_embedded) throw new InvalidOperationException("桌面频谱窗口不能直接嵌入演出");
+            return _content;
+        }
+    }
+
     public void SetLocked(bool locked) => _writeSetting("locked", locked ? "true" : "false");
+
+    /// <summary>演出铺满整块舞台画布，宽度跟 1600 的演出画布对齐。</summary>
+    private const double EmbeddedSpanWidth = 1600;
+
+    /// <summary>嵌入演出时的配置：样式、颜色照插件自己的，摆放和边框由演出接管。</summary>
+    private SpectrumConfig BuildEmbeddedConfig() => _readConfig() with
+    {
+        ShowFrame = false,
+        ShowPeakMarkers = false,
+        Locked = true,
+        ClickThrough = false,
+        Immersive = true,
+        PinToDesktop = false,
+        Anchor = SpectrumAnchor.BottomCenter
+    };
+
+    /// <summary>样式或封面主色变了，重建内容；只换色就换画刷，不重排版。</summary>
+    public void RefreshEmbedded()
+    {
+        if (!_embedded || _closed) return;
+
+        var config = BuildEmbeddedConfig();
+        var needsRebuild = _visuals is null ||
+            _applied.Style != config.Style ||
+            _applied.Bands != config.Bands ||
+            Math.Abs(_applied.HeightDip - config.HeightDip) > 0.01 ||
+            _applied.SensitivityPercent != config.SensitivityPercent;
+
+        if (needsRebuild) RebuildVisuals(config);
+        else if (_applied.Foreground != config.Foreground)
+            _visuals?.ApplyForeground(new SolidColorBrush(config.Foreground), Theme(config));
+
+        _applied = config;
+        _content.Width = _canvas.Width;
+        _content.Height = _canvas.Height;
+    }
 
     /// <summary>按新配置重摆面板。样式或几何变了就重建视觉树，只是颜色变了就换画刷。</summary>
     public void ApplyConfig(SpectrumConfig config)
@@ -527,7 +587,9 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
 
         var rawBands = ResolveRawBands(config);
         var visualBands = config.Immersive ? rawBands * 2 : rawBands;
-        double? spanWidth = config.Immersive ? Math.Max(200, SystemParameters.WorkArea.Width) : null;
+        double? spanWidth = config.Immersive
+            ? (_embedded ? EmbeddedSpanWidth : Math.Max(200, SystemParameters.WorkArea.Width))
+            : null;
         _canvas.Width = spanWidth ?? (SpectrumGeometry.CalculateContentWidthDip(visualBands) + EdgePadding * 2);
         _canvas.Height = config.HeightDip + (config.Immersive ? 0 : EdgePadding * 2);
         ApplyFrame(config.ShowFrame && !config.Immersive);
@@ -575,7 +637,7 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
         _closed = true;
         _frame.Stop();
         _saveDelay.Stop();
-        Remember();
+        if (!_embedded) Remember();
         base.OnClosed(e);
     }
 

@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.RegularExpressions;
-using DimensionalRadio.Plugins;
 using OpenccNetLib;
 
 namespace DimensionalRadio.Plugins.Lyrics;
@@ -284,13 +283,7 @@ internal static partial class LyricCleaning
     /// 剥掉标题尾部的译名括号。搜索词用它省掉译名干扰；打分归一化也用它，
     /// 站内曲名不带译名时两边才能对齐。括号里是版本词（Live/伴奏这类）就不剥。
     /// </summary>
-    internal static string WithoutTranslation(string value)
-    {
-        var match = TranslationSuffix().Match(value);
-
-        // 括号里是「Live」「伴奏」这类版本词，不是译名，不能去。
-        return match.Success && !VersionSuffix().IsMatch(match.Value) ? value[..match.Index].Trim() : value.Trim();
-    }
+    internal static string WithoutTranslation(string value) => LyricMatch.StripTranslationSuffix(value);
 
     private static string StripEdges(string text) => text
         .Trim()
@@ -341,13 +334,6 @@ internal static partial class LyricCleaning
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
-
-    [GeneratedRegex(@"\s*[（(][^（）()]*[\p{IsCJKUnifiedIdeographs}][^（）()]*[）)]\s*$")]
-    private static partial Regex TranslationSuffix();
-
-    [GeneratedRegex("现场|現場|伴奏|翻唱|混音|重制|重製|倍速|live|remix|cover|acoustic|instrumental",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex VersionSuffix();
 
     [GeneratedRegex(@"\(" + Kana + @"\)|（" + Kana + @"）")]
     private static partial Regex KanaAnnotation();

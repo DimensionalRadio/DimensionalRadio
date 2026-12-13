@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -262,8 +261,46 @@ public sealed partial class BilibiliClient
 
         var qualityId = pick.TryGetProperty("id", out var qualityElement) ? qualityElement.GetInt32() : 0;
         var size = pick.TryGetProperty("size", out var sizeElement) && sizeElement.TryGetInt64(out var bytes) ? bytes : 0;
+        var (audioUrl, audioSize) = PickDashAudio(dash);
 
-        return new BilibiliStream(pickUrl, FormatQuality(qualityId) + "（仅画面）", size);
+        return new BilibiliStream(
+            pickUrl,
+            audioUrl is null ? FormatQuality(qualityId) + "（仅画面）" : FormatQuality(qualityId),
+            size,
+            audioUrl,
+            audioSize);
+    }
+
+    private static (string? Url, long Size) PickDashAudio(JsonElement dash)
+    {
+        if (!dash.TryGetProperty("audio", out var audios) || audios.ValueKind != JsonValueKind.Array)
+            return (null, 0);
+
+        JsonElement? best = null;
+        var bestScore = -1L;
+
+        foreach (var audio in audios.EnumerateArray())
+        {
+            var url = Str(audio, "baseUrl");
+            if (string.IsNullOrEmpty(url)) url = Str(audio, "base_url");
+            if (string.IsNullOrEmpty(url)) continue;
+
+            var id = audio.TryGetProperty("id", out var idElement) ? idElement.GetInt64() : 0;
+            var bandwidth = audio.TryGetProperty("bandwidth", out var bwElement) ? bwElement.GetInt64() : 0;
+            var score = id * 1_000_000_000L + bandwidth;
+            if (best is null || score > bestScore)
+            {
+                best = audio;
+                bestScore = score;
+            }
+        }
+
+        if (best is not { } pick) return (null, 0);
+
+        var pickUrl = Str(pick, "baseUrl");
+        if (string.IsNullOrEmpty(pickUrl)) pickUrl = Str(pick, "base_url");
+        var size = pick.TryGetProperty("size", out var sizeElement) && sizeElement.TryGetInt64(out var bytes) ? bytes : 0;
+        return string.IsNullOrEmpty(pickUrl) ? (null, 0) : (pickUrl, size);
     }
 
     /// <summary>把 B 站的画质编号排个先后，用来判断哪档更高。</summary>
@@ -283,11 +320,40 @@ public sealed partial class BilibiliClient
         _ => 0
     };
 
-    /// <summary>下载到指定路径。CDN 有防盗链，必须带 Referer；UA 得换成桌面浏览器那套。</summary>
+    /// <summary>下载到指定路径；带独立音轨时先各自拉流再无损混流为带声音的标准 mp4。</summary>
     public async Task<long> DownloadAsync(BilibiliStream stream, string path, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, stream.Url);
+        if (string.IsNullOrWhiteSpace(stream.AudioUrl))
+            return await DownloadFileAsync(stream.Url, stream.Size, path, p => progress?.Report(p), cancellationToken);
+
+        var videoTemp = $"{path}.{Guid.NewGuid():N}.v.m4s";
+        var audioTemp = $"{path}.{Guid.NewGuid():N}.a.m4s";
+        try
+        {
+            await DownloadFileAsync(stream.Url, stream.Size, videoTemp, p => progress?.Report(p * 0.85), cancellationToken);
+            await DownloadFileAsync(stream.AudioUrl, stream.AudioSize, audioTemp, p => progress?.Report(0.85 + p * 0.13), cancellationToken);
+
+            if (!Fmp4Muxer.TryMux(videoTemp, audioTemp, path))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.Move(videoTemp, path, overwrite: true);
+            }
+
+            progress?.Report(1.0);
+            return new FileInfo(path).Length;
+        }
+        finally
+        {
+            try { if (File.Exists(videoTemp)) File.Delete(videoTemp); } catch { }
+            try { if (File.Exists(audioTemp)) File.Delete(audioTemp); } catch { }
+        }
+    }
+
+    private async Task<long> DownloadFileAsync(string url, long expectedSize, string path, Action<double>? onProgress,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.TryAddWithoutValidation("Referer", Referer);
         request.Headers.TryAddWithoutValidation("User-Agent", CdnUa);
 
@@ -296,7 +362,7 @@ public sealed partial class BilibiliClient
         if (!response.IsSuccessStatusCode)
             throw new BilibiliException($"下载失败：HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
 
-        var total = response.Content.Headers.ContentLength ?? stream.Size;
+        var total = response.Content.Headers.ContentLength ?? expectedSize;
         if (total > MaxDownloadBytes)
             throw new BilibiliException($"文件有 {total / 1024 / 1024} MB，超过单条上限");
 
@@ -314,7 +380,7 @@ public sealed partial class BilibiliClient
             await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
             written += read;
 
-            if (total > 0) progress?.Report((double)written / total);
+            if (total > 0) onProgress?.Invoke((double)written / total);
         }
 
         return written;

@@ -25,21 +25,21 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="24,0,12,0" Height="52">
-            <TextBlock Text="扫码登录" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <TextBlock Text="扫码登录" FontSize="{StaticResource Fs15}" FontWeight="SemiBold" VerticalAlignment="Center" />
             <Button HorizontalAlignment="Right" VerticalAlignment="Center"
                     Style="{StaticResource CloseCaptionButton}" Click="CancelClicked"
                     shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}" />
             </Button>
         </Grid>
 
         <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center">
-            <Border Background="White" Padding="12" CornerRadius="8">
+            <Border Background="White" Padding="12" CornerRadius="{StaticResource R8}">
                 <Image x:Name="QrImage" Width="200" Height="200" />
             </Border>
 
             <TextBlock x:Name="StatusText" Text="正在生成二维码…" HorizontalAlignment="Center"
-                       Margin="0,18,0,0" FontSize="13" />
+                       Margin="0,18,0,0" FontSize="{StaticResource Fs13}" />
 
             <Button Content="取消" Style="{StaticResource GhostButton}" HorizontalAlignment="Center"
                     Margin="0,22,0,0" Click="CancelClicked" />

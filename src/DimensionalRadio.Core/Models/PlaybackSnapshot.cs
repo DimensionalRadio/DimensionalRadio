@@ -31,6 +31,15 @@ public sealed record PlaybackSnapshot
     public double DurationSeconds { get; init; }
 
     /// <summary>
+    /// 播放器自己报了能改播放位置（位置/前进/后退三项能力任一为真）。
+    /// 报 false 的播放器（QQ 音乐就是）吃不下 TryChangePlaybackPositionAsync，界面就不该把进度条做成可拖。
+    /// </summary>
+    public bool CanSeek { get; init; }
+
+    /// <summary>能不能往回跳。只报前进不报后退的，进度条往回拖时夹在按下那一刻的位置。</summary>
+    public bool CanSeekBackward { get; init; }
+
+    /// <summary>
     /// 内存读取补出来的干净曲名/歌手/专辑（网易云客户端的站内标准名），没有补充就是 null。
     /// 只用于搜索歌词这类匹配场景，界面展示仍然用上面的原文。
     /// </summary>
@@ -49,6 +58,18 @@ public sealed record PlaybackSnapshot
 
     /// <summary>内存元数据里带出的高清封面原图地址（如网易云 p1.music.126.net）。</summary>
     public string? CoverUrl { get; init; }
+
+    /// <summary>内存封面还在后台扫描，先别急着走网络搜索。</summary>
+    public bool CoverPending { get; init; }
+
+    /// <summary>当前封面已经由高清封面增强替换成功，界面据此显示“高清”角标。</summary>
+    public bool CoverEnhanced { get; init; }
+
+    /// <summary>增强前播放器给的封面，关掉增强时原样还回去。</summary>
+    public byte[]? SourceArtwork { get; init; }
+
+    /// <summary>这次增强命中的专辑 ID（Apple 是曲库的 collectionId），其它源暂时没有，用来核对有没有拿对碟。</summary>
+    public string? CoverAlbumId { get; init; }
 
     /// <summary>
     /// 播放器上报上面那个位置时的系统时间。播放器不是每秒都发事件，

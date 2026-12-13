@@ -1,9 +1,7 @@
-using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Xml;
 using Lyricify.Lyrics.Decrypter.Qrc;
 using Lyricify.Lyrics.Helpers;
-using Lyricify.Lyrics.Helpers.General;
 using Lyricify.Lyrics.Models;
 
 namespace DimensionalRadio.Plugins.Lyrics;

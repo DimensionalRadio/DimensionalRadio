@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using DimensionalRadio.Core;
+using DimensionalRadio.Core.Plugins;
 
 namespace DimensionalRadio.App.Views;
 
@@ -17,6 +19,10 @@ public enum UpdatePromptChoice
 public partial class TextContentWindow : Window
 {
     private bool _secondaryChosen;
+    private AppUpdateResult? _mandatoryResult;
+    private PluginMirror _mandatoryMirror;
+    private bool _isDownloadingMandatory;
+    private bool _launchedInstaller;
 
     public TextContentWindow(string title, string content)
     {
@@ -58,6 +64,32 @@ public partial class TextContentWindow : Window
         var accepted = window.ShowDialog() == true;
         if (window._secondaryChosen) return UpdatePromptChoice.IgnoreVersion;
         return accepted ? UpdatePromptChoice.Download : UpdatePromptChoice.Later;
+    }
+
+    /// <summary>强制更新模式：不更新无法继续使用，隐藏忽略与稍后，弹窗内直接完成下载并拉起安装。</summary>
+    public static void ShowMandatoryUpdatePrompt(Window? owner, AppUpdateResult result, PluginMirror mirror)
+    {
+        var reasonBlock = string.IsNullOrWhiteSpace(result.MandatoryReason)
+            ? string.Empty
+            : $"> **需要更新**：{result.MandatoryReason.Trim()}\n\n";
+        var markdown =
+            $"{reasonBlock}# {result.Title}\n\n当前版本：`v{result.CurrentVersion}` → 最新版本：`v{result.LatestVersion}`\n\n{result.ReleaseNotes}";
+
+        var window = new TextContentWindow($"需要更新至 v{result.LatestVersion}", markdown)
+        {
+            Width = 620,
+            Height = 540,
+            _mandatoryResult = result,
+            _mandatoryMirror = mirror
+        };
+        window.ConsentBar.Visibility = Visibility.Visible;
+        window.ConsentHintText.Visibility = Visibility.Collapsed;
+        window.SecondaryActionButton.Visibility = Visibility.Collapsed;
+        window.CancelButton.Content = "退出程序";
+        window.AcceptButton.Content = "立即更新";
+        if (owner is not null) window.Owner = owner;
+
+        window.ShowDialog();
     }
 
     /// <summary>MD 转 FlowDocument，样式贴当前主题：正文跟界面字体同色，标题分层，链接用强调色。</summary>
@@ -143,18 +175,111 @@ public partial class TextContentWindow : Window
         return document;
     }
 
-    private void AcceptClicked(object sender, RoutedEventArgs e)
+    private async void AcceptClicked(object sender, RoutedEventArgs e)
     {
-        DialogResult = true;
-        Close();
+        if (_mandatoryResult is null)
+        {
+            DialogResult = true;
+            Close();
+            return;
+        }
+
+        if (_isDownloadingMandatory) return;
+
+        if (!_mandatoryResult.HasDirectAsset)
+        {
+            if (!string.IsNullOrWhiteSpace(_mandatoryResult.DownloadUrl))
+                Shell.OpenUrl(_mandatoryResult.DownloadUrl);
+            DownloadProgressPanel.Visibility = Visibility.Visible;
+            DownloadProgressBar.IsIndeterminate = false;
+            DownloadProgressBar.Value = 0;
+            DownloadStatusText.Text = "已打开下载页，安装新版本后重新启动";
+            return;
+        }
+
+        _isDownloadingMandatory = true;
+        AcceptButton.IsEnabled = false;
+        AcceptButton.Content = "正在下载…";
+        DownloadProgressPanel.Visibility = Visibility.Visible;
+        DownloadProgressBar.IsIndeterminate = false;
+        DownloadProgressBar.Value = 0;
+        DownloadStatusText.Text = "正在下载安装包…";
+
+        try
+        {
+            var progress = new Progress<double>(p =>
+            {
+                DownloadProgressBar.Value = p;
+                DownloadStatusText.Text = $"正在下载安装包… {p:P0}";
+            });
+
+            var savedPath = await AppUpdateChecker.DownloadUpdateAsync(
+                _mandatoryResult.AssetDownloadUrl!,
+                _mandatoryResult.AssetName!,
+                _mandatoryMirror,
+                progress,
+                _mandatoryResult.ExpectedSha256,
+                _mandatoryResult.ChecksumFileUrl);
+
+            DownloadStatusText.Text = "校验通过，正在启动安装程序…";
+            if (savedPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = savedPath,
+                    UseShellExecute = true
+                });
+            }
+            else
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"/select,\"{savedPath}\"",
+                    UseShellExecute = true
+                });
+            }
+
+            _launchedInstaller = true;
+            Close();
+            Application.Current?.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            DownloadStatusText.Text = $"下载失败：{ex.Message}";
+            AcceptButton.IsEnabled = true;
+            AcceptButton.Content = "重试下载";
+            if (!string.IsNullOrWhiteSpace(_mandatoryResult.DownloadUrl))
+            {
+                SecondaryActionButton.Content = "浏览器下载";
+                SecondaryActionButton.Visibility = Visibility.Visible;
+            }
+        }
+        finally
+        {
+            _isDownloadingMandatory = false;
+        }
     }
 
     private void SecondaryActionClicked(object sender, RoutedEventArgs e)
     {
+        if (_mandatoryResult is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(_mandatoryResult.DownloadUrl))
+                Shell.OpenUrl(_mandatoryResult.DownloadUrl);
+            DownloadProgressPanel.Visibility = Visibility.Visible;
+            DownloadStatusText.Text = "已打开下载页，安装新版本后重新启动";
+            return;
+        }
+
         _secondaryChosen = true;
         DialogResult = false;
         Close();
     }
 
-    private void CloseClicked(object sender, RoutedEventArgs e) => Close();
+    private void CloseClicked(object sender, RoutedEventArgs e)
+    {
+        if (_mandatoryResult is not null && _launchedInstaller) return;
+        Close();
+    }
 }

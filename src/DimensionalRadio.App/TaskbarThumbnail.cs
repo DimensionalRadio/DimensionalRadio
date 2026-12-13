@@ -90,15 +90,15 @@ internal static class TaskbarThumbnail
         Apply();
     }
 
-    /// <summary>换歌就换封面，缓存作废；有图切封面模式，无图切回系统默认窗口缩略图。</summary>
-    internal static void SetCover(byte[]? cover)
+    /// <summary>换歌或封面增强状态变化就换图；force 用来把 DWM 已经缓存的旧图顶掉。</summary>
+    internal static void SetCover(byte[]? cover, bool force = false)
     {
-        if (ReferenceEquals(cover, _cover)) return;
+        if (!force && ReferenceEquals(cover, _cover)) return;
 
         _cover = cover;
         _image = Decode(cover);
 
-        if (ShouldUseIconic != _iconicActive)
+        if (ShouldUseIconic != _iconicActive || force)
         {
             Apply();
             return;

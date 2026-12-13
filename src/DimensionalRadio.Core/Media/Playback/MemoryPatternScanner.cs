@@ -3,7 +3,6 @@
 
 // 只读特征码扫描：优先扫描模块可读区域，按块读取并保留跨块重叠；不写进程、不执行代码。
 using System.Runtime.InteropServices;
-using DimensionalRadio.Core.Media.Playback;
 
 namespace DimensionalRadio.Core.Media.Playback;
 
@@ -12,7 +11,6 @@ internal static class MemoryPatternScanner
 {
     private const int ChunkBytes = 1024 * 1024;
     private const uint MemCommit = 0x1000;
-    private const uint MemPrivate = 0x20000;
     private const uint PageGuard = 0x100;
     private const uint PageNoAccess = 0x01;
     private const uint ImageSizeLimit = 512u * 1024 * 1024;

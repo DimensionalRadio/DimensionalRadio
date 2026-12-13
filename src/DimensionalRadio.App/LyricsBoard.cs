@@ -32,11 +32,10 @@ internal sealed class LyricsBoard
 
     private readonly RadioRuntime _runtime;
     private readonly PluginHost _host;
-    private readonly AppleMusicOriginalResolver _appleMusic = new();
     private readonly DispatcherTimer _timer;
 
     // 各来源交来的词按到达顺序收着，一首歌最多几个源，线性找就够。
-    // "自动"用最早交到的那份；用户手动选源只对当前这首歌生效，切歌后自动回到先到先用。
+    // "自动"按优先级挑（本地优先，其次同源直拉/QQ）；用户手动选源只对当前这首歌生效，切歌后回自动。
     private readonly List<LyricDocument> _documents = [];
     private string? _activeSource;
     private string _preferredAutoSource = "QQ 音乐";
@@ -61,9 +60,11 @@ internal sealed class LyricsBoard
     private IReadOnlyList<ILyricsPanelPlugin> _panels = [];
 
     // 桌面歌词卡要不要这份数据（窗口可见时开、藏起来时关）。
-    // 但只要桌面上还有歌词面板插件、或正在播放页开着，节拍就不能停。
+    // 但只要桌面上还有歌词面板插件、正在播放页开着、或者通知正显示歌词，节拍就不能停。
     private bool _windowWants;
     private bool _pageWants;
+    private bool _stageWants;
+    private bool _toastWants;
 
     // 每帧都过的口子，插件坏了别每帧刷日志：一个插件一轮只记一次。
     private readonly HashSet<string> _panelErrors = new(StringComparer.Ordinal);
@@ -92,7 +93,7 @@ internal sealed class LyricsBoard
     /// <summary>交来词的来源名，按到达先后排，右键菜单拿它列表。</summary>
     public IReadOnlyList<string> Sources => _documents.Select(item => item.Source).ToArray();
 
-    /// <summary>用户锁定的来源；null = 自动（先到先用）。</summary>
+    /// <summary>用户锁定的来源；null = 自动（本地优先）。</summary>
     public string? ActiveSource => _activeSource;
 
     /// <summary>
@@ -102,12 +103,23 @@ internal sealed class LyricsBoard
     private bool IsPreferredSource(string source) =>
         string.Equals(source, _preferredAutoSource, StringComparison.Ordinal);
 
-    /// <summary>切歌词来源：null 回自动（优先当前首选源，没有就先到先用），其余按名字认。</summary>
+    private const string LocalSource = "本地歌词";
+
+    /// <summary>
+    /// 来源优先级：本地歌词是用户自己配的词库，压过在线；在线里同源直拉/QQ 排第二，其余并列最后。
+    /// 同级之间还是先到先用。
+    /// </summary>
+    private int SourceRank(string source) =>
+        string.Equals(source, LocalSource, StringComparison.Ordinal) ? 2
+        : IsPreferredSource(source) ? 1
+        : 0;
+
+    /// <summary>切歌词来源：null 回自动（按优先级挑，同级先到先用），其余按名字认。</summary>
     public void SetSource(string? source)
     {
         _activeSource = source;
         _current = source is null
-            ? _documents.FirstOrDefault(item => IsPreferredSource(item.Source)) ?? _documents.FirstOrDefault()
+            ? _documents.OrderByDescending(item => SourceRank(item.Source)).FirstOrDefault()
             : _documents.FirstOrDefault(item => string.Equals(item.Source, source, StringComparison.Ordinal));
         _scanLine = null;
         _lastShown = null;
@@ -132,10 +144,26 @@ internal sealed class LyricsBoard
         RefreshTimer();
     }
 
+    /// <summary>桌面演出开着时，歌词板也得一直算词。</summary>
+    public void SetStageWants(bool wants)
+    {
+        if (_stageWants == wants) return;
+        _stageWants = wants;
+        RefreshTimer();
+    }
+
+    /// <summary>通知窗口要显示歌词（常驻条、切歌弹窗）时也得算词，不然它只拿得到歌名。</summary>
+    public void SetToastWants(bool wants)
+    {
+        if (_toastWants == wants) return;
+        _toastWants = wants;
+        RefreshTimer();
+    }
+
     /// <summary>桌面歌词卡要就开；卡不要但还有歌词面板插件或正在播放页在用，也得开着喂它们。</summary>
     private void RefreshTimer()
     {
-        if (_windowWants || _pageWants || _panels.Count > 0)
+        if (_windowWants || _pageWants || _stageWants || _toastWants || _panels.Count > 0)
         {
             _timer.Start();
         }
@@ -222,22 +250,24 @@ internal sealed class LyricsBoard
 
         PushPanels(true, true, position);
         Emit(new LyricFrame(true, WithBackground(line), translation, romanization,
-            On("desktop.scan") ? _scanWords : null, Math.Max(0, position - line.Start)));
+            _runtime.Settings.DesktopLyricsScan ? _scanWords : null, Math.Max(0, position - line.Start)));
     }
 
     /// <summary>
     /// 给桌面上画歌词的插件推一帧。词、行号、位置、句内进度都在这里算好；
     /// 暂停/没歌也推，插件自己看 Playing / HasTrack 决定冻住还是收起来。
     /// </summary>
+    /// <summary>最近一帧完整歌词状态，演出里的嵌入式歌词面板也读这一份。</summary>
+    public LyricsPanelFrame? CurrentPanelFrame { get; private set; }
+
     private void PushPanels(bool playing, bool hasTrack, double position)
     {
-        if (_panels.Count == 0) return;
-
         var lines = _current?.Lines;
         var index = lines is { Count: > 0 } ? LineIndexAt(lines, position) : -1;
         var elapsed = index >= 0 ? Math.Max(0, position - lines![index].Start) : 0;
 
         var frame = new LyricsPanelFrame(playing, hasTrack, _current, index, position, elapsed);
+        CurrentPanelFrame = frame;
 
         foreach (var panel in _panels)
         {
@@ -256,10 +286,10 @@ internal sealed class LyricsBoard
     /// <summary>副行按设置各看各的开关，一行一个，不往一起拼。</summary>
     private (string? Translation, string? Romanization) SubtitlesOf(LyricLine line)
     {
-        var translation = On("desktop.translation") && !string.IsNullOrWhiteSpace(line.Translation)
+        var translation = _runtime.Settings.DesktopLyricsTranslation && !string.IsNullOrWhiteSpace(line.Translation)
             ? line.Translation
             : null;
-        var romanization = On("desktop.romanization") && !string.IsNullOrWhiteSpace(line.Romanization)
+        var romanization = _runtime.Settings.DesktopLyricsRomanization && !string.IsNullOrWhiteSpace(line.Romanization)
             ? line.Romanization
             : null;
 
@@ -347,7 +377,7 @@ internal sealed class LyricsBoard
         return words.Count == 0 ? null : words;
     }
 
-    /// <summary>插件设置里的开关，没配过就按默认开着算。</summary>
+    /// <summary>在线歌词插件自己的开关（如 Apple 原名解析），没配过就按默认开着算。</summary>
     private bool On(string key) => _host.GetSetting("lyrics", key) != "0";
 
     /// <summary>键是"歌名␁艺人"拼的，日志里换成人话。</summary>
@@ -422,7 +452,7 @@ internal sealed class LyricsBoard
     /// <summary>Apple 曲库还原原名和原名歌手；还原出来才播原名轮。解析期间切歌就整体作废。</summary>
     private async Task ResolveThenBroadcastAsync(PlaybackSnapshot playback)
     {
-        var original = await _appleMusic.ResolveAsync(playback.Title, playback.Artist, playback.Album,
+        var original = await _runtime.AppleMusicResolver.ResolveAsync(playback.Title, playback.Artist, playback.Album,
             playback.DurationSeconds > 0 ? playback.DurationSeconds : null, CancellationToken.None);
 
         await _timer.Dispatcher.BeginInvoke(() =>
@@ -476,7 +506,7 @@ internal sealed class LyricsBoard
 
     /// <summary>
     /// 收到一份提交：按来源收进列表，右键菜单才有得选；上屏的只有"当前源"那一份。
-    /// 自动 = 先到先用，后交的不顶；锁了源就只认锁的那家。切歌后交到的直接丢弃。
+    /// 自动 = 本地歌词优先，其次同源直拉/QQ，同级先到先用；锁了源就只认锁的那家。切歌后交到的直接丢弃。
     /// </summary>
     private void Accept(int serial, string title, LyricDocument document, DateTimeOffset requested)
     {
@@ -490,7 +520,9 @@ internal sealed class LyricsBoard
         _documents.Add(document);
 
         var shouldAdopt = _activeSource is null
-            ? _current is null || (!IsPreferredSource(_current.Source) && IsPreferredSource(document.Source))
+            ? _current is null ||
+              string.Equals(_current.Source, document.Source, StringComparison.Ordinal) ||
+              SourceRank(document.Source) > SourceRank(_current.Source)
             : string.Equals(_activeSource, document.Source, StringComparison.Ordinal);
 
         if (shouldAdopt)

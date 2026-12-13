@@ -25,7 +25,9 @@ public sealed record AppUpdateResult(
     string? AssetName = null,
     string? AssetDownloadUrl = null,
     string? ExpectedSha256 = null,
-    string? ChecksumFileUrl = null)
+    string? ChecksumFileUrl = null,
+    bool IsMandatory = false,
+    string? MandatoryReason = null)
 {
     public bool HasDirectAsset => !string.IsNullOrWhiteSpace(AssetDownloadUrl) && !string.IsNullOrWhiteSpace(AssetName);
 }
@@ -48,6 +50,19 @@ public static class AppUpdateChecker
         PluginMirror mirror = PluginMirror.GitHub,
         CancellationToken cancellationToken = default)
     {
+        if (string.Equals(Environment.GetEnvironmentVariable("DIMRADIO_PREVIEW_FORCE_UPDATE"), "1", StringComparison.Ordinal))
+        {
+            return new AppUpdateResult(
+                AppUpdateStatus.UpdateAvailable,
+                currentVersion,
+                "9.9.9",
+                "次元电台 v9.9.9（强制更新预览）",
+                "### ✨ 重要更新\n- 包含关键兼容与接口调整，需要升级后继续使用。",
+                ReleasesPageUrl,
+                IsMandatory: true,
+                MandatoryReason: "此版本包含重要更新，请升级后继续使用。");
+        }
+
         if (string.Equals(Environment.GetEnvironmentVariable("DIMRADIO_PREVIEW_UPDATE"), "1", StringComparison.Ordinal))
         {
             return new AppUpdateResult(
@@ -61,14 +76,47 @@ public static class AppUpdateChecker
 
         try
         {
+            var policyTask = FetchUpdatePolicyAsync(currentVersion, mirror, cancellationToken);
             using var response = await SendApiWithMirrorAsync(LatestReleaseApi, currentVersion, mirror, cancellationToken);
+            var policy = await policyTask;
+            var isMandatory = policy is not null &&
+                              !string.IsNullOrWhiteSpace(policy.MinVersion) &&
+                              IsNewerVersion(currentVersion, policy.MinVersion);
 
-            // 仓库刚建立尚未发布首个 Release 时返回 404，按已是最新处理。
+            // 仓库刚建立尚未发布首个 Release 时返回 404，按已是最新处理；但命中强更策略时仍需拦截。
             if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                if (isMandatory)
+                {
+                    var minVer = NormalizeVersionText(policy!.MinVersion!);
+                    return new AppUpdateResult(
+                        AppUpdateStatus.UpdateAvailable,
+                        currentVersion,
+                        minVer,
+                        $"v{minVer}",
+                        "当前版本过低，请前往发布页下载最新版本。",
+                        ReleasesPageUrl,
+                        IsMandatory: true,
+                        MandatoryReason: policy.Reason);
+                }
                 return new AppUpdateResult(AppUpdateStatus.UpToDate, currentVersion, currentVersion);
+            }
 
             if (!response.IsSuccessStatusCode)
             {
+                if (isMandatory)
+                {
+                    var minVer = NormalizeVersionText(policy!.MinVersion!);
+                    return new AppUpdateResult(
+                        AppUpdateStatus.UpdateAvailable,
+                        currentVersion,
+                        minVer,
+                        $"v{minVer}",
+                        "当前版本过低，请前往发布页下载最新版本。",
+                        ReleasesPageUrl,
+                        IsMandatory: true,
+                        MandatoryReason: policy.Reason);
+                }
                 return new AppUpdateResult(AppUpdateStatus.Failed, currentVersion,
                     ErrorMessage: $"无法连接更新服务（HTTP {(int)response.StatusCode}）");
             }
@@ -76,10 +124,25 @@ public static class AppUpdateChecker
             var json = await response.Content.ReadAsStringAsync(cancellationToken);
             var release = JsonSerializer.Deserialize<GitHubRelease>(json, JsonOptions);
             if (release is null || string.IsNullOrWhiteSpace(release.TagName))
+            {
+                if (isMandatory)
+                {
+                    var minVer = NormalizeVersionText(policy!.MinVersion!);
+                    return new AppUpdateResult(
+                        AppUpdateStatus.UpdateAvailable,
+                        currentVersion,
+                        minVer,
+                        $"v{minVer}",
+                        "当前版本过低，请前往发布页下载最新版本。",
+                        ReleasesPageUrl,
+                        IsMandatory: true,
+                        MandatoryReason: policy.Reason);
+                }
                 return new AppUpdateResult(AppUpdateStatus.UpToDate, currentVersion, currentVersion);
+            }
 
             var latestText = NormalizeVersionText(release.TagName);
-            if (!IsNewerVersion(currentVersion, latestText))
+            if (!isMandatory && !IsNewerVersion(currentVersion, latestText))
                 return new AppUpdateResult(AppUpdateStatus.UpToDate, currentVersion, latestText);
 
             var notes = string.IsNullOrWhiteSpace(release.Body)
@@ -109,7 +172,9 @@ public static class AppUpdateChecker
                 AssetName: asset?.Name,
                 AssetDownloadUrl: asset?.BrowserDownloadUrl,
                 ExpectedSha256: ExtractSha256FromDigest(asset?.Digest),
-                ChecksumFileUrl: checksumAsset?.BrowserDownloadUrl);
+                ChecksumFileUrl: checksumAsset?.BrowserDownloadUrl,
+                IsMandatory: isMandatory,
+                MandatoryReason: isMandatory ? policy!.Reason : null);
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -401,6 +466,43 @@ public static class AppUpdateChecker
         if (!Version.TryParse(NormalizeVersionText(current), out var cur)) return false;
         if (!Version.TryParse(NormalizeVersionText(latest), out var lat)) return false;
         return lat > cur;
+    }
+
+    private static async Task<UpdatePolicy?> FetchUpdatePolicyAsync(
+        string currentVersion,
+        PluginMirror mirror,
+        CancellationToken cancellationToken)
+    {
+        var primary = PluginCatalog.BuildRawUrl(mirror, Repo, "main", "update-policy.json");
+        var urls = mirror == PluginMirror.GitHub
+            ? new[] { primary }
+            : new[] { primary, PluginCatalog.BuildRawUrl(PluginMirror.GitHub, Repo, "main", "update-policy.json") };
+
+        foreach (var url in urls)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.UserAgent.Add(new ProductInfoHeaderValue("DimensionalRadio", NormalizeVersionText(currentVersion)));
+                using var resp = await Http.SendAsync(req, cancellationToken);
+                if (!resp.IsSuccessStatusCode) continue;
+
+                var json = await resp.Content.ReadAsStringAsync(cancellationToken);
+                return JsonSerializer.Deserialize<UpdatePolicy>(json, JsonOptions);
+            }
+            catch
+            {
+                // 断网或拉取策略失败时不阻断启动。
+            }
+        }
+
+        return null;
+    }
+
+    private sealed class UpdatePolicy
+    {
+        [JsonPropertyName("minVersion")] public string? MinVersion { get; set; }
+        [JsonPropertyName("reason")] public string? Reason { get; set; }
     }
 
     private sealed class GitHubRelease

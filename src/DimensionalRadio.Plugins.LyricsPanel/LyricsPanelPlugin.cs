@@ -1,4 +1,3 @@
-using DimensionalRadio.Plugins;
 
 namespace DimensionalRadio.Plugins.LyricsPanel;
 
@@ -7,10 +6,11 @@ namespace DimensionalRadio.Plugins.LyricsPanel;
 /// 上下几句淡着托底，间奏时换成一排呼吸的小点。
 /// 数据和主程序自带的桌面歌词卡同源，偏移插件调过的轴这里一并吃。
 /// </summary>
-public sealed class LyricsPanelPlugin : ILyricsPanelPlugin, ILockablePanelPlugin, IOpenSourcePlugin
+public sealed class LyricsPanelPlugin : ILyricsPanelPlugin, ILockablePanelPlugin, IShowPanelPlugin, IOpenSourcePlugin
 {
     private IPluginContext? _context;
     private LyricsPanelWindow? _window;
+    private bool _showHosted;
 
     public IReadOnlyList<OssNotice> OpenSourceNotices { get; } =
     [
@@ -53,9 +53,24 @@ public sealed class LyricsPanelPlugin : ILyricsPanelPlugin, ILockablePanelPlugin
     public void Initialize(IPluginContext context) => _context = context;
 
     /// <summary>宿主在启动、重载、设置保存后调：按当前设置决定摆上桌面、收走还是刷新参数。</summary>
+    /// <summary>为演出新建一份歌词内容；独立桌面窗口的开关不影响这里。</summary>
+    public IShowPanel CreateShowPanel() => new EmbeddedLyricsPanel(_context ?? throw new InvalidOperationException("插件尚未初始化"));
+
+    /// <summary>演出里已经用了这份歌词，桌面窗口先收起；用户的启用设置原样保留。</summary>
+    public bool ShowHosted
+    {
+        get => _showHosted;
+        set
+        {
+            if (_showHosted == value) return;
+            _showHosted = value;
+            RefreshPanel();
+        }
+    }
+
     public void RefreshPanel()
     {
-        var enabled = ReadBool("enabled");
+        var enabled = ReadBool("enabled") && !_showHosted;
 
         if (enabled && _window is null)
         {

@@ -30,25 +30,25 @@
         <!-- 标题栏 -->
         <Grid Grid.Row="0" Margin="20,0,10,0">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock x:Name="TitleText" FontSize="14" FontWeight="SemiBold"
+                <TextBlock x:Name="TitleText" FontSize="{StaticResource Fs14}" FontWeight="SemiBold"
                            TextTrimming="CharacterEllipsis" MaxWidth="640" VerticalAlignment="Center" />
-                <Border x:Name="QualityBadge" CornerRadius="6" Padding="7,2" Margin="10,0,0,0"
+                <Border x:Name="QualityBadge" CornerRadius="{StaticResource R6}" Padding="7,2" Margin="10,0,0,0"
                         Background="#2638BDF8" VerticalAlignment="Center" Visibility="Collapsed">
-                    <TextBlock x:Name="QualityText" FontSize="11" Foreground="#7DD3FC" />
+                    <TextBlock x:Name="QualityText" FontSize="{StaticResource Fs11}" Foreground="#7DD3FC" />
                 </Border>
             </StackPanel>
             <Button HorizontalAlignment="Right" VerticalAlignment="Center"
                     Style="{StaticResource CloseCaptionButton}" Click="CloseClicked"
                     shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}" />
             </Button>
         </Grid>
 
         <!-- libmpv 视频渲染画布 -->
-        <Border Grid.Row="1" Margin="16,0,16,0" CornerRadius="10" Background="#000000" ClipToBounds="True">
+        <Border Grid.Row="1" Margin="16,0,16,0" CornerRadius="{StaticResource R10}" Background="#000000" ClipToBounds="True">
             <Grid>
                 <views:MpvViewHost x:Name="PlayerHost" />
-                <TextBlock x:Name="OverlayHint" Foreground="#CCFFFFFF" FontSize="13"
+                <TextBlock x:Name="OverlayHint" Foreground="#CCFFFFFF" FontSize="{StaticResource Fs13}"
                            HorizontalAlignment="Center" VerticalAlignment="Center"
                            IsHitTestVisible="False" />
             </Grid>
@@ -57,7 +57,7 @@
         <!-- 底部播放控制条 -->
         <Border Grid.Row="2" Margin="16,12,16,16" Background="{DynamicResource PanelBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                CornerRadius="12" Padding="14,10">
+                CornerRadius="{StaticResource R12}" Padding="14,10">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -71,17 +71,17 @@
 
                 <Button Grid.Column="0" Style="{StaticResource GhostButton}" Padding="8,5" ToolTip="后退 5 秒"
                         Click="RewindClicked">
-                    <TextBlock Text="&#xE892;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
+                    <TextBlock Text="&#xE892;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}" />
                 </Button>
 
                 <Button x:Name="PlayPauseButton" Grid.Column="1" Style="{StaticResource PrimaryButton}"
                         Padding="12,5" Margin="6,0" ToolTip="播放/暂停（空格）" Click="PlayPauseClicked">
-                    <TextBlock x:Name="PlayPauseIcon" Text="&#xE769;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
+                    <TextBlock x:Name="PlayPauseIcon" Text="&#xE769;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}" />
                 </Button>
 
                 <Button Grid.Column="2" Style="{StaticResource GhostButton}" Padding="8,5" ToolTip="前进 5 秒"
                         Click="ForwardClicked">
-                    <TextBlock Text="&#xE893;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
+                    <TextBlock Text="&#xE893;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}" />
                 </Button>
 
                 <Slider x:Name="SeekSlider" Grid.Column="3" VerticalAlignment="Center" Margin="14,0,12,0"
@@ -94,7 +94,7 @@
 
                 <Button Grid.Column="5" Style="{StaticResource GhostButton}" Padding="7,5" ToolTip="静音"
                         Click="MuteClicked">
-                    <TextBlock x:Name="MuteIcon" Text="&#xE767;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
+                    <TextBlock x:Name="MuteIcon" Text="&#xE767;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}" />
                 </Button>
 
                 <Slider x:Name="VolumeSlider" Grid.Column="6" VerticalAlignment="Center" Margin="6,0,0,0"

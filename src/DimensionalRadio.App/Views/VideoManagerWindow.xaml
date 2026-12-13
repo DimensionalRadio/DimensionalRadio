@@ -27,18 +27,18 @@
 
         <!-- 标题栏 -->
         <Grid Grid.Row="0" Margin="24,0,12,0" Height="52">
-            <TextBlock Text="管理下载视频" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <TextBlock Text="管理下载视频" FontSize="{StaticResource Fs15}" FontWeight="SemiBold" VerticalAlignment="Center" />
             <Button HorizontalAlignment="Right" VerticalAlignment="Center"
                     Style="{StaticResource CloseCaptionButton}" Click="CloseClicked"
                     shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}" />
             </Button>
         </Grid>
 
         <!-- 顶部统计与一键清理未绑定 -->
         <Border Grid.Row="1" Margin="24,0,24,14" Background="{DynamicResource PanelBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                CornerRadius="12" Padding="16,12">
+                CornerRadius="{StaticResource R12}" Padding="16,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -46,14 +46,14 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="SummaryText" Text="正在扫描视频…" FontSize="13" FontWeight="Medium" />
+                    <TextBlock x:Name="SummaryText" Text="正在扫描视频…" FontSize="{StaticResource Fs13}" FontWeight="Medium" />
                     <TextBlock x:Name="StatusBanner" Style="{StaticResource Caption}" Margin="0,2,0,0"
                                Visibility="Collapsed" />
                 </StackPanel>
                 <Button x:Name="OpenDirButton" Grid.Column="1" Content="打开目录" Style="{StaticResource GhostButton}"
-                        Padding="12,5" FontSize="12" Margin="0,0,8,0" Click="OpenDirectoryClicked" />
+                        Padding="12,5" FontSize="{StaticResource Fs12}" Margin="0,0,8,0" Click="OpenDirectoryClicked" />
                 <Button x:Name="CleanUnusedButton" Grid.Column="2" Content="清理未绑定视频" Style="{StaticResource PrimaryButton}"
-                        Padding="14,5" FontSize="12" Click="CleanUnusedClicked" />
+                        Padding="14,5" FontSize="{StaticResource Fs12}" Click="CleanUnusedClicked" />
             </Grid>
         </Border>
 
@@ -70,7 +70,7 @@
                         <DataTemplate>
                             <Border Background="{DynamicResource PanelBrush}"
                                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                                    CornerRadius="12" Padding="12" Margin="0,0,0,10">
+                                    CornerRadius="{StaticResource R12}" Padding="12" Margin="0,0,0,10">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="120" />
@@ -79,10 +79,10 @@
                                     </Grid.ColumnDefinitions>
 
                                     <!-- 左侧预览图 -->
-                                    <Border Grid.Column="0" Width="120" Height="68" CornerRadius="8"
+                                    <Border Grid.Column="0" Width="120" Height="68" CornerRadius="{StaticResource R8}"
                                             Background="{DynamicResource SurfaceBrush}" ClipToBounds="True">
                                         <Grid>
-                                            <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="22"
+                                            <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs22}"
                                                        Foreground="{DynamicResource MutedBrush}" Opacity="0.45"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
@@ -91,19 +91,19 @@
 
                                     <!-- 中间信息 -->
                                     <StackPanel Grid.Column="1" Margin="14,0,14,0" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding FileName}" FontSize="13.5" FontWeight="SemiBold"
+                                        <TextBlock Text="{Binding FileName}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
                                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" />
 
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                            <TextBlock Text="{Binding SizeText}" FontSize="12" FontWeight="Medium"
+                                            <TextBlock Text="{Binding SizeText}" FontSize="{StaticResource Fs12}" FontWeight="Medium"
                                                        Foreground="{DynamicResource AccentBrush}" />
                                             <TextBlock Text="{Binding MetaText}" Style="{StaticResource Caption}"
                                                        Margin="8,0,0,0" />
                                         </StackPanel>
 
                                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                            <Border CornerRadius="6" Padding="7,2" Background="{Binding BadgeBackground}">
-                                                <TextBlock Text="{Binding BindingText}" FontSize="11"
+                                            <Border CornerRadius="{StaticResource R6}" Padding="7,2" Background="{Binding BadgeBackground}">
+                                                <TextBlock Text="{Binding BindingText}" FontSize="{StaticResource Fs11}"
                                                            Foreground="{Binding BadgeForeground}"
                                                            TextTrimming="CharacterEllipsis" MaxWidth="360" />
                                             </Border>
@@ -116,16 +116,16 @@
                                     <!-- 右侧操作 -->
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Content="预览" Style="{StaticResource GhostButton}"
-                                                Padding="10,5" FontSize="12" Margin="0,0,8,0"
+                                                Padding="10,5" FontSize="{StaticResource Fs12}" Margin="0,0,8,0"
                                                 IsEnabled="{Binding CanOperate}"
                                                 Click="PreviewClicked" Tag="{Binding}" />
                                         <Button Content="降清晰度" Style="{StaticResource GhostButton}"
-                                                Padding="10,5" FontSize="12" Margin="0,0,8,0"
+                                                Padding="10,5" FontSize="{StaticResource Fs12}" Margin="0,0,8,0"
                                                 Visibility="{Binding CanRedownload, Converter={StaticResource BoolToVisibility}}"
                                                 IsEnabled="{Binding CanOperate}"
                                                 Click="CompressClicked" Tag="{Binding}" />
                                         <Button Content="删除" Style="{StaticResource GhostButton}"
-                                                Padding="10,5" FontSize="12"
+                                                Padding="10,5" FontSize="{StaticResource Fs12}"
                                                 IsEnabled="{Binding CanOperate}"
                                                 Click="DeleteClicked" Tag="{Binding}" />
                                     </StackPanel>

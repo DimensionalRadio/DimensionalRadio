@@ -1,0 +1,412 @@
+<UserControl x:Class="DimensionalRadio.App.Views.WallpaperCenterView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+
+    <UserControl.Resources>
+        <Style x:Key="WallpaperCardBorder" TargetType="Border">
+            <Setter Property="Padding" Value="9" />
+            <Setter Property="Margin" Value="0,0,14,16" />
+            <Setter Property="CornerRadius" Value="{StaticResource R14}" />
+            <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource PanelAltBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="WallpaperCoverButton" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="WallpaperDownloadButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="Padding" Value="9,4" />
+            <Setter Property="FontSize" Value="{StaticResource Fs11_5}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="WallpaperSectionItem" TargetType="ListBoxItem">
+            <Setter Property="Margin" Value="0,0,4,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Pill" CornerRadius="{StaticResource R8}" Padding="16,7" Background="Transparent">
+                            <TextBlock x:Name="Label" Text="{Binding}" FontSize="{StaticResource Fs13}"
+                                       Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource HoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                                <Setter TargetName="Label" Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="WallpaperTagItem" TargetType="ListBoxItem">
+            <Setter Property="Margin" Value="0,0,4,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Pill" CornerRadius="12" Padding="12,5" Background="Transparent">
+                            <TextBlock x:Name="Label" Text="{Binding}" FontSize="{StaticResource Fs11_5}"
+                                       Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource HoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="30,4,28,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="2,2,2,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" CornerRadius="{StaticResource R10}" Padding="4"
+                    Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                <ListBox ItemsSource="{Binding Sections}" SelectedItem="{Binding SelectedSection}"
+                         ItemContainerStyle="{StaticResource WallpaperSectionItem}"
+                         Background="Transparent" BorderThickness="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
+            </Border>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource Fs11_5}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
+                <Button Content="选择本地壁纸" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
+                        Command="{Binding PickDefaultSceneCommand}" />
+                <Button Content="刷新" Style="{StaticResource GhostButton}"
+                        Command="{Binding RefreshCommand}" />
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <ScrollViewer x:Name="OnlineScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          Padding="0,0,6,0" SizeChanged="OnOnlineScrollSizeChanged"
+                          Visibility="{Binding IsOnlineTab, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel>
+                    <Grid>
+                    <ItemsControl ItemsSource="{Binding Wallpapers}" Margin="0,0,-14,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="3" VerticalAlignment="Top" Loaded="OnOnlineCardsGridLoaded" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource WallpaperCardBorder}" ToolTip="{Binding Description}">
+                                    <StackPanel>
+                                        <Grid Height="156">
+                                            <Border CornerRadius="{StaticResource R10}" ClipToBounds="True"
+                                                    Background="{DynamicResource PanelAltBrush}">
+                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                            </Border>
+
+                                            <Button Style="{StaticResource WallpaperCoverButton}" ToolTip="预览"
+                                                    Command="{Binding DataContext.OpenPreviewCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" />
+
+                                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
+                                                    Padding="7,2" CornerRadius="{StaticResource R8}"
+                                                    Background="#CC0F766E"
+                                                    IsHitTestVisible="False"
+                                                    Visibility="{Binding IsDesktop, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock Text="当前桌面" FontSize="{StaticResource Fs10_5}" Foreground="White" />
+                                            </Border>
+
+                                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
+                                                    Padding="7,2" CornerRadius="{StaticResource R8}"
+                                                    Background="{DynamicResource AccentBrush}"
+                                                    IsHitTestVisible="False"
+                                                    Visibility="{Binding IsDownloaded, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock Text="已下载" FontSize="{StaticResource Fs10_5}" Foreground="White" />
+                                            </Border>
+                                        </Grid>
+
+                                        <TextBlock Text="{Binding Title}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
+                                                   Margin="2,10,2,0" TextTrimming="CharacterEllipsis" />
+
+                                        <TextBlock Text="{Binding AuthorLine}" FontSize="{StaticResource Fs11}"
+                                                   Margin="2,3,2,0" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource MutedBrush}"
+                                                   Visibility="{Binding HasAuthorLine, Converter={StaticResource BoolToVisibility}}" />
+
+                                        <TextBlock Text="{Binding Description}" FontSize="{StaticResource Fs11_5}" Height="32"
+                                                   Margin="2,5,2,0" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource MutedBrush}" />
+
+                                        <ItemsControl ItemsSource="{Binding Tags}" Margin="2,6,2,0"
+                                                      Visibility="{Binding HasTags, Converter={StaticResource BoolToVisibility}}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="{DynamicResource AccentSoftBrush}"
+                                                            CornerRadius="{StaticResource R6}" Padding="6,2" Margin="0,0,5,4">
+                                                        <TextBlock Text="{Binding}" FontSize="{StaticResource Fs10_5}"
+                                                                   Foreground="{DynamicResource AccentBrush}" />
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <Grid Margin="2,8,2,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Resolution}" FontSize="{StaticResource Fs11}"
+                                                           Foreground="{DynamicResource MutedBrush}" />
+                                                <TextBlock Text="·" FontSize="{StaticResource Fs11}" Margin="4,0"
+                                                           Foreground="{DynamicResource MutedBrush}" />
+                                                <TextBlock Text="{Binding SizeText}" FontSize="{StaticResource Fs11}"
+                                                           Foreground="{DynamicResource MutedBrush}" />
+                                                <TextBlock Text="·" FontSize="{StaticResource Fs11}" Margin="4,0"
+                                                           Foreground="{DynamicResource MutedBrush}" />
+                                                <TextBlock Text="{Binding KindText}" FontSize="{StaticResource Fs11}"
+                                                           Foreground="{DynamicResource MutedBrush}" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                                <Button Style="{StaticResource WallpaperDownloadButton}"
+                                                        Content="{Binding DesktopText}"
+                                                        IsEnabled="{Binding CanSetDesktop}"
+                                                        Command="{Binding DataContext.SetAsDesktopCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}" />
+                                                <Button Style="{StaticResource WallpaperDownloadButton}" Margin="5,0,0,0"
+                                                        Content="{Binding DownloadText}"
+                                                        IsEnabled="{Binding CanDownload}"
+                                                        Command="{Binding DataContext.DownloadCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="{Binding EmptyText}" FontSize="{StaticResource Fs14}" HorizontalAlignment="Center"
+                                   Foreground="{DynamicResource MutedBrush}" />
+                    </StackPanel>
+                    </Grid>
+
+                    <Border Margin="0,6,0,58" Padding="14,10" CornerRadius="{StaticResource R10}"
+                            Background="{DynamicResource PanelBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                        <TextBlock Text="免责声明：在线壁纸资源来源于公开网络收集与社区投稿，版权归原作者及相关权利人所有，仅供个人学习交流与本地桌面美化使用，严禁用于任何商业用途。如涉及版权问题，请联系我们及时下架处理。"
+                                   FontSize="{StaticResource Fs11_5}" Foreground="{DynamicResource MutedBrush}"
+                                   TextWrapping="Wrap" LineHeight="18" />
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 底部居中悬浮标签筛选胶囊 -->
+            <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12"
+                    CornerRadius="18" Padding="6,5"
+                    Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                    Visibility="{Binding IsOnlineTab, Converter={StaticResource BoolToVisibility}}">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.32" RenderingBias="Performance" />
+                </Border.Effect>
+                <ListBox ItemsSource="{Binding TagFilters}" SelectedItem="{Binding SelectedTag}"
+                         ItemContainerStyle="{StaticResource WallpaperTagItem}"
+                         Background="Transparent" BorderThickness="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
+            </Border>
+
+            <Grid Visibility="{Binding IsLocalTab, Converter={StaticResource BoolToVisibility}}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" Background="{DynamicResource PanelBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        CornerRadius="{StaticResource R12}" Padding="16,12" Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding LocalSummary}" FontSize="{StaticResource Fs13}" FontWeight="Medium" />
+                            <TextBlock Text="{Binding LocalFolder}" FontSize="{StaticResource Fs11_5}"
+                                       Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource MutedBrush}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="空间管理" Style="{StaticResource GhostButton}"
+                                    Margin="0,0,8,0" Command="{Binding OpenVideoManagerCommand}" />
+                            <Button Content="打开文件夹" Style="{StaticResource GhostButton}"
+                                    Command="{Binding OpenLocalFolderCommand}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="1">
+                    <ScrollViewer x:Name="LocalScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Padding="0,0,6,0" SizeChanged="OnLocalScrollSizeChanged">
+                        <ItemsControl ItemsSource="{Binding LocalVideos}" Margin="0,0,-14,0">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="3" VerticalAlignment="Top" Loaded="OnLocalCardsGridLoaded" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource WallpaperCardBorder}" ToolTip="{Binding FullPath}">
+                                        <StackPanel>
+                                            <Grid Height="156">
+                                                <Border CornerRadius="{StaticResource R10}" ClipToBounds="True"
+                                                        Background="{DynamicResource PanelAltBrush}">
+                                                    <Grid>
+                                                        <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs24}"
+                                                                   Foreground="{DynamicResource MutedBrush}" Opacity="0.45"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                    </Grid>
+                                                </Border>
+
+                                                <Button Style="{StaticResource WallpaperCoverButton}" ToolTip="预览"
+                                                        IsEnabled="{Binding CanOperate}"
+                                                        Command="{Binding DataContext.OpenLocalPreviewCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}" />
+
+                                                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
+                                                        Padding="7,2" CornerRadius="{StaticResource R8}"
+                                                        Background="#CC0F766E"
+                                                        IsHitTestVisible="False"
+                                                        Visibility="{Binding IsDesktop, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock Text="当前桌面" FontSize="{StaticResource Fs10_5}" Foreground="White" />
+                                                </Border>
+                                            </Grid>
+
+                                            <TextBlock Text="{Binding FileName}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
+                                                       Margin="2,10,2,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" />
+
+                                            <Border CornerRadius="{StaticResource R6}" Padding="7,2" Margin="2,6,2,0"
+                                                    HorizontalAlignment="Left" Background="{Binding BadgeBackground}"
+                                                    ToolTip="{Binding BindingText}">
+                                                <TextBlock Text="{Binding BindingText}" FontSize="{StaticResource Fs10_5}"
+                                                           Foreground="{Binding BadgeForeground}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </Border>
+
+                                            <Grid Margin="2,10,2,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding SizeText}" FontSize="{StaticResource Fs11}"
+                                                               Foreground="{DynamicResource MutedBrush}" />
+                                                    <TextBlock Text="{Binding Resolution, StringFormat='· {0}'}" FontSize="{StaticResource Fs11}"
+                                                               Margin="4,0,0,0" Foreground="{DynamicResource MutedBrush}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding Resolution}" Value="">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </StackPanel>
+
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                                    <Button Style="{StaticResource WallpaperDownloadButton}" Content="绑定场景"
+                                                            IsEnabled="{Binding CanOperate}"
+                                                            Tag="{Binding}" Click="OnBindLocalSceneClick" />
+                                                    <Button Style="{StaticResource WallpaperDownloadButton}" Margin="5,0,0,0"
+                                                            Content="{Binding DesktopText}"
+                                                            IsEnabled="{Binding CanOperate}"
+                                                            Command="{Binding DataContext.SetLocalAsDesktopCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                            CommandParameter="{Binding}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Visibility="{Binding IsLocalEmpty, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="下载目录里还没有视频" FontSize="{StaticResource Fs14}" HorizontalAlignment="Center"
+                                   Foreground="{DynamicResource MutedBrush}" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

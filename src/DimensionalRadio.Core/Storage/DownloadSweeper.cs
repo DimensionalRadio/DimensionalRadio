@@ -1,4 +1,3 @@
-using DimensionalRadio.Core;
 
 namespace DimensionalRadio.Core.Storage;
 
@@ -12,7 +11,7 @@ public static class DownloadSweeper
 
     /// <returns>删掉的文件数。</returns>
     public static int Clean(string directory, IReadOnlyCollection<string> boundPaths,
-        IReadOnlyDictionary<string, DateTime> lastPlayed, TimeSpan age)
+        IReadOnlyDictionary<string, DateTime> lastPlayed, TimeSpan age, string? extraKeepPath = null)
     {
         if (!Directory.Exists(directory)) return 0;
 
@@ -20,6 +19,13 @@ public static class DownloadSweeper
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(Path.GetFullPath)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // 桌面默认场景不挂在任何作品上，不单独保下来的话会被当成吃灰视频清掉。
+        if (!string.IsNullOrWhiteSpace(extraKeepPath))
+        {
+            try { keep.Add(Path.GetFullPath(extraKeepPath)); }
+            catch { /* 路径坏了就交给后面的删除逻辑，别让清理任务整个挂掉 */ }
+        }
 
         var cutoff = DateTime.UtcNow - age;
         var deleted = 0;

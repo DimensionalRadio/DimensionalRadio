@@ -1,5 +1,4 @@
 using System.Reflection;
-using DimensionalRadio.Plugins;
 
 [assembly: AssemblyMetadata("PluginFooter",
     "数据来源：天气、空气质量与地理编码由 Open-Meteo.com 提供（CC BY 4.0）\n自动 IP 定位服务：useragentinfo / IPIP.NET / ipwho.is")]

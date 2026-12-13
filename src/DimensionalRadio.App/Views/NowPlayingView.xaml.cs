@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -87,6 +88,22 @@ public partial class NowPlayingView : UserControl
         ApplySpectrumBrush();
     }
 
+    private void OnCoverBadgeClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (Window.GetWindow(this) is not MainWindow main) return;
+
+        // 开发者选项开着就改说封面参数，点一次也落一条日志，方便回头核对
+        if (_boundVm?.BuildCoverReport() is { } report)
+        {
+            Core.RadioLog.Info($"封面参数：{report}");
+            main.ShowToast(report);
+            return;
+        }
+
+        main.ShowToast("当前显示的是自动匹配的高清封面。如果配图不对，在设置里关闭「高清封面增强」即可。");
+    }
+
     private void OnSpectrumSizeChanged(object sender, SizeChangedEventArgs e) =>
         RebuildSpectrumIfNeeded(force: false);
 
@@ -132,6 +149,9 @@ public partial class NowPlayingView : UserControl
             _mirroredLevels = new float[displayBands];
             _renderLevels = new float[displayBands];
         }
+
+        // 重建前先把旧频谱从画布摘掉，不然拖动窗口时新旧图形会叠在一起。
+        SpectrumCanvas.Children.Clear();
 
         _visuals = new SpectrumVisualSet(
             SpectrumCanvas,

@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core;
 
 namespace DimensionalRadio.App;
@@ -184,6 +185,28 @@ internal sealed class TrayIcon : IDisposable
                 runtime.IsWallpaperManuallyPaused ? "\uE768" : "\uE769",
                 runtime.IsWallpaperManuallyPaused ? "恢复壁纸" : "暂停壁纸",
                 () => runtime.ToggleWallpaperPaused());
+
+            var audioOn = runtime.Settings.WallpaperAudioEnabled;
+            AddItem(
+                audioOn ? "\uE74F" : "\uE767",
+                audioOn ? "壁纸静音" : "开启壁纸声音",
+                () =>
+                {
+                    var updated = runtime.Settings.Clone();
+                    updated.WallpaperAudioEnabled = !audioOn;
+                    runtime.UpdateSettings(updated);
+                });
+            AddItem("\uE711", "退出壁纸", () => _ = runtime.ExitWallpaperAsync(), accentIcon: false);
+        }
+
+        if (Application.Current.MainWindow is MainWindow { DataContext: MainViewModel mainVm } && mainVm.Show.Enabled)
+        {
+            AddSeparator();
+            AddItem(
+                mainVm.Show.IsShowManuallyPaused ? "\uE768" : "\uE769",
+                mainVm.Show.IsShowManuallyPaused ? "恢复演出" : "暂停演出",
+                () => mainVm.Show.ToggleShowPaused());
+            AddItem("\uE711", "退出演出", () => mainVm.Show.ExitShow(), accentIcon: false);
         }
 
         // 纳入统一管理的桌面挂件在这里一键隐藏或锁定，指令逐窗下发到插件。

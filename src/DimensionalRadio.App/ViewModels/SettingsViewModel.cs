@@ -32,6 +32,19 @@ public sealed record TrackToastHoverModeOption(TrackToastHoverMode Value, string
 {
     public override string ToString() => Label;
 }
+public sealed record ToastDisplayModeOption(ToastDisplayMode Value, string Label)
+{
+    public override string ToString() => Label;
+}
+public sealed record TrackToastSeekStyleOption(TrackToastSeekStyle Value, string Label)
+{
+    public override string ToString() => Label;
+}
+
+public sealed record TrackToastClickActionOption(TrackToastClickAction Value, string Label)
+{
+    public override string ToString() => Label;
+}
 
 /// <summary>通知页多选显示器的单条勾选项。</summary>
 public partial class ToastMonitorOption(int index, string label, bool isSelected, Action? onChanged = null) : ObservableObject
@@ -40,6 +53,9 @@ public partial class ToastMonitorOption(int index, string label, bool isSelected
     public string Label { get; } = label;
 
     [ObservableProperty] private bool _isSelected = isSelected;
+
+    /// <summary>位置预览当前在编这一块屏（只在"每块屏幕用不同位置"打开时有意义）。</summary>
+    [ObservableProperty] private bool _isEditing;
 
     partial void OnIsSelectedChanged(bool value) => onChanged?.Invoke();
 }
@@ -172,7 +188,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
             Persist();
         };
 
-        // 插件中心装了或卸了样式包，这里的下拉要立刻跟上。
+        // 扩展中心装了或卸了样式包，这里的下拉要立刻跟上。
         _host.Changed += OnPluginHostChanged;
 
         // 插件自己写了设置（频谱上点锁定、右键开关背景框），把控件同步成实际状态。
@@ -207,6 +223,10 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private bool _monitorOnStartup = true;
     [ObservableProperty] private bool _usePlaybackSupplement = true;
     [ObservableProperty] private bool _enhanceCoverArtwork = true;
+
+    /// <summary>播放器上报位置和实际出声的差，单位毫秒，拖动当场生效。</summary>
+    [ObservableProperty] private double _progressLeadMs;
+    [ObservableProperty] private string _progressLeadText = "0 ms";
     [ObservableProperty] private PluginMirror _mirror = PluginMirror.GitHub;
 
     /// <summary>接在这台机器上的显示器，0 是主屏。插拔显示器后 Refresh 会重建。</summary>
@@ -222,14 +242,83 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     /// <summary>任务栏缩略图显示正在播的封面。</summary>
     [ObservableProperty] private bool _taskbarCover = true;
 
+    /// <summary>桌面歌词：窗口归主程序画，歌词由各歌词插件供。</summary>
+    [ObservableProperty] private bool _desktopLyrics;
+
+    /// <summary>桌面歌词的副行与逐字开关。</summary>
+    [ObservableProperty] private bool _desktopLyricsTranslation = true;
+    [ObservableProperty] private bool _desktopLyricsRomanization = true;
+    [ObservableProperty] private bool _desktopLyricsScan = true;
+    [ObservableProperty] private bool _desktopLyricsAutoInverse = true;
+
     /// <summary>检测到前台全屏应用或游戏时自动暂停壁纸。</summary>
     [ObservableProperty] private bool _pauseOnFullscreen = true;
 
-    /// <summary>切歌灵动岛通知开关、位置、悬停行为、停留时长、多屏与全屏显示。</summary>
+    /// <summary>壁纸自带的声音要不要放出来。</summary>
+    [ObservableProperty] private bool _wallpaperAudioEnabled;
+
+    /// <summary>壁纸音量，0-100。</summary>
+    [ObservableProperty] private double _wallpaperVolume = 70;
+
+    /// <summary>桌面默认场景的路径和显示名，设置页直接管理当前这一份。</summary>
+    [ObservableProperty] private string _defaultScenePath = string.Empty;
+    [ObservableProperty] private string _defaultSceneTitle = string.Empty;
+    [ObservableProperty] private string _defaultSceneNotice = string.Empty;
+
+    public bool HasDefaultScene => !string.IsNullOrWhiteSpace(DefaultScenePath);
+
+    public string DefaultSceneText
+    {
+        get
+        {
+            if (!HasDefaultScene) return "未设置";
+            var title = string.IsNullOrWhiteSpace(DefaultSceneTitle)
+                ? Path.GetFileNameWithoutExtension(DefaultScenePath)
+                : DefaultSceneTitle;
+            return File.Exists(DefaultScenePath) ? title : $"{title}（文件不存在）";
+        }
+    }
+
+    public string DefaultSceneActionText => HasDefaultScene ? "更换" : "选择";
+    public bool HasDefaultSceneNotice => !string.IsNullOrWhiteSpace(DefaultSceneNotice);
+
+    partial void OnDefaultScenePathChanged(string value) => NotifyDefaultScene();
+    partial void OnDefaultSceneTitleChanged(string value) => NotifyDefaultScene();
+    partial void OnDefaultSceneNoticeChanged(string value) => OnPropertyChanged(nameof(HasDefaultSceneNotice));
+
+    private void NotifyDefaultScene()
+    {
+        OnPropertyChanged(nameof(HasDefaultScene));
+        OnPropertyChanged(nameof(DefaultSceneText));
+        OnPropertyChanged(nameof(DefaultSceneActionText));
+    }
+
+    /// <summary>通知开关、形态、位置、悬停行为、停留时长、多屏与全屏显示。</summary>
     [ObservableProperty] private bool _trackToastEnabled = true;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TrackToastDurationLabel))]
+    private ToastDisplayModeOption _selectedTrackToastDisplayMode = new(ToastDisplayMode.OnTrackChange, "仅在切歌时显示");
+    [ObservableProperty] private TrackToastClickActionOption _selectedTrackToastClickAction = new(TrackToastClickAction.OpenNowPlaying, "打开次元电台");
     [ObservableProperty] private double _trackToastDurationSeconds = 4.0;
     [ObservableProperty] private TrackToastPosition _trackToastPosition = TrackToastPosition.TopCenter;
-    [ObservableProperty] private TrackToastHoverModeOption _selectedTrackToastHoverMode = new(TrackToastHoverMode.ShowControls, "切换为播控按钮");
+
+    /// <summary>每块屏幕单独设位置；关掉就是所有屏幕共用 <see cref="TrackToastPosition"/>。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToastEditingPosition))]
+    [NotifyPropertyChangedFor(nameof(ToastEditingTargetLabel))]
+    [NotifyPropertyChangedFor(nameof(IsToastPerMonitorEditing))]
+    [NotifyPropertyChangedFor(nameof(IsToastHijackedByDesktopLyrics))]
+    private bool _trackToastPerMonitorPosition;
+
+    /// <summary>单独模式下，位置预览当前在编哪一块屏。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToastEditingPosition))]
+    [NotifyPropertyChangedFor(nameof(ToastEditingTargetLabel))]
+    [NotifyPropertyChangedFor(nameof(IsToastHijackedByDesktopLyrics))]
+    private ToastMonitorOption? _toastEditingMonitor;
+
+    [ObservableProperty] private TrackToastHoverModeOption _selectedTrackToastHoverMode = new(TrackToastHoverMode.ShowControls, "展开播控按钮");
+    [ObservableProperty] private TrackToastSeekStyleOption _selectedTrackToastSeekStyle = new(TrackToastSeekStyle.Bar, "普通进度条");
     [ObservableProperty] private bool _trackToastShowInFullscreen;
     [ObservableProperty] private ObservableCollection<ToastMonitorOption> _toastMonitors = [];
     [ObservableProperty] private bool _ignoreBrowserSmtc = true;
@@ -237,13 +326,80 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
     public IReadOnlyList<double> TrackToastDurations { get; } = [2, 3, 4, 5, 6, 8];
 
+    // 排列按常用在前；存盘用枚举数字，跟这里的顺序无关
     public IReadOnlyList<TrackToastHoverModeOption> TrackToastHoverModes { get; } =
     [
-        new(TrackToastHoverMode.ShowControls, "切换为播控按钮"),
-        new(TrackToastHoverMode.PauseOnly, "仅暂停倒计时")
+        new(TrackToastHoverMode.ShowControls, "展开播控按钮"),
+        new(TrackToastHoverMode.ShowFullPanel, "展开完整面板"),
+        new(TrackToastHoverMode.ShowInfo, "展开歌曲信息"),
+        new(TrackToastHoverMode.PauseOnly, "不展开")
     ];
 
-    public string TrackToastPositionLabel => TrackToastPosition switch
+    public IReadOnlyList<ToastDisplayModeOption> TrackToastDisplayModes { get; } =
+    [
+        new(ToastDisplayMode.OnTrackChange, "仅在切歌时显示"),
+        new(ToastDisplayMode.PersistentLyrics, "常驻显示歌词")
+    ];
+
+    // 下拉里的顺序：常用在前，"什么都不做"垫底。存盘走枚举数值，跟这里的排列无关，改顺序不动枚举。
+    public IReadOnlyList<TrackToastSeekStyleOption> TrackToastSeekStyles { get; } =
+    [
+        new(TrackToastSeekStyle.Bar, "普通进度条"),
+        new(TrackToastSeekStyle.Wave, "波浪线进度条")
+    ];
+
+    public IReadOnlyList<TrackToastClickActionOption> TrackToastClickActions { get; } =
+    [
+        new(TrackToastClickAction.OpenNowPlaying, "打开次元电台"),
+        new(TrackToastClickAction.OpenPlayer, "打开播放器"),
+        new(TrackToastClickAction.DoNothing, "什么都不做")
+    ];
+
+    /// <summary>各屏单独设过的位置，索引即显示器编号；没记的屏跟着共用值走。</summary>
+    private readonly Dictionary<int, TrackToastPosition> _toastMonitorPositions = [];
+
+    /// <summary>
+    /// 位置预览实际在编的值：单独模式读写当前那块屏，共用模式读写全局值。
+    /// 六个定位点、可拖的小胶囊和右上角标签都只认它，免得两套编辑路径各写一半。
+    /// </summary>
+    public TrackToastPosition ToastEditingPosition
+    {
+        get => TrackToastPerMonitorPosition && ToastEditingMonitor is { } monitor
+            ? _toastMonitorPositions.TryGetValue(monitor.Index, out var stored) ? stored : TrackToastPosition
+            : TrackToastPosition;
+        set
+        {
+            if (TrackToastPerMonitorPosition && ToastEditingMonitor is { } monitor)
+            {
+                if (_toastMonitorPositions.TryGetValue(monitor.Index, out var current) && current == value) return;
+                _toastMonitorPositions[monitor.Index] = value;
+            }
+            else
+            {
+                TrackToastPosition = value;
+                return; // TrackToastPosition 自己会广播 ToastEditingPosition
+            }
+
+            RaiseToastEditingChanged();
+            ScheduleSave();
+        }
+    }
+
+    /// <summary>预览画布中间那行提示：单独模式报当前在编哪块屏。</summary>
+    public string ToastEditingTargetLabel => ToastEditingMonitor?.Label ?? "主屏";
+
+    public bool IsToastPerMonitorEditing => TrackToastPerMonitorPosition;
+
+    /// <summary>常驻模式下这个时长是卡片走多久缩成歌词条，不是通知能活多久，标题分开写。</summary>
+    public string TrackToastDurationLabel =>
+        SelectedTrackToastDisplayMode.Value == ToastDisplayMode.PersistentLyrics ? "切歌卡片停留时长" : "通知停留时长";
+
+    /// <summary>正在编的是主屏、桌面歌词开着、又选了底部居中 —— 实际会从顶部弹出，得跟用户说清楚。</summary>
+    public bool IsToastHijackedByDesktopLyrics =>
+        DesktopLyrics && (!TrackToastPerMonitorPosition || ToastEditingMonitor?.Index == 0)
+        && ToastEditingPosition == TrackToastPosition.BottomCenter;
+
+    public string TrackToastPositionLabel => ToastEditingPosition switch
     {
         TrackToastPosition.TopLeft => "左上角",
         TrackToastPosition.TopCenter => "顶部居中",
@@ -254,15 +410,36 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         _ => "顶部居中"
     };
 
-    public bool IsToastTopLeft => TrackToastPosition == TrackToastPosition.TopLeft;
-    public bool IsToastTopCenter => TrackToastPosition == TrackToastPosition.TopCenter;
-    public bool IsToastTopRight => TrackToastPosition == TrackToastPosition.TopRight;
-    public bool IsToastBottomLeft => TrackToastPosition == TrackToastPosition.BottomLeft;
-    public bool IsToastBottomCenter => TrackToastPosition == TrackToastPosition.BottomCenter;
-    public bool IsToastBottomRight => TrackToastPosition == TrackToastPosition.BottomRight;
+    public bool IsToastTopLeft => ToastEditingPosition == TrackToastPosition.TopLeft;
+    public bool IsToastTopCenter => ToastEditingPosition == TrackToastPosition.TopCenter;
+    public bool IsToastTopRight => ToastEditingPosition == TrackToastPosition.TopRight;
+    public bool IsToastBottomLeft => ToastEditingPosition == TrackToastPosition.BottomLeft;
+    public bool IsToastBottomCenter => ToastEditingPosition == TrackToastPosition.BottomCenter;
+    public bool IsToastBottomRight => ToastEditingPosition == TrackToastPosition.BottomRight;
+
+    private void RaiseToastEditingChanged()
+    {
+        OnPropertyChanged(nameof(ToastEditingPosition));
+        OnPropertyChanged(nameof(TrackToastPositionLabel));
+        OnPropertyChanged(nameof(IsToastHijackedByDesktopLyrics));
+        OnPropertyChanged(nameof(IsToastTopLeft));
+        OnPropertyChanged(nameof(IsToastTopCenter));
+        OnPropertyChanged(nameof(IsToastTopRight));
+        OnPropertyChanged(nameof(IsToastBottomLeft));
+        OnPropertyChanged(nameof(IsToastBottomCenter));
+        OnPropertyChanged(nameof(IsToastBottomRight));
+    }
+
+    /// <summary>在显示器列表里点一块屏 = 位置预览切到那块屏去编。</summary>
+    [RelayCommand]
+    private void SelectToastEditingMonitor(ToastMonitorOption option)
+    {
+        foreach (var item in ToastMonitors) item.IsEditing = ReferenceEquals(item, option);
+        ToastEditingMonitor = option;
+    }
 
     [RelayCommand]
-    private void SelectToastPosition(TrackToastPosition position) => TrackToastPosition = position;
+    private void SelectToastPosition(TrackToastPosition position) => ToastEditingPosition = position;
 
     [RelayCommand]
     private void PreviewTrackToast()
@@ -374,6 +551,21 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         }
     }
 
+    /// <summary>开发者选项：点「高清」角标时把封面参数顶到 toast 并写日志。</summary>
+    public bool CoverDebugToast
+    {
+        get => _runtime.Settings.CoverDebugToast;
+        set
+        {
+            if (value == _runtime.Settings.CoverDebugToast) return;
+
+            var settings = _runtime.Settings.Clone();
+            settings.CoverDebugToast = value;
+            _runtime.UpdateSettings(settings);
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>
     /// 开发者小窗里各插件贡献的项：插件声明 Category=Developer 的设置项。
     /// 每次开窗现收——插件卸载或重载后跟着变，插件不在项就不在。
@@ -388,7 +580,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
             foreach (var setting in plugin.Settings.Where(s => s.Category == PluginSettingCategory.Developer))
             {
                 var value = _runtime.Settings.GetPluginValue(plugin.Id, setting.Key, setting.DefaultValue);
-                entries.Add(new PluginSettingVm(setting, value,
+                entries.Add(new PluginSettingVm(setting, plugin.Id, value,
                     v => ApplyDeveloperSetting(plugin.Id, setting.Key, v)));
             }
         }
@@ -897,7 +1089,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
             group.IsSelected = ReferenceEquals(group, value);
     }
 
-    /// <summary>从插件中心点齿轮跳过来时，切到「插件」分区并选中目标插件。</summary>
+    /// <summary>从扩展中心点齿轮跳过来时，切到「插件」分区并选中目标插件。</summary>
     public void FocusPlugin(string pluginId)
     {
         SelectPlugins();
@@ -944,6 +1136,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.MonitorOnStartup = MonitorOnStartup;
         settings.UsePlaybackSupplement = UsePlaybackSupplement;
         settings.EnhanceCoverArtwork = EnhanceCoverArtwork;
+        settings.ProgressLeadMs = (int)Math.Round(ProgressLeadMs);
         settings.PluginMirror = Mirror;
         settings.ColorScheme = ColorScheme;
         settings.FollowCoverAccent = FollowCoverAccent;
@@ -951,11 +1144,23 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.DownloadDirectory = DownloadDirectory.Trim();
         settings.CleanUnusedVideos = CleanUnusedVideos;
         settings.TaskbarCover = TaskbarCover;
+        settings.DesktopLyrics = DesktopLyrics;
+        settings.DesktopLyricsTranslation = DesktopLyricsTranslation;
+        settings.DesktopLyricsRomanization = DesktopLyricsRomanization;
+        settings.DesktopLyricsScan = DesktopLyricsScan;
+        settings.DesktopLyricsAutoInverse = DesktopLyricsAutoInverse;
         settings.PauseOnFullscreen = PauseOnFullscreen;
+        settings.WallpaperAudioEnabled = WallpaperAudioEnabled;
+        settings.WallpaperVolume = Math.Clamp(WallpaperVolume, 0, 100);
         settings.TrackToastEnabled = TrackToastEnabled;
+        settings.TrackToastDisplayMode = SelectedTrackToastDisplayMode?.Value ?? ToastDisplayMode.OnTrackChange;
+        settings.TrackToastClickAction = SelectedTrackToastClickAction?.Value ?? TrackToastClickAction.OpenNowPlaying;
         settings.TrackToastDurationSeconds = TrackToastDurationSeconds;
         settings.TrackToastPosition = TrackToastPosition;
+        settings.TrackToastPerMonitorPosition = TrackToastPerMonitorPosition;
+        settings.TrackToastMonitorPositions = new Dictionary<int, TrackToastPosition>(_toastMonitorPositions);
         settings.TrackToastHoverMode = SelectedTrackToastHoverMode?.Value ?? TrackToastHoverMode.ShowControls;
+        settings.TrackToastSeekStyle = SelectedTrackToastSeekStyle.Value;
         settings.TrackToastShowInFullscreen = TrackToastShowInFullscreen;
         var selectedMonitors = ToastMonitors.Where(m => m.IsSelected).Select(m => m.Index).ToList();
         settings.TrackToastMonitors = selectedMonitors.Count > 0 ? selectedMonitors : [0];
@@ -983,6 +1188,53 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         if (dialog.ShowDialog() != true) return;
 
         DownloadDirectory = dialog.FolderName;
+    }
+
+    /// <summary>选一个视频或图片当桌面默认场景；网页没有渲染后端，这里不放进来。</summary>
+    [RelayCommand]
+    private async Task BrowseDefaultSceneAsync()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择桌面默认场景",
+            Filter = "视频|*.mp4;*.webm;*.mkv;*.mov;*.avi;*.wmv|图片|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif|所有文件|*.*"
+        };
+
+        if (dialog.ShowDialog() != true) return;
+
+        var type = Path.GetExtension(dialog.FileName).ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif" => DimensionalRadio.Core.Models.SceneResourceType.Image,
+            _ => DimensionalRadio.Core.Models.SceneResourceType.Video
+        };
+
+        var title = Path.GetFileNameWithoutExtension(dialog.FileName);
+        var error = await _runtime.SetDefaultSceneAsync(dialog.FileName, type, title);
+        if (error is not null)
+        {
+            DefaultSceneNotice = error;
+            return;
+        }
+
+        DefaultScenePath = dialog.FileName;
+        DefaultSceneTitle = title;
+        DefaultSceneNotice = $"已设为「{title}」";
+    }
+
+    /// <summary>清掉桌面默认场景，当前正贴着它的话收回系统壁纸。</summary>
+    [RelayCommand]
+    private async Task ClearDefaultSceneAsync()
+    {
+        var error = await _runtime.ClearDefaultSceneAsync();
+        if (error is not null)
+        {
+            DefaultSceneNotice = error;
+            return;
+        }
+
+        DefaultScenePath = string.Empty;
+        DefaultSceneTitle = string.Empty;
+        DefaultSceneNotice = "已清除桌面默认场景";
     }
 
     [RelayCommand]
@@ -1016,6 +1268,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         MonitorOnStartup = settings.MonitorOnStartup;
         UsePlaybackSupplement = settings.UsePlaybackSupplement;
         EnhanceCoverArtwork = settings.EnhanceCoverArtwork;
+        ProgressLeadMs = settings.ProgressLeadMs;
         Mirror = settings.PluginMirror;
         ColorScheme = settings.ColorScheme;
         FollowCoverAccent = settings.FollowCoverAccent;
@@ -1023,14 +1276,31 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         DownloadDirectory = settings.DownloadDirectory;
         CleanUnusedVideos = settings.CleanUnusedVideos;
         TaskbarCover = settings.TaskbarCover;
+        DesktopLyrics = settings.DesktopLyrics;
+        DesktopLyricsTranslation = settings.DesktopLyricsTranslation;
+        DesktopLyricsRomanization = settings.DesktopLyricsRomanization;
+        DesktopLyricsScan = settings.DesktopLyricsScan;
+        DesktopLyricsAutoInverse = settings.DesktopLyricsAutoInverse;
         PauseOnFullscreen = settings.PauseOnFullscreen;
+        WallpaperAudioEnabled = settings.WallpaperAudioEnabled;
+        WallpaperVolume = Math.Clamp(settings.WallpaperVolume, 0, 100);
+        DefaultScenePath = settings.DefaultScenePath;
+        DefaultSceneTitle = settings.DefaultSceneTitle;
         TrackToastEnabled = settings.TrackToastEnabled;
+        SelectedTrackToastDisplayMode = TrackToastDisplayModes.FirstOrDefault(m => m.Value == settings.TrackToastDisplayMode)
+            ?? TrackToastDisplayModes[0];
+        SelectedTrackToastClickAction = TrackToastClickActions.FirstOrDefault(a => a.Value == settings.TrackToastClickAction)
+            ?? TrackToastClickActions[0];
         TrackToastDurationSeconds = TrackToastDurations.Contains(settings.TrackToastDurationSeconds)
             ? settings.TrackToastDurationSeconds
             : 4.0;
         TrackToastPosition = settings.TrackToastPosition;
+        _toastMonitorPositions.Clear();
+        foreach (var (index, position) in settings.TrackToastMonitorPositions) _toastMonitorPositions[index] = position;
         SelectedTrackToastHoverMode = TrackToastHoverModes.FirstOrDefault(m => m.Value == settings.TrackToastHoverMode)
             ?? TrackToastHoverModes[0];
+        SelectedTrackToastSeekStyle = TrackToastSeekStyles.FirstOrDefault(s => s.Value == settings.TrackToastSeekStyle)
+            ?? TrackToastSeekStyles[0];
         TrackToastShowInFullscreen = settings.TrackToastShowInFullscreen;
 
         var configuredMonitors = settings.TrackToastMonitors.Count > 0
@@ -1039,6 +1309,16 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ToastMonitors = new ObservableCollection<ToastMonitorOption>(
             WallpaperMonitors.Select(m => new ToastMonitorOption(
                 m.Index, m.Label, configuredMonitors.Contains(m.Index), OnToastMonitorToggled)));
+
+        // 列表是重建的，编辑目标按编号重新落到新对象上，别让位置预览指向已经扔掉的选项
+        var editingIndex = ToastEditingMonitor?.Index ?? -1;
+        ToastEditingMonitor = null;
+        var editing = ToastMonitors.FirstOrDefault(m => m.Index == editingIndex)
+                      ?? ToastMonitors.FirstOrDefault(m => m.IsSelected)
+                      ?? ToastMonitors.FirstOrDefault();
+        if (editing is not null) SelectToastEditingMonitor(editing);
+        TrackToastPerMonitorPosition = settings.TrackToastPerMonitorPosition;
+
         IgnoreBrowserSmtc = settings.IgnoreBrowserSmtc;
         TelemetryEnabled = settings.TelemetryEnabled;
         HotkeysEnabled = settings.HotkeysEnabled;
@@ -1088,7 +1368,10 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
                 {
                     var key = $"{plugin.Id}.{setting.Key}";
                     var value = _pluginValues.TryGetValue(key, out var stored) ? stored : setting.DefaultValue;
-                    return new PluginSettingVm(setting, value, v => OnPluginValueChanged(plugin.Id, setting.Key, v));
+                    var item = new PluginSettingVm(setting, plugin.Id, value,
+                        v => OnPluginValueChanged(plugin.Id, setting.Key, v));
+                    item.SetLock(() => _host.IsHeldByShow(plugin.Id), plugin.Name);
+                    return item;
                 })
                 .ToArray();
 
@@ -1100,8 +1383,10 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
                 var enabledValue = _pluginValues.TryGetValue($"{plugin.Id}.enabled", out var stored) ? stored : "1";
                 gate = new PluginSettingVm(
                     new PluginSetting("enabled", "启用", string.Empty, PluginSettingType.Flag, "1"),
+                    plugin.Id,
                     enabledValue,
                     v => OnPluginValueChanged(plugin.Id, "enabled", v));
+                gate.SetLock(() => _host.IsHeldByShow(plugin.Id), plugin.Name);
             }
 
             foreach (var item in items.Where(item => item != gate))
@@ -1282,6 +1567,12 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ScheduleSave();
     }
 
+    partial void OnProgressLeadMsChanged(double value)
+    {
+        ProgressLeadText = $"{(int)Math.Round(value):+0;-0;0} ms";
+        ScheduleSave();
+    }
+
     partial void OnEnableVsrChanged(bool value)
     {
         if (!_suppress && value)
@@ -1362,21 +1653,44 @@ partial void OnTaskbarCoverChanged(bool value)
     ScheduleSave();
 }
 
+partial void OnDesktopLyricsTranslationChanged(bool value) => ScheduleSave();
+partial void OnDesktopLyricsRomanizationChanged(bool value) => ScheduleSave();
+partial void OnDesktopLyricsScanChanged(bool value) => ScheduleSave();
+partial void OnDesktopLyricsAutoInverseChanged(bool value) => ScheduleSave();
+
 partial void OnTrackToastEnabledChanged(bool value) => ScheduleSave();
+partial void OnSelectedTrackToastDisplayModeChanged(ToastDisplayModeOption value) => ScheduleSave();
+partial void OnSelectedTrackToastClickActionChanged(TrackToastClickActionOption value) => Persist();
 partial void OnTrackToastDurationSecondsChanged(double value) => ScheduleSave();
 partial void OnTrackToastPositionChanged(TrackToastPosition value)
 {
-    OnPropertyChanged(nameof(TrackToastPositionLabel));
-    OnPropertyChanged(nameof(IsToastTopLeft));
-    OnPropertyChanged(nameof(IsToastTopCenter));
-    OnPropertyChanged(nameof(IsToastTopRight));
-    OnPropertyChanged(nameof(IsToastBottomLeft));
-    OnPropertyChanged(nameof(IsToastBottomCenter));
-    OnPropertyChanged(nameof(IsToastBottomRight));
+    // 共用位置变了，画布上编的东西也跟着变（单独模式下当前那块屏没单独设过时就是回落到它）
+    RaiseToastEditingChanged();
+    ScheduleSave();
+}
+
+partial void OnTrackToastPerMonitorPositionChanged(bool value)
+{
+    if (value && ToastEditingMonitor is null)
+    {
+        var first = ToastMonitors.FirstOrDefault(m => m.IsSelected) ?? ToastMonitors.FirstOrDefault();
+        if (first is not null) SelectToastEditingMonitor(first);
+    }
+
+    RaiseToastEditingChanged();
+    ScheduleSave();
+}
+
+partial void OnToastEditingMonitorChanged(ToastMonitorOption? value) => RaiseToastEditingChanged();
+
+partial void OnDesktopLyricsChanged(bool value)
+{
+    OnPropertyChanged(nameof(IsToastHijackedByDesktopLyrics));
     ScheduleSave();
 }
 partial void OnSelectedTrackToastHoverModeChanged(TrackToastHoverModeOption value) => ScheduleSave();
 partial void OnTrackToastShowInFullscreenChanged(bool value) => ScheduleSave();
+partial void OnSelectedTrackToastSeekStyleChanged(TrackToastSeekStyleOption value) => ScheduleSave();
 
 private void OnToastMonitorToggled()
 {
@@ -1392,6 +1706,8 @@ private void OnToastMonitorToggled()
     partial void OnIgnoreBrowserSmtcChanged(bool value) => ScheduleSave();
     partial void OnTelemetryEnabledChanged(bool value) => ScheduleSave();
     partial void OnPauseOnFullscreenChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperAudioEnabledChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperVolumeChanged(double value) => ScheduleSave();
     partial void OnAutoSwitchChanged(bool value) => ScheduleSave();
     partial void OnCooldownChanged(int value) => ScheduleSave();
     partial void OnMonitorOnStartupChanged(bool value) => ScheduleSave();
@@ -1693,6 +2009,12 @@ private void OnToastMonitorToggled()
             if (result.Status == AppUpdateStatus.UpdateAvailable)
             {
                 _availableUpdate = result;
+                if (result.IsMandatory)
+                {
+                    HasAvailableUpdate = true;
+                    _ = Application.Current?.Dispatcher.InvokeAsync(() => ShowUpdatePrompt(result));
+                    return;
+                }
                 var ignored = _runtime.Settings.IgnoredUpdateVersion;
                 HasAvailableUpdate = string.IsNullOrWhiteSpace(ignored)
                     || !string.Equals(ignored, result.LatestVersion, StringComparison.OrdinalIgnoreCase);
@@ -1765,6 +2087,13 @@ private void OnToastMonitorToggled()
 
     private void ShowUpdatePrompt(AppUpdateResult result)
     {
+        if (result.IsMandatory)
+        {
+            TextContentWindow.ShowMandatoryUpdatePrompt(Application.Current.MainWindow, result, _runtime.Settings.PluginMirror);
+            Application.Current?.Shutdown();
+            return;
+        }
+
         var markdown = $"# {result.Title}\n\n当前版本：`v{AppVersion}` → 最新版本：`v{result.LatestVersion}`\n\n{result.ReleaseNotes}";
         var choice = TextContentWindow.ShowUpdatePrompt(Application.Current.MainWindow, $"发现新版本 v{result.LatestVersion}", markdown);
         if (choice == UpdatePromptChoice.Download)

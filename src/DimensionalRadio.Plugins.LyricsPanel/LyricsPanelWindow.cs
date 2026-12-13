@@ -93,7 +93,10 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
     private readonly Grid _dots = new();
     private Ellipse[] _gapDots = [];
     private int _gapInsertRow = -1;
-    private readonly AdaptiveToneWatcher _toneWatcher;
+    private readonly AdaptiveToneWatcher? _toneWatcher;
+    private readonly Grid _surface;
+    private readonly bool _embedded;
+    private readonly bool _leftAligned;
 
     // 和声三层：底字常在，唱过的字一层，正在唱的那个字单独一层。
     private readonly TextBlock _background = SubText(12.5, 0.75, FontWeights.Normal, null);
@@ -149,14 +152,24 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
 
     private int _preFocusRow = -2;
 
-    public LyricsPanelWindow(Func<string, string> readSetting, Action<string, string> writeSetting)
+    public LyricsPanelWindow(Func<string, string> readSetting, Action<string, string> writeSetting, bool embedded = false,
+        bool leftAligned = false)
     {
+        _embedded = embedded;
+        _leftAligned = leftAligned;
         _writeSetting = writeSetting;
+
+        // 演出里歌词靠左起排，桌面挂件仍是居中；只改对齐，逐字量格跟着同一个块走。
+        if (leftAligned)
+        {
+            foreach (var block in new[] { _background, _backgroundDone, _backgroundCurrent, _translation, _romanization })
+                block.TextAlignment = TextAlignment.Left;
+        }
         _locked = readSetting("locked") is "1" or "true" or "True";
         _autoInverse = readSetting("autoInverse") is not ("0" or "false" or "False");
 
         var topmost = readSetting("topmost") is not ("0" or "false" or "False");
-        if (topmost) Topmost = true;
+        if (topmost && !embedded) Topmost = true;
 
         // 无边框透明窗；底子留一丝 alpha，防全透明像素被系统穿透。
         WindowStyle = WindowStyle.None;
@@ -169,7 +182,8 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         Height = PanelHeight;
 
         // 没歌时整块窗是隐形的，点它要能穿过去，不然桌面上白挨一块 780×420 的死区。
-        Opacity = 0;
+        // 显隐动画落在内容根上，独立窗口和嵌入演出共用；嵌入时窗口本身永不显示。
+        Opacity = embedded ? 0 : 1;
 
         _chrome = new WindowChrome
         {
@@ -190,7 +204,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         echoGroup.Children.Add(_echoScale);
         echoGroup.Children.Add(_echoMove);
         _echoLayer.RenderTransform = echoGroup;
-        _echoLayer.RenderTransformOrigin = new Point(0.5, 0.5);
+        _echoLayer.RenderTransformOrigin = _leftAligned ? new Point(0, 0.5) : new Point(0.5, 0.5);
         _echoLayer.IsHitTestVisible = false;
         _echoLayer.Opacity = 0;
         _echoLayer.Visibility = Visibility.Collapsed;
@@ -235,10 +249,20 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         };
         UpdateLockVisual();
 
-        var root = new Grid { Background = Brushes.Transparent };
+        var root = new Grid { Background = Brushes.Transparent, Opacity = 0 };
+        _surface = root;
         root.Children.Add(_viewport);
         root.Children.Add(_lockButton);
-        Content = root;
+        if (embedded)
+        {
+            root.Width = PanelWidth;
+            root.Height = PanelHeight;
+            _lockButton.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            Content = root;
+        }
 
         // 没开穿透时靠 WPF 悬停控制锁钮显隐；开了穿透由 PanelClickThrough 轮询接管，避免闪烁打架。
         MouseEnter += (_, _) =>
@@ -250,9 +274,17 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
             if (!ClickThroughActive) SetLockButtonVisible(false);
         };
 
-        _toneWatcher = new AdaptiveToneWatcher(this, () => _shown, ToneRegions, ApplyTone);
-        _toneWatcher.SetEnabled(_autoInverse);
-        ApplyTone(true);
+        if (embedded)
+        {
+            _lockButton.Visibility = Visibility.Collapsed;
+            ApplyTone(true);
+        }
+        else
+        {
+            _toneWatcher = new AdaptiveToneWatcher(this, () => _shown, ToneRegions, ApplyTone);
+            _toneWatcher?.SetEnabled(_autoInverse);
+            ApplyTone(true);
+        }
 
         // 拖动认整个面板；锁定就是一块死面板。
         MouseLeftButtonDown += (_, _) =>
@@ -270,7 +302,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
             finally
             {
                 Remember();
-                _toneWatcher.Refresh();
+                _toneWatcher?.Refresh();
             }
         };
 
@@ -280,8 +312,21 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
             OpenMenu();
         };
 
-        PlaceInitial();
-        UpdateButtonEdge();
+        if (!embedded)
+        {
+            PlaceInitial();
+            UpdateButtonEdge();
+        }
+    }
+
+    /// <summary>嵌入演出时只取内容，不创建可见桌面窗口。</summary>
+    public object EmbeddedContent
+    {
+        get
+        {
+            if (!_embedded) throw new InvalidOperationException("桌面歌词窗口不能直接嵌入演出");
+            return _surface;
+        }
     }
 
     // —— 宿主窗口注册表 ——
@@ -394,7 +439,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
 
         if (!subtitlesChanged && !inverseChanged)
         {
-            if (autoInverse) _toneWatcher.Refresh();
+            if (autoInverse) _toneWatcher?.Refresh();
             return;
         }
 
@@ -405,12 +450,12 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
 
         if (inverseChanged)
         {
-            _toneWatcher.SetEnabled(autoInverse);
+            _toneWatcher?.SetEnabled(autoInverse);
             if (!autoInverse) ApplyTone(true);
         }
         else if (autoInverse)
         {
-            _toneWatcher.Refresh();
+            _toneWatcher?.Refresh();
         }
 
         if (subtitlesChanged) UpdateSubtitles(_activeIndex);
@@ -677,7 +722,9 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         {
             Width = PanelWidth,
             Height = TextHeight,
-            RenderTransformOrigin = new Point(0.5, 0.5),
+            // 左对齐时以左缘为缩放轴，当前句放大后右扩，不会被推到面板外；
+            // 居中布局仍按原来的中心轴放大。
+            RenderTransformOrigin = _leftAligned ? new Point(0, 0.5) : new Point(0.5, 0.5),
             IsHitTestVisible = false
         };
         root.Children.Add(baseText);
@@ -726,12 +773,12 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         for (var i = from; i <= to; i++) EnsureText(_lines[i]);
     }
 
-    private static TextBlock NewText(string text, Brush brush)
+    private TextBlock NewText(string text, Brush brush)
     {
         var block = new TextBlock
         {
             Width = PanelWidth,
-            TextAlignment = TextAlignment.Center,
+            TextAlignment = _leftAligned ? TextAlignment.Left : TextAlignment.Center,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             FontFamily = LyricsFont,
@@ -815,7 +862,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         if (glyphs.Count == 0 && text.Length > 0)
         {
             var width = Math.Max(1, TextWidth(measure, text, FontWeights.SemiBold) + 0.5);
-            var left = Math.Max(0, (PanelWidth - width) / 2);
+            var left = _leftAligned ? 0 : Math.Max(0, (PanelWidth - width) / 2);
             glyphs.Add(CreateGlyph(text, left, width, line.Start, line.End, false, layer,
                 baseColor, primaryColor));
         }
@@ -1425,7 +1472,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
 
         if (_echoShown && view.Source.Background is { } echo)
             AddSweep(storyboard, _background, _backgroundDone, _backgroundCurrent, echo.Text, echo.Words,
-                view.Source.Start, FontWeights.Normal, elapsed);
+                view.Source.Start, FontWeights.Normal);
 
         if (storyboard.Children.Count > 0) storyboard.Begin(this, true);
 
@@ -1440,7 +1487,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
     /// 主行已经交给逐字视图，这里不再管上浮和挖洞。
     /// </summary>
     private void AddSweep(Storyboard storyboard, TextBlock baseText, TextBlock done, TextBlock current,
-        string text, IReadOnlyList<LyricWord> words, double lineStart, FontWeight weight, double elapsed)
+        string text, IReadOnlyList<LyricWord> words, double lineStart, FontWeight weight)
     {
         baseText.UpdateLayout();
 
@@ -1463,7 +1510,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         }
 
         var (left, right) = Span(baseText, current, text, weight, rects);
-        var plan = SweepWords(text, words, rects, left, right, lineStart);
+        var plan = SweepWords(text, words, rects, left, right);
         var total = Math.Max(0.4, plan[^1].End - lineStart + 0.3);
 
         var doneKeys = new RectAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(total) };
@@ -1507,7 +1554,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
     private readonly record struct SweepWord(double Left, double Right, double Start, double End);
 
     private static SweepWord[] SweepWords(string text, IReadOnlyList<LyricWord> words, Rect[] rects, double left,
-        double right, double lineStart)
+        double right)
     {
         var plan = new SweepWord[words.Count];
         var fromX = left;
@@ -1609,7 +1656,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         if (rects.Length == 0 || height <= 0) return;
 
         var (left, right) = Span(baseText, current ?? baseText, text, weight, rects);
-        var plan = SweepWords(text, words, rects, left, right, lineStart);
+        var plan = SweepWords(text, words, rects, left, right);
         var (doneEdge, currentLeft, currentRight) = SweepState(plan, left, right, lineStart, elapsed);
 
         done.Clip = new RectangleGeometry(new Rect(left, 0, Math.Max(0, doneEdge - left), height));
@@ -1719,8 +1766,10 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
+            HorizontalAlignment = _leftAligned ? HorizontalAlignment.Left : HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            // 左对齐时把第一颗点的外边距吃掉，三点跟歌词左缘起在同一条线上。
+            Margin = _leftAligned ? new Thickness(-6, 0, 0, 0) : new Thickness(0)
         };
         var dots = new Ellipse[3];
 
@@ -1752,7 +1801,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         _dots.HorizontalAlignment = HorizontalAlignment.Left;
         _dots.VerticalAlignment = VerticalAlignment.Top;
         _dots.RenderTransform = _dotsScale;
-        _dots.RenderTransformOrigin = new Point(0.5, 0.5);
+        _dots.RenderTransformOrigin = _leftAligned ? new Point(0, 0.5) : new Point(0.5, 0.5);
         _dots.Margin = new Thickness(0);
         _dots.Opacity = 0;
         _dots.Visibility = Visibility.Collapsed;
@@ -1966,12 +2015,12 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         _shown = true;
         _viewport.IsHitTestVisible = !ClickThroughActive;
 
-        BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(260))
+        _surface.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(260))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         });
 
-        _toneWatcher.Refresh();
+        _toneWatcher?.Refresh();
     }
 
     private void HidePanel()
@@ -1993,7 +2042,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         _scrollVelocity = 0;
         _lastSpringTick = 0;
 
-        BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(220))
+        _surface.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(220))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         });
@@ -2092,9 +2141,9 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
-        _toneWatcher.Dispose();
+        _toneWatcher?.Dispose();
         StopSweep();
-        Remember();
+        if (!_embedded) Remember();
         base.OnClosed(e);
     }
 

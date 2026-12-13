@@ -62,6 +62,8 @@ public sealed class KuGou : IDisposable
         _supportsIndependentRead = supportsIndependentRead;
     }
 
+    internal ProcessMemory Memory => _memory;
+
     /// <summary>
     /// 附加到一个进度地址与时长链都能读通的酷狗进程；找不到就返回 null，调用方在下一次轮询时再试。
     /// Attaches to a KuGou process where the position address and the duration chain both resolve; returns null when none does, and the

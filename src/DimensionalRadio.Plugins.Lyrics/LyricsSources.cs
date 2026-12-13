@@ -1,4 +1,3 @@
-using DimensionalRadio.Plugins;
 using Lyricify.Lyrics.Decrypter.Krc;
 using Lyricify.Lyrics.Parsers;
 using Lyricify.Lyrics.Searchers;
@@ -232,9 +231,9 @@ internal static class LyricsSources
         if (items is not { Count: > 0 }) return new SourceHit(Source.Lrclib, null, 0);
 
         var best = items
-            .Select(item => (Item: item, Score: LyricsMatcher.Score(request, item.TrackName,
+            .Select(item => (Item: item, Score: LyricMatch.Score(request, item.TrackName,
                 [item.ArtistName], item.AlbumName, item.Duration)))
-            .Where(scored => scored.Score >= LyricsMatcher.MinimumScore && !scored.Item.Instrumental
+            .Where(scored => scored.Score >= LyricMatch.MinimumScore && !scored.Item.Instrumental
                 && !string.IsNullOrWhiteSpace(scored.Item.SyncedLyrics))
             .OrderByDescending(scored => scored.Score)
             .FirstOrDefault();

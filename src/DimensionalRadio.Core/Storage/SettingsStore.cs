@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DimensionalRadio.Core.Models;
 using DimensionalRadio.Core.Plugins;
+using DimensionalRadio.Core.Show;
 
 namespace DimensionalRadio.Core.Storage;
 
@@ -15,11 +17,44 @@ public enum TrackToastPosition
     BottomRight
 }
 
-/// <summary>鼠标悬停在切歌通知上时的交互行为。</summary>
+/// <summary>
+/// 鼠标悬停在切歌通知上时的交互行为。
+/// 数值按存盘用，只能往后追加，禁止重排或改含义。
+/// </summary>
 public enum TrackToastHoverMode
 {
     ShowControls,
-    PauseOnly
+    PauseOnly,
+    ShowFullPanel,
+    /// <summary>只展开封面+歌名+歌手那张信息卡，不带播控也不带进度条。</summary>
+    ShowInfo
+}
+
+/// <summary>通知的显示方式：切歌时弹一下，还是常驻在屏幕上显示歌词。</summary>
+public enum ToastDisplayMode
+{
+    OnTrackChange,
+    PersistentLyrics
+}
+
+/// <summary>点一下通知时干什么。</summary>
+public enum TrackToastClickAction
+{
+    OpenNowPlaying,
+    DoNothing,
+    OpenPlayer
+}
+
+/// <summary>
+/// 完整面板里进度条的画法。数值按存盘用，只能追加不能重排。
+/// </summary>
+public enum TrackToastSeekStyle
+{
+    /// <summary>细条 + 滑块。</summary>
+    Bar,
+
+    /// <summary>一条连续的波浪线，播过的部分亮色。起伏由曲名+歌手定种子生成，同首歌每次一样。</summary>
+    Wave
 }
 
 /// <summary>
@@ -81,8 +116,23 @@ public sealed class RadioSettings
     /// <summary>预览播放器上次的倍速。</summary>
     public double PreviewSpeed { get; set; } = 1.0;
 
+    /// <summary>壁纸本身带声音的，要不要放出来。默认关，桌面突然出声挺吓人。</summary>
+    public bool WallpaperAudioEnabled { get; set; }
+
+    /// <summary>壁纸音量，0-100，只有打开壁纸声音才生效。</summary>
+    public double WallpaperVolume { get; set; } = 70;
+
     /// <summary>下载的壁纸视频放哪儿。空着就用数据目录下的 videos。</summary>
     public string DownloadDirectory { get; set; } = string.Empty;
+
+    /// <summary>没音乐时也留在桌面上的默认场景。空着就是系统壁纸。</summary>
+    public string DefaultScenePath { get; set; } = string.Empty;
+
+    /// <summary>默认场景资源类型，存字符串，后面枚举加值不会把旧设置读崩。</summary>
+    public string DefaultSceneType { get; set; } = nameof(SceneResourceType.Video);
+
+    /// <summary>默认场景在壁纸中心显示的名字。</summary>
+    public string DefaultSceneTitle { get; set; } = string.Empty;
 
     /// <summary>启动时清掉下载目录里好几天没被任何作品绑定的视频。</summary>
     public bool CleanUnusedVideos { get; set; } = true;
@@ -93,14 +143,83 @@ public sealed class RadioSettings
     /// <summary>检测到前台有全屏应用或游戏时自动暂停动态壁纸。</summary>
     public bool PauseOnFullscreen { get; set; } = true;
 
+    /// <summary>在任务栏上方显示桌面歌词。窗口归主程序画，歌词由各歌词插件供。</summary>
+    public bool DesktopLyrics { get; set; } = false;
+
+    /// <summary>桌面歌词副行显示译文。</summary>
+    public bool DesktopLyricsTranslation { get; set; } = true;
+
+    /// <summary>桌面歌词副行显示罗马音。</summary>
+    public bool DesktopLyricsRomanization { get; set; } = true;
+
+    /// <summary>桌面歌词按逐字时间点亮到当前字，没有逐字数据就整句常亮。</summary>
+    public bool DesktopLyricsScan { get; set; } = true;
+
+    /// <summary>桌面歌词按背景亮度自动换深浅字色。</summary>
+    public bool DesktopLyricsAutoInverse { get; set; } = true;
+
+    /// <summary>是否把演出铺到桌面。</summary>
+    public bool ShowEnabled { get; set; } = false;
+
+    /// <summary>演出铺到哪块显示器，0 是主屏。</summary>
+    public int ShowMonitor { get; set; } = 0;
+
+    /// <summary>演出背景怎么来：透出壁纸、封面氛围，或者深色玻璃。</summary>
+    public ShowBackgroundSource ShowBackground { get; set; } = ShowBackgroundSource.Wallpaper;
+
+    /// <summary>演出里显示封面。</summary>
+    public bool ShowCover { get; set; } = true;
+
+    /// <summary>演出里显示歌词。</summary>
+    public bool ShowLyrics { get; set; } = true;
+
+    /// <summary>演出里显示进度条。</summary>
+    public bool ShowProgress { get; set; } = true;
+
+    /// <summary>演出内容整体缩放，1 是原始大小。</summary>
+    public double ShowContentScale { get; set; } = 1.0;
+
+    /// <summary>演出整体透明度，1 是不透明。</summary>
+    public double ShowOpacity { get; set; } = 1.0;
+
+    /// <summary>只控制演出背景层，不影响封面和文字。</summary>
+    public double ShowBackgroundOpacity { get; set; } = 1.0;
+
+    /// <summary>D3D 那层背景和光效的整体透明度。1 是原样，压低就把桌面放出来。</summary>
+    public double ShowEffectOpacity { get; set; } = 1.0;
+
+    /// <summary>开启后演出先铺一块实底，桌面底层不再透出来。</summary>
+    public bool ShowBlockDesktop { get; set; }
+
+    /// <summary>唱片演出底部频谱的样式名，沿用频谱插件自己的叫法。</summary>
+    public string ShowSpectrumStyle { get; set; } = "对称柱状";
+
+    /// <summary>当前在桌面跑的演出套装 id。</summary>
+    public string ShowPresetId { get; set; } = ShowCatalog.Default.Id;
+
+    /// <summary>用户自己复制出来的演出套装，内置套装不写进这里。</summary>
+    public List<ShowPreset> ShowPresets { get; set; } = [];
+
     /// <summary>切歌时在屏幕顶部弹出灵动岛气泡通知。</summary>
     public bool TrackToastEnabled { get; set; } = true;
+
+    /// <summary>通知形态：默认切歌才弹，也可以常驻显示当前歌词。</summary>
+    public ToastDisplayMode TrackToastDisplayMode { get; set; } = ToastDisplayMode.OnTrackChange;
+
+    /// <summary>点击通知的动作。</summary>
+    public TrackToastClickAction TrackToastClickAction { get; set; } = TrackToastClickAction.OpenNowPlaying;
 
     /// <summary>切歌通知停留时长（秒），外围描边画完一圈的时间即为此值。</summary>
     public double TrackToastDurationSeconds { get; set; } = 4.0;
 
-    /// <summary>切歌通知显示位置，默认屏幕顶部居中。</summary>
+    /// <summary>切歌通知显示位置，默认屏幕顶部居中。开了"每块屏幕用不同位置"时，这里是没单独设过的屏幕共用的值。</summary>
     public TrackToastPosition TrackToastPosition { get; set; } = TrackToastPosition.TopCenter;
+
+    /// <summary>位置是否按显示器分别设置。关掉就全用上面那个共用位置。</summary>
+    public bool TrackToastPerMonitorPosition { get; set; } = false;
+
+    /// <summary>各显示器单独设过的位置（显示器编号 → 位置）。没记的屏幕退回共用位置。</summary>
+    public Dictionary<int, TrackToastPosition> TrackToastMonitorPositions { get; set; } = [];
 
     /// <summary>鼠标悬停在切歌通知上时：切换为播控按钮，或仅暂停倒计时画圈。</summary>
     public TrackToastHoverMode TrackToastHoverMode { get; set; } = TrackToastHoverMode.ShowControls;
@@ -111,6 +230,9 @@ public sealed class RadioSettings
     /// <summary>检测到全屏游戏或视频时是否仍弹出切歌通知。</summary>
     public bool TrackToastShowInFullscreen { get; set; } = false;
 
+    /// <summary>完整面板的进度条画法：细条还是波形。</summary>
+    public TrackToastSeekStyle TrackToastSeekStyle { get; set; } = TrackToastSeekStyle.Bar;
+
     /// <summary>忽略 Chrome、Edge、Firefox 等浏览器的 SMTC 媒体信息，避免网页视频抢占正在播放的音乐。</summary>
     public bool IgnoreBrowserSmtc { get; set; } = true;
 
@@ -119,6 +241,9 @@ public sealed class RadioSettings
 
     /// <summary>全局快捷键映射（动作 id → 按键文本，空串表示禁用）。</summary>
     public Dictionary<string, string> Hotkeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>用户是否已看过左下角封面「展开正在播放」的首次引导气泡。</summary>
+    public bool NowPlayingCoverHintSeen { get; set; }
 
     /// <summary>下载视频实际落在哪个目录。设置里没填就是数据目录下的 videos。</summary>
     [JsonIgnore]
@@ -136,8 +261,16 @@ public sealed class RadioSettings
         copy.PluginValues = new Dictionary<string, string>(PluginValues, StringComparer.OrdinalIgnoreCase);
         copy.Hotkeys = new Dictionary<string, string>(Hotkeys, StringComparer.OrdinalIgnoreCase);
         copy.TrackToastMonitors = [.. TrackToastMonitors];
+        copy.TrackToastMonitorPositions = new Dictionary<int, TrackToastPosition>(TrackToastMonitorPositions);
+        copy.ShowPresets = [.. ShowPresets];
         return copy;
     }
+
+    /// <summary>某块屏实际用的通知贴边：单独设过就用它，否则用共用位置。</summary>
+    public TrackToastPosition ToastPositionFor(int monitorIndex) =>
+        TrackToastPerMonitorPosition && TrackToastMonitorPositions.TryGetValue(monitorIndex, out var position)
+            ? position
+            : TrackToastPosition;
 
     /// <summary>读插件设置；没存过就返回插件自己声明的默认值。</summary>
     public string GetPluginValue(string pluginId, string key, string fallback) =>
@@ -180,6 +313,18 @@ public sealed class RadioSettings
     public bool AllowUnverifiedPlugins { get; set; }
 
     /// <summary>
+    /// 播放器上报位置和实际出声之间的补偿，单位毫秒，正数把进度往前推。
+    /// 走 SMTC 时间轴的播放器都吃这个值；有内存补充器的播放器位置本来就准，不受影响。
+    /// </summary>
+    public int ProgressLeadMs { get; set; }
+
+    /// <summary>
+    /// 开发者选项：点「高清」角标时把封面参数（增强前后尺寸、专辑 ID）顶到 toast 并写一条日志，
+    /// 用来核对增强有没有拿对碟。默认关。
+    /// </summary>
+    public bool CoverDebugToast { get; set; }
+
+    /// <summary>
     /// 插件设置项的值，键是「插件id.设置项key」。
     /// 插件只认自己的键，主程序不解释里面的内容。
     /// </summary>
@@ -201,12 +346,37 @@ public sealed class SettingsStore
 
             var json = File.ReadAllText(AppPaths.SettingsPath);
             Current = JsonSerializer.Deserialize<RadioSettings>(json, Options) ?? new RadioSettings();
+            MigrateDesktopLyrics(Current);
         }
         catch (Exception exception)
         {
             RadioLog.Warn("设置文件读取失败，改用默认设置", exception);
             Current = new RadioSettings();
         }
+    }
+
+    /// <summary>
+    /// 桌面歌词的开关和显示项以前挂在在线歌词插件名下（lyrics.desktop.*），现在归主程序。
+    /// 读到旧键就搬进新字段并删掉，免得以后每次启动又被插件那份旧值盖回去。
+    /// </summary>
+    private static void MigrateDesktopLyrics(RadioSettings settings)
+    {
+        var values = settings.PluginValues;
+
+        if (values.Remove("lyrics.desktop", out var desktop))
+            settings.DesktopLyrics = desktop is not ("0" or "false" or "False");
+
+        if (values.Remove("lyrics.desktop.translation", out var translation))
+            settings.DesktopLyricsTranslation = translation is not ("0" or "false" or "False");
+
+        if (values.Remove("lyrics.desktop.romanization", out var romanization))
+            settings.DesktopLyricsRomanization = romanization is not ("0" or "false" or "False");
+
+        if (values.Remove("lyrics.desktop.scan", out var scan))
+            settings.DesktopLyricsScan = scan is not ("0" or "false" or "False");
+
+        if (values.Remove("lyrics.desktop.autoInverse", out var autoInverse))
+            settings.DesktopLyricsAutoInverse = autoInverse is not ("0" or "false" or "False");
     }
 
     public void Save(RadioSettings settings)

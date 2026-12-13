@@ -16,12 +16,13 @@ public partial class VideoPreviewWindow : Window
     private bool _seeking;
     private bool _ready;
 
-    public VideoPreviewWindow(string videoPath, string? qualityLabel, RadioRuntime runtime)
+    public VideoPreviewWindow(string videoPath, string? qualityLabel, RadioRuntime runtime,
+        string? title = null, bool loop = false, string? cookie = null)
     {
         _videoPath = videoPath;
         InitializeComponent();
 
-        TitleText.Text = Path.GetFileName(videoPath);
+        TitleText.Text = string.IsNullOrWhiteSpace(title) ? Path.GetFileName(videoPath) : title;
         if (!string.IsNullOrWhiteSpace(qualityLabel))
         {
             QualityText.Text = qualityLabel;
@@ -35,7 +36,9 @@ public partial class VideoPreviewWindow : Window
             settings.PreviewVolume,
             settings.PreviewMuted,
             speed: 1,
-            quality: quality);
+            quality: quality,
+            loop: loop,
+            cookie: cookie);
 
         VolumeSlider.Value = settings.PreviewVolume;
         UpdateMuteIcon(settings.PreviewMuted);

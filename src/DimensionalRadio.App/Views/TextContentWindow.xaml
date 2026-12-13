@@ -25,11 +25,11 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="24,0,12,0" Height="52">
-            <TextBlock x:Name="TitleText" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <Button HorizontalAlignment="Right" VerticalAlignment="Center"
+            <TextBlock x:Name="TitleText" FontSize="{StaticResource Fs15}" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Button x:Name="TopCloseButton" HorizontalAlignment="Right" VerticalAlignment="Center"
                     Style="{StaticResource CloseCaptionButton}" Click="CloseClicked"
                     shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}" />
             </Button>
         </Grid>
 
@@ -39,18 +39,25 @@
         <Border x:Name="ConsentBar" Grid.Row="2" Visibility="Collapsed"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0"
                 Padding="24,14">
-            <DockPanel LastChildFill="False">
-                <TextBlock x:Name="ConsentHintText" Text="继续安装即表示同意上述插件条款" FontSize="12"
-                           Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
-                           DockPanel.Dock="Left" />
-                <Button x:Name="SecondaryActionButton" Content="忽略此版本" Style="{StaticResource GhostButton}"
-                        Visibility="Collapsed" DockPanel.Dock="Left" Click="SecondaryActionClicked" />
-                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                    <Button x:Name="CancelButton" Content="取消" Style="{StaticResource GhostButton}" Click="CloseClicked" />
-                    <Button x:Name="AcceptButton" Content="同意并安装" Style="{StaticResource PrimaryButton}"
-                            Margin="10,0,0,0" Click="AcceptClicked" />
+            <StackPanel>
+                <StackPanel x:Name="DownloadProgressPanel" Visibility="Collapsed" Margin="0,0,0,10">
+                    <TextBlock x:Name="DownloadStatusText" FontSize="{StaticResource Fs12}"
+                               Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
+                    <ProgressBar x:Name="DownloadProgressBar" Height="4" Minimum="0" Maximum="1" />
                 </StackPanel>
-            </DockPanel>
+                <DockPanel LastChildFill="False">
+                    <TextBlock x:Name="ConsentHintText" Text="继续安装即表示同意上述插件条款" FontSize="{StaticResource Fs12}"
+                               Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
+                               DockPanel.Dock="Left" />
+                    <Button x:Name="SecondaryActionButton" Content="忽略此版本" Style="{StaticResource GhostButton}"
+                            Visibility="Collapsed" DockPanel.Dock="Left" Click="SecondaryActionClicked" />
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                        <Button x:Name="CancelButton" Content="取消" Style="{StaticResource GhostButton}" Click="CloseClicked" />
+                        <Button x:Name="AcceptButton" Content="同意并安装" Style="{StaticResource PrimaryButton}"
+                                Margin="10,0,0,0" Click="AcceptClicked" />
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
         </Border>
     </Grid>
 </Window>

@@ -10,13 +10,13 @@
         UseLayoutRounding="True"
         FontFamily="{StaticResource UiFont}">
 
-    <Border Background="{DynamicResource PanelBrush}" CornerRadius="18" Padding="26" Margin="14">
+    <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R18}" Padding="26" Margin="14">
         <Border.Effect>
             <DropShadowEffect BlurRadius="28" ShadowDepth="5" Opacity="0.32" />
         </Border.Effect>
 
         <StackPanel>
-            <TextBlock Text="开发者选项" FontSize="17" FontWeight="SemiBold" />
+            <TextBlock Text="开发者选项" FontSize="{StaticResource Fs17}" FontWeight="SemiBold" />
 
             <!-- 不校验插件来源：开了之后目录里的 DLL 不对 MD5 也照常加载 -->
             <Grid Margin="0,22,0,0">
@@ -25,12 +25,27 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="不校验插件来源" FontSize="14" />
+                    <TextBlock Text="不校验插件来源" FontSize="{StaticResource Fs14}" />
                     <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0"
                                Text="目录里的 DLL 不查登记和 MD5，直接加载。" />
                 </StackPanel>
                 <CheckBox Grid.Column="1" VerticalAlignment="Center"
                           IsChecked="{Binding AllowUnverifiedPlugins}" />
+            </Grid>
+
+            <!-- 增强封面 toast 参数：点「高清」角标时显示增强前后尺寸和专辑 ID -->
+            <Grid Margin="0,18,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="增强封面 toast 参数" FontSize="{StaticResource Fs14}" />
+                    <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0"
+                               Text="点「高清」角标改显示增强前后尺寸和专辑 ID，并写一条日志。" />
+                </StackPanel>
+                <CheckBox Grid.Column="1" VerticalAlignment="Center"
+                          IsChecked="{Binding CoverDebugToast}" />
             </Grid>
 
             <!-- 各插件贡献的开发者选项：插件声明 Category=Developer 的设置项在这渲染，
@@ -44,7 +59,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
-                                <TextBlock Text="{Binding Label}" FontSize="14" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Label}" FontSize="{StaticResource Fs14}" TextWrapping="Wrap" />
                                 <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0"
                                            Text="{Binding Description}" TextWrapping="Wrap"
                                            Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisibility}}" />

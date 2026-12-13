@@ -10,13 +10,13 @@
         UseLayoutRounding="True"
     FontFamily="{StaticResource UiFont}">
 
-    <Border Background="{DynamicResource PanelBrush}" CornerRadius="18" Padding="26" Margin="14">
+    <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R18}" Padding="26" Margin="14">
         <Border.Effect>
             <DropShadowEffect BlurRadius="28" ShadowDepth="5" Opacity="0.32" />
         </Border.Effect>
 
         <StackPanel>
-            <TextBlock Text="确定要退出次元电台吗？" FontSize="17" FontWeight="SemiBold" />
+            <TextBlock Text="确定要退出次元电台吗？" FontSize="{StaticResource Fs17}" FontWeight="SemiBold" />
             <TextBlock Style="{StaticResource Caption}" Margin="0,10,0,0"
                        Text="收进托盘可以继续在后台运行。" />
 

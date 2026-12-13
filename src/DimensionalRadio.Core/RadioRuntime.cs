@@ -1,7 +1,4 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.IO;
-using System.Net.Http;
 using DimensionalRadio.Core.Context;
 using DimensionalRadio.Core.Media;
 using DimensionalRadio.Core.Media.Playback;
@@ -20,18 +17,18 @@ namespace DimensionalRadio.Core;
 public sealed class RadioRuntime : IDisposable
 {
     private static readonly TimeSpan MediaReadTimeout = TimeSpan.FromSeconds(3);
-    private static readonly HttpClient CoverHttp = new() { Timeout = TimeSpan.FromSeconds(6) };
-
-    private readonly ConcurrentDictionary<string, byte[]> _hdCoverCache = new(StringComparer.Ordinal);
-    private string? _fetchingCoverUrl;
 
     private readonly SmtcMediaMonitor _monitor = new();
+    private readonly AppleMusicOriginalResolver _appleMusic = new();
     private readonly LibraryStore _store;
     private readonly SettingsStore _settings;
     private readonly WorkMatcher _matcher;
     private readonly SceneDispatcher _dispatcher;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
+
+    private CancellationTokenSource? _appleMatchCts;
+    private string _appleMatchAttemptKey = string.Empty;
 
     // 补进度用的读取器。只认网易云和酷狗，别的播放器直接走 SMTC。
     private readonly IPlaybackSupplement[] _supplements =
@@ -40,7 +37,14 @@ public sealed class RadioRuntime : IDisposable
         new KuGouPlaybackSupplement()
     ];
 
-    private Task _progressLoop = Task.CompletedTask;
+    // 高清封面统一在这里处理：网易云直接用内存里的原图地址，酷狗先读引擎内存，读不到再走公开搜索。
+    private readonly CoverEnhancer _coverEnhancer = new();
+    private readonly HashSet<string> _coverAttempts = new(StringComparer.Ordinal);
+    private string _coverAttemptTitle = string.Empty;
+
+    // Apple Music 的 SMTC 位置偏慢，真正的播放时钟藏在 AMPLibraryAgent 进程里。
+    private readonly AppleClockReader _appleClock = new();
+
     private int _progressTicks;
 
     private IWallpaperProvider _wallpaper;
@@ -87,26 +91,31 @@ public sealed class RadioRuntime : IDisposable
         _monitor.Changed += (_, _) => RequestRefresh();
     }
 
-    /// <summary>壁纸后端固定在进程内的 libmpv，DLL 由插件中心装到数据目录。</summary>
+    /// <summary>壁纸后端固定在进程内的 libmpv，DLL 由扩展中心装到数据目录。</summary>
     private static IWallpaperProvider CreateWallpaper(RadioSettings settings)
     {
         var dll = MpvLibrary.ResolvePath();
 
         var mpv = new MpvWallpaperProvider(dll, settings.WallpaperMonitor);
         mpv.UpdateQuality(MpvQualityOptions.FromSettings(settings));
+        mpv.UpdateAudio(settings.WallpaperAudioEnabled, settings.WallpaperVolume);
 
         RadioLog.Info(mpv.IsAvailable
             ? $"壁纸后端：libmpv（{dll}）"
-            : $"壁纸后端：没有找到 libmpv DLL（{dll}），插件中心可以装");
+            : $"壁纸后端：没有找到 libmpv DLL（{dll}），扩展中心可以装");
         return mpv;
     }
 
     public event EventHandler<RadioState>? StateChanged;
 
+    /// <summary>设置页保存完一次才喊一次（不走 500ms 轮询的界面需要它才能立刻生效）。</summary>
+    public event EventHandler<RadioSettings>? SettingsChanged;
+
     public RadioState State => Volatile.Read(ref _state);
     public LibraryStore Library => _store;
     public RadioSettings Settings => _settings.Current;
     public IWallpaperProvider Wallpaper => _wallpaper;
+    public AppleMusicOriginalResolver AppleMusicResolver => _appleMusic;
 
     /// <summary>让壁纸后端把桌面当前画面存成一张图，首页拿去做场景预览。</summary>
     public bool TryCaptureWallpaperFrame(string resourcePath, string imagePath) =>
@@ -127,6 +136,10 @@ public sealed class RadioRuntime : IDisposable
     {
         if (_manualWallpaperPaused) return false;
         if (Settings.PauseOnFullscreen && _pausedByFullscreen) return false;
+
+        // 默认场景不跟音乐走，没人播放也得自己循环。
+        if (IsDesktopScene(_state.CurrentScene)) return true;
+
         return playbackPlaying ?? (State.Playback.HasSession && State.Playback.IsPlaying);
     }
 
@@ -134,7 +147,32 @@ public sealed class RadioRuntime : IDisposable
     public Task<bool> TryPlayPauseAsync() => _monitor.TryPlayPauseAsync();
     public Task<bool> TryPreviousAsync() => _monitor.TryPreviousAsync();
     public Task<bool> TryNextAsync() => _monitor.TryNextAsync();
-    public Task<bool> TrySeekAsync(double seconds) => _monitor.TrySeekAsync(seconds);
+
+    /// <summary>
+    /// 拖进度条。播放器收到指令后不一定马上把新位置报回来，这里先把锚点挪过去，
+    /// 界面当场就跟上；校准那边看到位置和锚点差不多，也不会把这一下判成"时间轴没跟上"。
+    /// </summary>
+    public async Task<bool> TrySeekAsync(double seconds)
+    {
+        var ok = await _monitor.TrySeekAsync(seconds).ConfigureAwait(false);
+        if (!ok) return false;
+
+        var current = State;
+        Volatile.Write(ref _state, current with
+        {
+            Playback = current.Playback with
+            {
+                PositionSeconds = Math.Clamp(seconds, 0, current.Playback.DurationSeconds),
+                TimelineUpdatedAt = DateTimeOffset.Now
+            }
+        });
+
+        // 用户拖了进度条，新位置是他指定的，不用再按"新歌开头"去验播放器接下来的读数。
+        _handoverKey = string.Empty;
+        Interlocked.Exchange(ref _handoverStartTicks, DateTimeOffset.MinValue.UtcTicks);
+
+        return true;
+    }
 
     /// <summary>开始监听系统媒体。重复调用无副作用。</summary>
     public void StartMonitoring()
@@ -144,7 +182,8 @@ public sealed class RadioRuntime : IDisposable
         _monitor.Start();
         _monitoring = true;
         RequestRefresh();
-        _progressLoop = Task.Run(ProgressLoopAsync);
+        // 后台进度补充循环，不等它 —— 没人读这个 Task，存下来也没用。
+        _ = Task.Run(ProgressLoopAsync);
         RadioLog.Info("开始监听系统媒体");
     }
 
@@ -163,8 +202,9 @@ public sealed class RadioRuntime : IDisposable
 
                 try
                 {
-                    // 每三拍（约 1.5 秒）用播放器自己报的时间轴纠一次偏。
-                    if (++_progressTicks % 3 == 0) CalibrateProgress();
+                    // 时间轴每拍都拉一次真值，拖动和暂停这类插值算不准的地方最多半秒就跟上。
+                    // 封面补刷、冷启动补探这些要发请求的活留在三拍档，别跟着涨上来。
+                    CalibrateProgress(++_progressTicks);
 
                     // 每两拍（约 1 秒）检查一次前台是否进入/退出全屏应用，自动暂停或恢复壁纸。
                     if (_progressTicks % 2 == 0)
@@ -174,6 +214,7 @@ public sealed class RadioRuntime : IDisposable
                     }
 
                     PumpProgress();
+                    ApplyCover();
                 }
                 catch (Exception exception)
                 {
@@ -189,22 +230,49 @@ public sealed class RadioRuntime : IDisposable
 
     private string _artworkRetryKey = string.Empty;
     private int _artworkRetryCount;
+    private DateTimeOffset _lastTimelineWarnAt;
+    private string _appleClockKey = string.Empty;
+    private bool _appleClockPending;
+
+    // 换歌从这里自己认：曲名或来源一变就算一次。刷新线程那边也可能并发改状态，
+    // 拿它写的时间当窗口起点会慢半拍，那一拍就拦不住残留读数。
+    private string _handoverKey = string.Empty;
+    private long _handoverStartTicks = DateTimeOffset.MinValue.UtcTicks;
+    private long _handoverReportedSong = long.MinValue;
+
+    // 上一次归零的时刻。播放器切一首歌会把歌名分两步报，窗口内的第二次不算新换歌。
+    private long _zeroedAtTicks = DateTimeOffset.MinValue.UtcTicks;
+
+    // 换歌后这么久以内，播放器报的读数要先验明是不是新歌的。
+    private const double HandoverWindow = 10;
+
+    // 换歌窗口内的读数，是上一首残留的就别要。两条判据：
+    // 时间戳早于换歌时刻 —— 上一首停了，它的时间轴不会再更新；
+    // 位置比换歌后过去的秒数还大 —— 新歌是从头播的，走不出这个数（留三秒余量给检测和上报的延迟）。
+    // QQ 切歌途中会把上一首的位置连着刷新十来秒，时间戳还是新的，只靠第一条拦不住。
+    private static bool IsPreviousSongRemnant(double position, DateTimeOffset reportedAt, double sinceSongChanged, DateTimeOffset songChangedAt)
+    {
+        if (reportedAt < songChangedAt) return true;
+        return position > sinceSongChanged + 3;
+    }
+
+    private DateTimeOffset _lastPlaceholderAt = DateTimeOffset.MinValue;
 
     /// <summary>
     /// 拿 SMTC 的真实时间轴覆盖掉插值结果。暂停久了再继续、拖动进度条这些情况，
-    /// 只靠插值会算出一个越来越离谱的位置，这里每 1.5 秒拉回正轨。
-    /// 同时顺手兜底两件事：冷启动漏认会话补刷、播放器封面晚到补刷（每首歌最多补试 3 次）。
+    /// 只靠插值会算出一个越来越离谱的位置，这里每拍拉回一次正轨。
+    /// 顺便兜底两件事，这两件都要发请求，三拍（约 1.5 秒）才做一次：冷启动漏认会话补刷、播放器封面晚到补刷（每首歌最多补试 3 次）。
     /// </summary>
-    private void CalibrateProgress()
+    private void CalibrateProgress(int beat)
     {
         var current = State;
         if (!current.Playback.HasSession)
         {
-            if (_monitor.HasAnySession()) RequestRefresh();
+            if (beat % 3 == 0 && _monitor.HasAnySession()) RequestRefresh();
             return;
         }
 
-        if (current.Playback.Artwork is not { Length: > 0 })
+        if (beat % 3 == 0 && current.Playback.Artwork is not { Length: > 0 })
         {
             var key = $"{current.Playback.SourceId}\u0001{current.Playback.Title}\u0001{current.Playback.Artist}";
             if (!string.Equals(key, _artworkRetryKey, StringComparison.Ordinal))
@@ -223,22 +291,155 @@ public sealed class RadioRuntime : IDisposable
         // 壁纸跟随只看播放快照，哪一种播放器都该对齐 —— 这里不能放在补充器的早退后面。
         SyncWallpaperProgress(current.Playback);
 
+        // 精准进度总开关：开着就走各家自己的读法（网易云、酷狗读内存，Apple 读 CMTimebase），
+        // 关掉就统一退回播放器上报的时间轴。
+        var useSupplement = _settings.Current.UsePlaybackSupplement;
+
         // 有内存补充器的播放器，时间轴以补充器为准，别让 SMTC 的读数打架。
-        if (_supplements.Any(item => item.Matches(current.Playback.SourceId))) return;
+        if (useSupplement && _supplements.Any(item => item.Matches(current.Playback.SourceId))) return;
 
-        if (_monitor.ReadTimeline() is not { } timeline) return;
+        if (ReadTimelineBest() is not { } timeline) return;
 
-        Volatile.Write(ref _state, current with
+        // 播放器报的位置和真正出声之间隔着输出缓冲，各家的缓冲不一样，只能靠听感补。
+        // 设置里那条进度补偿对所有走 SMTC 时间轴的播放器生效，走内存补充器的（网易云、酷狗）不经过这里。
+        var lead = _settings.Current.ProgressLeadMs / 1000.0;
+        var position = timeline.Position;
+        var reportedAt = timeline.ReportedAt;
+        var clocked = false;
+
+        // Apple Music 走的是别的进程出声，SMTC 那份位置整秒跳、还比实际晚一秒多。
+        // AMPLibraryAgent 里那份 CMTimebase 才是它的播放时钟，读到了就以它为准。
+        // 切歌会换时钟对象，这里当场作废旧地址，后台慢慢重新认领，期间用 SMTC 和插值顶着。
+        if (useSupplement && AppleMusicOriginalResolver.IsAppleMusic(current.Playback.SourceId))
         {
-            Playback = current.Playback with
+            var clockKey = $"{current.Playback.Title}\u0001{current.Playback.Artist}";
+            if (!string.Equals(clockKey, _appleClockKey, StringComparison.Ordinal))
             {
-                // 切歌瞬间 QQ 音乐常先发新歌名再更新 Timeline，首帧可能拿到上一首歌的旧时长；
-                // ReadTimeline 已经过 SanitizeDuration 过滤异常假时长，合法的新时长必须及时覆盖进来。
-                DurationSeconds = timeline.Duration,
-                PositionSeconds = timeline.Position,
-                TimelineUpdatedAt = timeline.ReportedAt
+                _appleClockKey = clockKey;
+                _appleClock.Invalidate();
+                _appleClockPending = true;
             }
-        });
+
+            if (_appleClock.ReadPosition(timeline.Position, timeline.Duration, current.Playback.IsPlaying) is { } clock)
+            {
+                position = clock;
+                reportedAt = DateTimeOffset.Now;
+                clocked = true;
+
+                if (_appleClockPending)
+                {
+                    _appleClockPending = false;
+                    RadioLog.Info($"[进度] Apple 时钟接上：SMTC {timeline.Position:0.00}s，时钟 {clock:0.00}s，差 {clock - timeline.Position:0.00}s");
+                }
+            }
+        }
+
+        var now = DateTimeOffset.Now;
+
+        // 曲名或来源一变就是换歌，窗口从现在重新计时，本拍记为换歌起点。
+        var handoverKey = $"{current.Playback.SourceId}\u0001{current.Playback.Title}";
+        if (!string.Equals(handoverKey, _handoverKey, StringComparison.Ordinal))
+        {
+            _handoverKey = handoverKey;
+            Interlocked.Exchange(ref _handoverStartTicks, now.UtcTicks);
+        }
+
+        var handoverStart = new DateTimeOffset(Interlocked.Read(ref _handoverStartTicks), TimeSpan.Zero);
+        var sinceSongChanged = (now - handoverStart).TotalSeconds;
+
+        // 位置以播放器上报为准，但只认新鲜的读数（时间轴是一秒多以内更新的）。
+        // 两次上报之间、缓冲卡住的时候读数不新鲜，这一拍不写，界面按上一次读数自己往前推。
+        if (!clocked)
+        {
+            // 切歌那一两拍播放器常先报成暂停，位置还是上一首的；残留判定要排在播放状态前面。
+            var remnant = sinceSongChanged < HandoverWindow &&
+                IsPreviousSongRemnant(timeline.Position, timeline.ReportedAt, sinceSongChanged, handoverStart);
+
+            if (remnant)
+            {
+                if ((now - _lastTimelineWarnAt).TotalSeconds > 3)
+                {
+                    _lastTimelineWarnAt = now;
+                    RadioLog.Info($"[进度] 换歌后播放器还报着 {timeline.Position:0.0}s，等它更新");
+                }
+
+                return;
+            }
+
+            if (!current.Playback.IsPlaying)
+            {
+                // 暂停后播放器只报一次就不再更新，时间戳记成现在，免得恢复播放时按旧时间戳一下推出老远。
+                position += lead;
+                reportedAt = now;
+            }
+            else if ((now - timeline.ReportedAt).TotalSeconds <= 1.2)
+            {
+                position += lead;
+            }
+            else if ((now - current.Playback.TimelineUpdatedAt).TotalSeconds > 20)
+            {
+                // 读数长时间不更新（有的播放器只在拖动时才报一次），本地推算不能一直挂在旧时间戳上，
+                // 用当前推算的位置重新记一次起点。
+                position = PlaybackClock.EstimatePosition(current.Playback, now);
+                reportedAt = now;
+            }
+            else
+            {
+                return;
+            }
+        }
+
+        position = Math.Clamp(position, 0, timeline.Duration);
+
+        // 每次换歌只记一次：多久接上了播放器的读数、接的是哪个位置。进度要是有问题，看这一行就知道卡在哪一步。
+        // 换歌前的最后一拍还带着旧标记，不算在这次换歌里。
+        if (!clocked && handoverStart != DateTimeOffset.MinValue &&
+            Interlocked.Exchange(ref _handoverReportedSong, _handoverStartTicks) != _handoverStartTicks)
+        {
+            RadioLog.Info($"[进度] 换歌 {sinceSongChanged:0.0}s 后接上播放器读数 {position:0.0}s");
+        }
+
+        // 这拍用了快照里几十毫秒前的锚点，期间可能换了歌或被拖动过。
+        // 写入前拿最新快照核对锚点，动过就作废本拍，不然旧位置会把归零覆盖回去。
+        while (true)
+        {
+            var latest = Volatile.Read(ref _state);
+            if (latest.Playback.TimelineUpdatedAt != current.Playback.TimelineUpdatedAt ||
+                Math.Abs(latest.Playback.PositionSeconds - current.Playback.PositionSeconds) > 0.01)
+                return;
+
+            var updated = latest with
+            {
+                Playback = latest.Playback with
+                {
+                    // 切歌瞬间 QQ 音乐常先发新歌名再更新 Timeline，首帧可能拿到上一首歌的旧时长；
+                    // ReadTimeline 已经过 SanitizeDuration 过滤异常假时长，合法的新时长必须及时覆盖进来。
+                    DurationSeconds = timeline.Duration,
+                    PositionSeconds = position,
+                    TimelineUpdatedAt = reportedAt
+                }
+            };
+
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _state, updated, latest), latest)) return;
+        }
+    }
+
+    /// <summary>
+    /// Apple 的 SMTC 偶尔会补一个滞后的读数回来，单次采样容易正好踩到。连着要三次、每次隔 60 毫秒，
+    /// 取位置最靠前的那份；时间轴真挂住时三次都是同一个数，不会把假数据当真的。
+    /// </summary>
+    private (double Position, double Duration, DateTimeOffset ReportedAt)? ReadTimelineBest()
+    {
+        if (_monitor.ReadTimeline() is not { } picked) return null;
+
+        for (var i = 0; i < 2; i++)
+        {
+            Thread.Sleep(60);
+
+            if (_monitor.ReadTimeline() is { } next && next.Position > picked.Position) picked = next;
+        }
+
+        return picked;
     }
 
     private void CheckFullscreenPause()
@@ -303,7 +504,8 @@ public sealed class RadioRuntime : IDisposable
     /// </summary>
     private void AlignWallpaperNow(PlaybackSnapshot playback, double toleranceSeconds, string reason)
     {
-        if (_state.CurrentScene is null) return;
+        if (_state.CurrentScene is null || IsDesktopScene(_state.CurrentScene)) return;
+        if (_manualWallpaperPaused || (Settings.PauseOnFullscreen && _pausedByFullscreen)) return;
         if (!playback.IsPlaying || playback.DurationSeconds <= 0) return;
 
         // 撞上后台正在 seek 时这一拍会读不到，等下一拍再算，别当成这一首坏了。
@@ -508,13 +710,6 @@ public sealed class RadioRuntime : IDisposable
         var current = State;
         if (!string.Equals(current.Playback.Title, playback.Title, StringComparison.Ordinal)) return;
 
-        var normalizedCoverUrl = NormalizeHdCoverUrl(progress.CoverUrl);
-        byte[]? cachedHdCover = null;
-        if (_settings.Current.EnhanceCoverArtwork && !string.IsNullOrWhiteSpace(normalizedCoverUrl))
-        {
-            _hdCoverCache.TryGetValue(normalizedCoverUrl, out cachedHdCover);
-        }
-
         var updatedPlayback = current.Playback with
         {
             PositionSeconds = Math.Clamp(progress.PositionSeconds, 0, progress.DurationSeconds),
@@ -524,82 +719,134 @@ public sealed class RadioRuntime : IDisposable
             CanonicalArtist = progress.CanonicalArtist,
             CanonicalAlbum = progress.CanonicalAlbum,
             NetEaseSongId = progress.NetEaseSongId ?? current.Playback.NetEaseSongId,
-            CoverUrl = normalizedCoverUrl ?? current.Playback.CoverUrl,
-            Artwork = cachedHdCover ?? current.Playback.Artwork
+            CoverUrl = progress.CoverUrl ?? current.Playback.CoverUrl,
+            CoverPending = progress.CoverPending
         };
 
-        var coverUpgraded = cachedHdCover is not null && !ReferenceEquals(current.Playback.Artwork, cachedHdCover);
-        var nextState = current with { Playback = updatedPlayback };
-        Volatile.Write(ref _state, nextState);
-
-        if (coverUpgraded)
-        {
-            StateChanged?.Invoke(this, nextState);
-        }
-        else if (_settings.Current.EnhanceCoverArtwork &&
-                 !string.IsNullOrWhiteSpace(normalizedCoverUrl) &&
-                 cachedHdCover is null &&
-                 !string.Equals(_fetchingCoverUrl, normalizedCoverUrl, StringComparison.Ordinal))
-        {
-            _fetchingCoverUrl = normalizedCoverUrl;
-            _ = FetchHdCoverAsync(playback.Title, normalizedCoverUrl);
-        }
+        Volatile.Write(ref _state, current with { Playback = updatedPlayback });
     }
 
-    private static string? NormalizeHdCoverUrl(string? rawUrl)
+    /// <summary>
+    /// 已经有高清封面缓存时，切歌首拍就把它挂到快照上，
+    /// 通知、任务栏这些同步消费的地方不会先拿到缩略图。
+    /// </summary>
+    private PlaybackSnapshot ApplyCachedCover(PlaybackSnapshot playback)
     {
-        if (string.IsNullOrWhiteSpace(rawUrl)) return null;
-        var trimmed = rawUrl.Trim();
-        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-            trimmed = "https://" + trimmed[7..];
-        if (!trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            return null;
+        if (!_settings.Current.EnhanceCoverArtwork || !playback.HasSession || string.IsNullOrWhiteSpace(playback.Title))
+            return playback;
 
-        // 网易云原图常达数 MB，拼 ?param=800y800 兼顾 800×800 高清画质与百毫秒级加载速度。
-        if (trimmed.Contains("music.126.net", StringComparison.OrdinalIgnoreCase) &&
-            !trimmed.Contains("param=", StringComparison.OrdinalIgnoreCase))
+        var url = _coverEnhancer.ResolveUrl(playback);
+        if (string.IsNullOrWhiteSpace(url)) return playback;
+
+        var cached = _coverEnhancer.Cached(url);
+        if (cached is null || ReferenceEquals(playback.Artwork, cached)) return playback;
+
+        return playback with
         {
-            var sep = trimmed.Contains('?') ? '&' : '?';
-            return $"{trimmed}{sep}param=800y800";
-        }
-
-        return trimmed;
+            Artwork = cached,
+            CoverUrl = url,
+            CoverEnhanced = true,
+            SourceArtwork = playback.SourceArtwork ?? playback.Artwork,
+            CoverAlbumId = _coverEnhancer.AlbumIdOf(playback)
+        };
     }
 
-    private async Task FetchHdCoverAsync(string expectedTitle, string url)
+    /// <summary>
+    /// 高清封面统一入口。播放器自带地址（网易云）或按歌名查到地址（QQ 音乐 / 酷狗）后，
+    /// 命中缓存直接换图，否则下载一次；下载失败就保持 SMTC 缩略图。
+    /// </summary>
+    private void ApplyCover()
     {
-        try
+        var current = State;
+        var playback = current.Playback;
+
+        // 关掉增强就把播放器原来的封面还回去，不能只停下载、把高清图留在屏幕上。
+        if (!_settings.Current.EnhanceCoverArtwork)
         {
-            var bytes = await CoverHttp.GetByteArrayAsync(url, _lifetime.Token);
-            if (bytes.Length < 1024) return;
+            if (!playback.CoverEnhanced) return;
 
-            if (_hdCoverCache.Count >= 16) _hdCoverCache.Clear();
-            _hdCoverCache[url] = bytes;
+            var restored = playback.SourceArtwork is { } source
+                ? playback with { Artwork = source, CoverUrl = null, CoverEnhanced = false, SourceArtwork = null, CoverAlbumId = null }
+                : playback with { CoverUrl = null, CoverEnhanced = false, SourceArtwork = null, CoverAlbumId = null };
 
-            var current = State;
-            if (!_settings.Current.EnhanceCoverArtwork) return;
-            if (!current.Playback.HasSession || !string.Equals(current.Playback.Title, expectedTitle, StringComparison.Ordinal))
-                return;
+            var downgraded = current with { Playback = restored };
+            Volatile.Write(ref _state, downgraded);
+            StateChanged?.Invoke(this, downgraded);
+            return;
+        }
 
-            var nextState = current with
+        if (!playback.HasSession || string.IsNullOrWhiteSpace(playback.Title)) return;
+
+        var url = _coverEnhancer.ResolveUrl(playback);
+        if (string.IsNullOrWhiteSpace(url)) return;
+
+        var cached = _coverEnhancer.Cached(url);
+        if (cached is not null)
+        {
+            if (ReferenceEquals(playback.Artwork, cached)) return;
+
+            var source = playback.SourceArtwork ?? playback.Artwork;
+            var upgraded = current with
             {
-                Playback = current.Playback with { Artwork = bytes, CoverUrl = url }
+                Playback = playback with
+                {
+                    Artwork = cached,
+                    CoverUrl = url,
+                    CoverEnhanced = true,
+                    SourceArtwork = source,
+                    CoverAlbumId = _coverEnhancer.AlbumIdOf(playback)
+                }
             };
-            Volatile.Write(ref _state, nextState);
-            StateChanged?.Invoke(this, nextState);
+            Volatile.Write(ref _state, upgraded);
+            StateChanged?.Invoke(this, upgraded);
+            return;
         }
-        catch (OperationCanceledException)
+
+        // 地址已经挂上去了，但图不一定下载过：内存补充会先把 CoverUrl 填好，这里不能因为 URL 相同就跳过。
+        if (!string.Equals(_coverAttemptTitle, playback.Title, StringComparison.Ordinal))
         {
+            _coverAttempts.Clear();
+            _coverAttemptTitle = playback.Title;
         }
-        catch (Exception ex)
+
+        if (_coverAttempts.Contains(url)) return;
+        _coverAttempts.Add(url);
+
+        Volatile.Write(ref _state, current with
         {
-            RadioLog.Info($"高清封面拉取失败，保留 SMTC 封面：{ex.Message}");
-        }
-        finally
+            Playback = playback with
+            {
+                CoverUrl = url,
+                SourceArtwork = playback.SourceArtwork ?? playback.Artwork
+            }
+        });
+        _ = DownloadCoverAsync(playback.Title, url);
+    }
+
+    private async Task DownloadCoverAsync(string expectedTitle, string url)
+    {
+        var bytes = await _coverEnhancer.DownloadAsync(url);
+        if (bytes is null) return;
+
+        var current = State;
+        if (!_settings.Current.EnhanceCoverArtwork) return;
+        if (!current.Playback.HasSession ||
+            !string.Equals(current.Playback.Title, expectedTitle, StringComparison.Ordinal)) return;
+
+        var source = current.Playback.SourceArtwork ?? current.Playback.Artwork;
+        var nextState = current with
         {
-            if (string.Equals(_fetchingCoverUrl, url, StringComparison.Ordinal))
-                _fetchingCoverUrl = null;
-        }
+            Playback = current.Playback with
+            {
+                Artwork = bytes,
+                CoverUrl = url,
+                CoverEnhanced = true,
+                SourceArtwork = source,
+                CoverAlbumId = _coverEnhancer.AlbumIdOf(current.Playback)
+            }
+        };
+        Volatile.Write(ref _state, nextState);
+        StateChanged?.Invoke(this, nextState);
     }
 
     /// <summary>手动触发一次识别。</summary>
@@ -633,6 +880,7 @@ public sealed class RadioRuntime : IDisposable
         if (!_manualOverride) return;
         var scene = _state.CurrentScene;
         if (scene is null || scene.ResourceType != SceneResourceType.Video) return;
+        if (IsDesktopScene(scene)) return;
 
         var pos = _wallpaper.ReadPositionSeconds();
         var dur = _wallpaper.ReadDurationSeconds();
@@ -655,6 +903,7 @@ public sealed class RadioRuntime : IDisposable
         var scene = _store.GetScene(sceneId);
         if (scene is null) return "场景不存在";
 
+        _manualWallpaperPaused = false;
         var (success, error) = await SwitchWallpaperAsync($"{scene.WorkName} / {scene.Name}", scene.ResourcePath);
 
         if (!success)
@@ -678,6 +927,180 @@ public sealed class RadioRuntime : IDisposable
         return null;
     }
 
+    private const int DesktopSceneId = -1;
+
+    /// <summary>有默认场景，且文件还在。文件被删了就当没设置，不去桌面上留一块黑屏。</summary>
+    public bool HasDefaultScene
+    {
+        get
+        {
+            var path = Settings.DefaultScenePath;
+            return !string.IsNullOrWhiteSpace(path) && File.Exists(path);
+        }
+    }
+
+    private Scene BuildDefaultScene()
+    {
+        var settings = Settings;
+        var title = string.IsNullOrWhiteSpace(settings.DefaultSceneTitle)
+            ? Path.GetFileNameWithoutExtension(settings.DefaultScenePath)
+            : settings.DefaultSceneTitle.Trim();
+        if (string.IsNullOrWhiteSpace(title)) title = "默认场景";
+
+        var type = Enum.TryParse<SceneResourceType>(settings.DefaultSceneType, true, out var parsed)
+            ? parsed
+            : SceneResourceType.Video;
+
+        return new Scene(DesktopSceneId, 0, "桌面", title, settings.DefaultScenePath, type, true, true);
+    }
+
+    public static bool IsDesktopScene(Scene? scene) => scene?.Id == DesktopSceneId;
+
+    /// <summary>
+    /// 把一个视频 / 图片设成默认场景。网页暂时没有渲染后端，明确拒绝而不是贴一块黑屏。
+    /// 返回 null 表示成功，否则是给界面看的错误。
+    /// </summary>
+    public async Task<string?> SetDefaultSceneAsync(string resourcePath, SceneResourceType type, string title)
+    {
+        if (string.IsNullOrWhiteSpace(resourcePath)) return "没有选择壁纸";
+        if (!File.Exists(resourcePath)) return "壁纸文件不存在";
+        if (type == SceneResourceType.Web) return "网页桌面还没做，先用视频或图片";
+
+        // 手动设默认场景和后台调度走同一把锁，避免刚贴上去就被下一拍切回歌曲场景。
+        await _gate.WaitAsync();
+        try
+        {
+            _manualWallpaperPaused = false;
+            var settings = Settings;
+            settings.DefaultScenePath = resourcePath;
+            settings.DefaultSceneType = type.ToString();
+            settings.DefaultSceneTitle = string.IsNullOrWhiteSpace(title)
+                ? Path.GetFileNameWithoutExtension(resourcePath)
+                : title.Trim();
+
+            _settings.Save(settings);
+            SettingsChanged?.Invoke(this, settings);
+
+            var scene = BuildDefaultScene();
+            var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", resourcePath, loadOffset: false);
+            if (!success)
+            {
+                Publish(_state with { WallpaperError = error, UpdatedAt = DateTimeOffset.Now });
+                return error;
+            }
+
+            // 默认场景不是临时预览，别让视频播完一遍就自动退出。
+            _previewLastPos = -1;
+            _manualOverride = true;
+
+            Publish(_state with
+            {
+                CurrentScene = scene,
+                WallpaperError = null,
+                DecisionReason = $"已把「{scene.Name}」设为桌面默认场景",
+                UpdatedAt = DateTimeOffset.Now
+            });
+
+            RadioLog.Info($"默认场景：{scene.Name}（{type}）");
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>启动时把上次的默认场景贴回桌面；没有就保持系统壁纸。</summary>
+    public async Task RestoreDefaultSceneAsync(bool force = false)
+    {
+        if (_disposed || !HasDefaultScene) return;
+        if (!force && _state.CurrentScene is not null) return;
+        if (force && _state.CurrentScene is not null && !IsDesktopScene(_state.CurrentScene)) return;
+
+        await _gate.WaitAsync();
+        try
+        {
+            if (_disposed || !HasDefaultScene) return;
+
+            var scene = BuildDefaultScene();
+            var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", scene.ResourcePath, loadOffset: false);
+
+            Publish(_state with
+            {
+                CurrentScene = success ? scene : null,
+                WallpaperError = success ? null : error,
+                DecisionReason = success ? "已恢复默认场景" : "恢复默认场景失败",
+                UpdatedAt = DateTimeOffset.Now
+            });
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>清掉默认场景。当前桌面正贴着它就把桌面收回系统壁纸，歌曲场景不受影响。</summary>
+    public async Task<string?> ClearDefaultSceneAsync()
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var settings = Settings;
+            settings.DefaultScenePath = string.Empty;
+            settings.DefaultSceneTitle = string.Empty;
+            settings.DefaultSceneType = nameof(SceneResourceType.Video);
+
+            _settings.Save(settings);
+            SettingsChanged?.Invoke(this, settings);
+
+            if (IsDesktopScene(_state.CurrentScene))
+            {
+                _manualOverride = false;
+                _previewLastPos = -1;
+                _syncedPlaying = null;
+                await CloseWallpaperAsync();
+
+                Publish(_state with
+                {
+                    CurrentScene = null,
+                    WallpaperError = null,
+                    DecisionReason = "已清除桌面默认场景",
+                    UpdatedAt = DateTimeOffset.Now
+                });
+            }
+
+            RadioLog.Info("已清除桌面默认场景");
+            return null;
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("清除桌面默认场景失败", exception);
+            return exception.Message;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>调度判定没场景时优先回默认场景，没设置才真的关桌面。</summary>
+    private async Task<(Scene? Scene, string? Error)> ResolveClosedSceneAsync(Scene? currentScene)
+    {
+        if (!HasDefaultScene)
+        {
+            if (currentScene is not null) await CloseWallpaperAsync();
+            return (null, null);
+        }
+
+        var scene = BuildDefaultScene();
+        var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", scene.ResourcePath, loadOffset: false);
+        if (success) return (scene, null);
+
+        // 默认场景都起不来时别把旧画面留在桌面上，直接收掉。
+        if (currentScene is not null) await CloseWallpaperAsync();
+        return (null, error);
+    }
+
     /// <summary>退出场景库手动桌面预览，关闭当前壁纸并交还给自动调度。</summary>
     public async Task ExitScenePreviewAsync()
     {
@@ -695,11 +1118,44 @@ public sealed class RadioRuntime : IDisposable
         });
     }
 
+    /// <summary>托盘菜单退出壁纸：若当前是默认桌面壁纸则一并清除默认场景，否则直接关闭当前壁纸并恢复系统桌面。</summary>
+    public async Task ExitWallpaperAsync()
+    {
+        _manualWallpaperPaused = false;
+        if (IsDesktopScene(_state.CurrentScene))
+        {
+            await ClearDefaultSceneAsync();
+            return;
+        }
+
+        await _gate.WaitAsync();
+        try
+        {
+            _manualOverride = false;
+            _previewLastPos = -1;
+            _syncedPlaying = null;
+            await CloseWallpaperAsync();
+
+            Publish(_state with
+            {
+                CurrentScene = null,
+                WallpaperError = null,
+                DecisionReason = "已退出壁纸",
+                UpdatedAt = DateTimeOffset.Now
+            });
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>
     /// 真正去动壁纸：调后端、记耗时、更新冷却起点。
     /// 手动「应用到桌面」和自动调度两条路都走这里，区别只在于拿到结果之后各自怎么更新状态。
     /// </summary>
-    private async Task<(bool Success, string? Error)> SwitchWallpaperAsync(string sceneTitle, string resourcePath)
+    private async Task<(bool Success, string? Error)> SwitchWallpaperAsync(string sceneTitle, string resourcePath,
+        bool loadOffset = true)
     {
         var stopwatch = Stopwatch.StartNew();
 
@@ -711,7 +1167,15 @@ public sealed class RadioRuntime : IDisposable
             // 新场景是新开的 mpv，上一次同步过的播放状态不作数，逼它下一拍重新发一次。
             _syncedPlaying = null;
 
-            LoadWallpaperOffset(resourcePath);
+            if (loadOffset)
+            {
+                LoadWallpaperOffset(resourcePath);
+            }
+            else
+            {
+                _wallpaperOffset = 0;
+                _manualOffsetActive = false;
+            }
 
             RadioLog.Info($"壁纸：已切到「{sceneTitle}」，耗时 {stopwatch.ElapsedMilliseconds} ms");
 
@@ -859,7 +1323,8 @@ public sealed class RadioRuntime : IDisposable
     public void SavePluginSettings() => _settings.Save(Settings);
 
     public void UpdateSettings(RadioSettings settings)
-    {        var old = _settings.Current;
+    {
+        var old = _settings.Current;
         var backendChanged = settings.WallpaperMonitor != old.WallpaperMonitor;
 
         var qualityChanged =
@@ -868,6 +1333,9 @@ public sealed class RadioRuntime : IDisposable
             settings.EnableRtxHdr != old.EnableRtxHdr ||
             settings.EnableNis != old.EnableNis ||
             settings.EnableDeband != old.EnableDeband;
+        var audioChanged =
+            settings.WallpaperAudioEnabled != old.WallpaperAudioEnabled ||
+            Math.Abs(settings.WallpaperVolume - old.WallpaperVolume) > 0.01;
         var browserFilterChanged = settings.IgnoreBrowserSmtc != old.IgnoreBrowserSmtc;
 
         _settings.Save(settings);
@@ -887,17 +1355,27 @@ public sealed class RadioRuntime : IDisposable
             // 调度那边「已经在用这个场景」的短路才不会成立，下一拍会重新贴上去。
             _state = _state with { CurrentScene = null };
         }
-        else if (qualityChanged && _wallpaper is MpvWallpaperProvider mpv)
+        else if (_wallpaper is MpvWallpaperProvider mpv)
         {
-            mpv.UpdateQuality(MpvQualityOptions.FromSettings(settings));
-            if (_state.CurrentScene is { } activeScene)
+            if (audioChanged)
             {
-                RadioLog.Info("壁纸画质设置已更新，正在重新应用当前壁纸");
-                _ = ApplySceneAsync(activeScene.Id);
+                mpv.UpdateAudio(settings.WallpaperAudioEnabled, settings.WallpaperVolume);
+                RadioLog.Info($"壁纸声音：{(settings.WallpaperAudioEnabled ? $"开，音量 {settings.WallpaperVolume:0}" : "关")}");
             }
-            else
+
+            if (qualityChanged)
             {
-                RadioLog.Info("壁纸画质设置已更新，下次切场景生效");
+                mpv.UpdateQuality(MpvQualityOptions.FromSettings(settings));
+                if (_state.CurrentScene is { } activeScene)
+                {
+                    RadioLog.Info("壁纸画质设置已更新，正在重新应用当前壁纸");
+                    if (IsDesktopScene(activeScene)) _ = RestoreDefaultSceneAsync(force: true);
+                    else _ = ApplySceneAsync(activeScene.Id);
+                }
+                else
+                {
+                    RadioLog.Info("壁纸画质设置已更新，下次切场景生效");
+                }
             }
         }
 
@@ -909,6 +1387,7 @@ public sealed class RadioRuntime : IDisposable
         }
 
         Publish(_state with { UpdatedAt = DateTimeOffset.Now });
+        SettingsChanged?.Invoke(this, settings);
         RequestRefresh(force: true);
     }
 
@@ -921,6 +1400,18 @@ public sealed class RadioRuntime : IDisposable
         playback.SourceName,
         SongTitleNormalizer.Key(playback.Title),
         SongTitleNormalizer.ArtistKey(playback.Artist));
+
+    /// <summary>播放器切歌瞬间先报的占位标题，不是歌名。</summary>
+    private static bool IsPlaceholderTitle(string title)
+    {
+        var trimmed = title.Trim().TrimEnd('…', '.', ' ');
+        if (trimmed.Length == 0) return true;
+
+        return trimmed.Equals("正在连接", StringComparison.Ordinal) ||
+               trimmed.Equals("正在载入", StringComparison.Ordinal) ||
+               trimmed.Equals("连接中", StringComparison.Ordinal) ||
+               trimmed.Equals("Connecting", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// 请求刷新。连续来多个事件时合并成一轮，避免切歌瞬间排队切好几次壁纸。
@@ -971,16 +1462,24 @@ public sealed class RadioRuntime : IDisposable
                 return;
             }
 
+            // Apple Music 切歌瞬间会先报一个「正在连接…」的占位标题，停一大会儿才出真名。
+            // 这不是一首歌，发出去曲库、歌词、切歌门控都得跟着抖一下，等真名到了再说。
+            if (IsPlaceholderTitle(playback.Title))
+            {
+                if ((DateTimeOffset.Now - _lastPlaceholderAt).TotalSeconds > 10)
+                {
+                    _lastPlaceholderAt = DateTimeOffset.Now;
+                    RadioLog.Info($"[媒体] 忽略占位标题：{playback.Title}");
+                }
+
+                return;
+            }
+
             // 切歌首拍即尝试读取一次内存补充信息，确保网易云 songId（直拉歌词）与高清封面 URL 第一时间就绪。
             if (_settings.Current.UsePlaybackSupplement &&
                 _supplements.FirstOrDefault(item => item.Matches(playback.SourceId)) is { } initSupplement &&
                 initSupplement.TryRead(playback) is { } initProgress)
             {
-                var normalizedCoverUrl = NormalizeHdCoverUrl(initProgress.CoverUrl);
-                byte[]? cachedHdCover = null;
-                if (_settings.Current.EnhanceCoverArtwork && !string.IsNullOrWhiteSpace(normalizedCoverUrl))
-                    _hdCoverCache.TryGetValue(normalizedCoverUrl, out cachedHdCover);
-
                 playback = playback with
                 {
                     PositionSeconds = initProgress.DurationSeconds > 0
@@ -993,22 +1492,41 @@ public sealed class RadioRuntime : IDisposable
                     CanonicalArtist = initProgress.CanonicalArtist ?? playback.CanonicalArtist,
                     CanonicalAlbum = initProgress.CanonicalAlbum ?? playback.CanonicalAlbum,
                     NetEaseSongId = initProgress.NetEaseSongId ?? playback.NetEaseSongId,
-                    CoverUrl = normalizedCoverUrl ?? playback.CoverUrl,
-                    Artwork = cachedHdCover ?? playback.Artwork
+                    CoverUrl = initProgress.CoverUrl ?? playback.CoverUrl,
+                    CoverPending = initProgress.CoverPending
                 };
-
-                if (_settings.Current.EnhanceCoverArtwork &&
-                    !string.IsNullOrWhiteSpace(normalizedCoverUrl) &&
-                    cachedHdCover is null &&
-                    !string.Equals(_fetchingCoverUrl, normalizedCoverUrl, StringComparison.Ordinal))
-                {
-                    _fetchingCoverUrl = normalizedCoverUrl;
-                    _ = FetchHdCoverAsync(playback.Title, normalizedCoverUrl);
-                }
             }
 
             var identity = BuildIdentity(playback);
             var trackChanged = !identity.SameAs(_state.Track);
+
+            // 门控和归零只认真换曲，不吃元数据补全：Apple 切歌后 artist 会分几拍陆续补全，
+            // 每补一次 trackChanged 都会成立，跟着它归零等于把进度反复打回开头。
+            var songChanged =
+                !string.Equals(SongTitleNormalizer.Key(playback.Title), SongTitleNormalizer.Key(_state.Playback.Title), StringComparison.Ordinal) ||
+                !string.Equals(playback.SourceId, _state.Playback.SourceId, StringComparison.Ordinal);
+
+            // 走内存补充器的播放器（网易云、酷狗）位置本来就是准的，
+            // 既不需要时间轴门控，也不能把首拍读到的真实进度归零。
+            var supplemented = _settings.Current.UsePlaybackSupplement &&
+                _supplements.Any(item => item.Matches(playback.SourceId));
+
+            // 同一首歌刷新 SMTC 时别把已经换上的高清封面顶回缩略图，不然角标和封面都会来回闪。
+            if (_settings.Current.EnhanceCoverArtwork && !trackChanged && _state.Playback is
+                { CoverEnhanced: true, Artwork: { Length: > 0 } artwork, CoverUrl: { Length: > 0 } coverUrl })
+            {
+                playback = playback with
+                {
+                    Artwork = artwork,
+                    CoverUrl = coverUrl,
+                    CoverEnhanced = true,
+                    SourceArtwork = _state.Playback.SourceArtwork,
+                    CoverAlbumId = _state.Playback.CoverAlbumId
+                };
+            }
+
+            // 切歌首拍就能拿到缓存里的高清图，通知和任务栏别先用缩略图再补。
+            playback = ApplyCachedCover(playback);
 
             // 音乐播/停，壁纸跟着播/停。只在自己有场景时同步。
             if (_state.CurrentScene is not null) SyncWallpaperPlayback(EffectiveWallpaperShouldPlay(playback.IsPlaying));
@@ -1016,6 +1534,7 @@ public sealed class RadioRuntime : IDisposable
             if (trackChanged)
             {
                 _manualOverride = false;
+                CancelAppleOriginalMatch();
                 RadioLog.Info($"播放：{Describe(identity)}");
 
                 _currentTrack = _store.EnsureTrack(identity);
@@ -1051,16 +1570,14 @@ public sealed class RadioRuntime : IDisposable
             var currentScene = _state.CurrentScene;
             string? wallpaperError = null;
 
-            // 当前这首歌没有任何可用场景：关掉壁纸，桌面恢复系统壁纸。
+            // 当前这首歌没有任何可用场景：优先回默认场景；没设置才关壁纸。
             // 不绑在 trackChanged 上 —— 切歌那一拍播放状态常常还在抖，
             // 调度给出的往往是"当前没有播放"，等它稳定下来 trackChanged 已经是 false，关闭就永远轮不到。
-            // 关完把场景置空，后面几拍自然不会再关。
-            if (decision.ShouldClose && currentScene is not null && !_manualOverride)
+            if (decision.ShouldClose && !_manualOverride && !IsDesktopScene(currentScene))
             {
-                await CloseWallpaperAsync();
-                currentScene = null;
+                (currentScene, wallpaperError) = await ResolveClosedSceneAsync(currentScene);
             }
-            else if (decision.ShouldSwitch && decision.Target is not null)
+            else if (decision.ShouldSwitch && decision.Target is not null && !_manualOverride)
             {
                 var (success, error) = await SwitchWallpaperAsync(
                     $"{decision.Target.WorkName} / {decision.Target.Name}", decision.Target.ResourcePath);
@@ -1069,8 +1586,43 @@ public sealed class RadioRuntime : IDisposable
                 else wallpaperError = $"{decision.Target.Name}：{error}";
             }
 
-            // 播放历史只记真正生效的场景，切失败的那一个不算。
-            if (trackChanged) _store.RecordPlay(_currentTrack.Id, _match.Work?.Id, currentScene?.Id);
+            // 播放历史只记真正生效的场景，切失败的那一个不算。桌面默认场景不是曲库里的场景，不记 id。
+            if (trackChanged)
+                _store.RecordPlay(_currentTrack.Id, _match.Work?.Id,
+                    IsDesktopScene(currentScene) ? null : currentScene?.Id);
+
+            // 走系统时间轴的播放器（QQ、Apple 没读到时钟时）位置只归 CalibrateProgress 管：
+            // 换歌这一拍归零，之后每拍刷新都不带位置 —— SMTC 在换歌后头几拍还挂着上一首的进度，
+            // 跟着刷新写回去会把归零盖掉，进度在旧位置上多卡好几秒。
+            // 刚启动时是首次拿到会话，没有旧位置可保留，直接用 SMTC 报的。
+            // 走内存补充器的源不进这里，人家首拍读到的就是真位置。
+            if (!supplemented && _state.Playback.HasSession)
+            {
+                var now = DateTimeOffset.Now;
+                var lastZero = new DateTimeOffset(Interlocked.Read(ref _zeroedAtTicks), TimeSpan.Zero);
+
+                // 播放器切一首歌常把歌名分两步报上来（有的隔好几秒），第二步不能再算一次换歌：
+                // 那会把画面里的位置再打回开头一次。窗口内再判出换歌，都算同一次。
+                if (songChanged && (now - lastZero).TotalSeconds >= HandoverWindow)
+                {
+                    playback = playback with { PositionSeconds = 0, TimelineUpdatedAt = now };
+                    Interlocked.Exchange(ref _zeroedAtTicks, now.UtcTicks);
+                }
+                else
+                {
+                    playback = playback with
+                    {
+                        PositionSeconds = _state.Playback.PositionSeconds,
+                        TimelineUpdatedAt = _state.Playback.TimelineUpdatedAt
+                    };
+                }
+            }
+            else if (playback.TimelineUpdatedAt == DateTimeOffset.MinValue ||
+                     (DateTimeOffset.Now - playback.TimelineUpdatedAt).TotalSeconds > 30)
+            {
+                // 时间戳太旧会让插值凭空往前推一大截，按现在算。
+                playback = playback with { TimelineUpdatedAt = DateTimeOffset.Now };
+            }
 
             Publish(new RadioState(
                 playback,
@@ -1082,6 +1634,21 @@ public sealed class RadioRuntime : IDisposable
                 decision.Reason,
                 wallpaperError,
                 DateTimeOffset.Now));
+
+            // Apple Music 按当前译名未匹配到作品时，异步用曲库原名补匹配一次（与歌词共享同一份内存请求去重和缓存）。
+            if (AppleMusicOriginalResolver.IsAppleMusic(playback.SourceId) &&
+                !string.IsNullOrWhiteSpace(playback.Artist) &&
+                (!_match.Matched || _match.Confidence < _settings.Current.ConfidenceThreshold))
+            {
+                var attemptKey = $"{playback.Title}\u0001{playback.Artist}\u0001{(playback.DurationSeconds > 0 ? 1 : 0)}";
+                if (!string.Equals(attemptKey, _appleMatchAttemptKey, StringComparison.Ordinal))
+                {
+                    CancelAppleOriginalMatch();
+                    _appleMatchAttemptKey = attemptKey;
+                    _appleMatchCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+                    _ = TryMatchAppleOriginalAsync(playback, identity, _appleMatchCts.Token);
+                }
+            }
         }
         catch (Exception exception)
         {
@@ -1093,7 +1660,7 @@ public sealed class RadioRuntime : IDisposable
         }
     }
 
-    /// <summary>没有媒体会话：自动跟播产生的壁纸随之关闭恢复系统桌面；场景库手动预览则保留到用户点退出。</summary>
+    /// <summary>没有媒体会话：自动跟播的壁纸先回默认场景；没设默认才关闭。场景库手动预览保留到用户点退出。</summary>
     private async Task PublishDisconnectedAsync()
     {
         if (State.Playback.HasSession)
@@ -1104,12 +1671,20 @@ public sealed class RadioRuntime : IDisposable
 
         _currentTrack = null;
         _match = MatchResult.Unmatched;
+        CancelAppleOriginalMatch();
 
         var currentScene = _state.CurrentScene;
-        if (currentScene is not null && !_manualOverride && _settings.Current.AutoSwitchEnabled)
+        string? wallpaperError = null;
+
+        if (currentScene is null && !_manualOverride && HasDefaultScene)
         {
-            await CloseWallpaperAsync();
-            currentScene = null;
+            (currentScene, wallpaperError) = await ResolveClosedSceneAsync(null);
+            _syncedPlaying = null;
+        }
+        else if (currentScene is not null && !_manualOverride &&
+                 _settings.Current.AutoSwitchEnabled && !IsDesktopScene(currentScene))
+        {
+            (currentScene, wallpaperError) = await ResolveClosedSceneAsync(currentScene);
             _syncedPlaying = null;
         }
 
@@ -1122,7 +1697,7 @@ public sealed class RadioRuntime : IDisposable
             currentScene,
             null,
             reason,
-            null,
+            wallpaperError,
             DateTimeOffset.Now));
     }
 
@@ -1141,6 +1716,112 @@ public sealed class RadioRuntime : IDisposable
         _ => "未识别"
     };
 
+    private void CancelAppleOriginalMatch()
+    {
+        _appleMatchAttemptKey = string.Empty;
+        _appleMatchCts?.Cancel();
+        _appleMatchCts?.Dispose();
+        _appleMatchCts = null;
+    }
+
+    private async Task TryMatchAppleOriginalAsync(PlaybackSnapshot playback, TrackIdentity smtcIdentity, CancellationToken token)
+    {
+        try
+        {
+            var original = await _appleMusic.ResolveAsync(
+                playback.Title,
+                playback.Artist,
+                playback.Album,
+                playback.DurationSeconds > 0 ? playback.DurationSeconds : null,
+                token);
+            if (original is null || token.IsCancellationRequested) return;
+
+            await _gate.WaitAsync(token);
+            try
+            {
+                if (_currentTrack is null || _state.Track is null || !smtcIdentity.SameAs(_state.Track)) return;
+                if (_match.Matched && _match.Confidence >= _settings.Current.ConfidenceThreshold) return;
+
+                var originalIdentity = new TrackIdentity(
+                    original.Title,
+                    original.Artist,
+                    original.Album.Length > 0 ? original.Album : playback.Album,
+                    playback.SourceId,
+                    playback.SourceName,
+                    SongTitleNormalizer.Key(original.Title),
+                    SongTitleNormalizer.ArtistKey(original.Artist));
+
+                var resolvedMatch = _matcher.Match(originalIdentity);
+                if (!resolvedMatch.Matched || resolvedMatch.Confidence < _settings.Current.ConfidenceThreshold)
+                {
+                    RadioLog.Info($"[Apple 原名匹配] “{playback.Title}” → “{original.Title}” / {original.Artist}，曲库无对应作品");
+                    return;
+                }
+
+                _match = resolvedMatch;
+                RadioLog.Info($"[Apple 原名匹配] “{playback.Title}” → “{original.Title}” / {original.Artist} 命中「{resolvedMatch.Work!.Name}」（{DescribeKind(resolvedMatch.Kind)}，置信度 {resolvedMatch.Confidence:P0}）");
+
+                _store.LinkTrackToWork(_currentTrack.Id, resolvedMatch.Work.Id, resolvedMatch.Confidence, manual: false);
+
+                var currentPlayback = _state.Playback;
+                var decision = _dispatcher.Decide(new SceneRequest(
+                    _currentTrack.Id,
+                    resolvedMatch,
+                    _state.CurrentScene,
+                    currentPlayback.IsPlaying,
+                    _settings.Current.AutoSwitchEnabled,
+                    _settings.Current.ConfidenceThreshold,
+                    TimeSpan.FromSeconds(Math.Max(0, _settings.Current.CooldownSeconds)),
+                    _lastSwitchAt));
+
+                if (!string.Equals(decision.Reason, _lastDecisionReason, StringComparison.Ordinal))
+                {
+                    _lastDecisionReason = decision.Reason;
+                    RadioLog.Info($"调度：{decision.Reason}");
+                }
+
+                var currentScene = _state.CurrentScene;
+                string? wallpaperError = null;
+                if (decision.ShouldClose && !_manualOverride && !IsDesktopScene(currentScene))
+                {
+                    (currentScene, wallpaperError) = await ResolveClosedSceneAsync(currentScene);
+                }
+                else if (decision.ShouldSwitch && decision.Target is not null && !_manualOverride)
+                {
+                    var (success, error) = await SwitchWallpaperAsync(
+                        $"{decision.Target.WorkName} / {decision.Target.Name}", decision.Target.ResourcePath);
+                    if (success) currentScene = decision.Target;
+                    else wallpaperError = $"{decision.Target.Name}：{error}";
+                }
+
+                _store.RecordPlay(_currentTrack.Id, resolvedMatch.Work.Id,
+                    IsDesktopScene(currentScene) ? null : currentScene?.Id);
+
+                Publish(new RadioState(
+                    currentPlayback,
+                    _state.Track,
+                    _currentTrack.Id,
+                    resolvedMatch,
+                    currentScene,
+                    decision.Target,
+                    decision.Reason,
+                    wallpaperError,
+                    DateTimeOffset.Now));
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn($"[Apple 原名匹配] 补匹配时出错：{exception.Message}");
+        }
+    }
+
     private void Publish(RadioState state)
     {
         Volatile.Write(ref _state, state);
@@ -1153,7 +1834,9 @@ public sealed class RadioRuntime : IDisposable
         _disposed = true;
 
         _lifetime.Cancel();
+        CancelAppleOriginalMatch();
         _monitor.Dispose();
+        _appleClock.Dispose();
 
         (_wallpaper as IDisposable)?.Dispose();
 

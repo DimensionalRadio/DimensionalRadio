@@ -17,7 +17,7 @@ public partial class SettingsView : UserControl
     private static readonly string[] StorageTips =
     [
         "视频源下载 720P 并开启视频超分（RTX / Intel VSR）或 NIS 锐化，配合画面去色带，体积减半同时保持清晰观感。",
-        "在「插件中心」或「外观」清理长期不用的插件与样式包，释放本地空间。",
+        "在「扩展中心」或「外观」清理长期不用的插件与样式包，释放本地空间。",
         "开启右侧自动清理策略，3 天未使用的未绑定缓存视频会在启动时自动释放。",
         "分享场景给同好时优先使用 DR1 口令，无需附带大体积本地视频文件。"
     ];
@@ -60,7 +60,7 @@ public partial class SettingsView : UserControl
         SyncStorageTipTimer();
         PositionToastPreviewPill(animate: false);
 
-        // 从插件中心或正在播放页跳过来时，FocusPlugin 发生在视图加载之前，这里补上整页上浮与右侧滑入动画。
+        // 从扩展中心或正在播放页跳过来时，FocusPlugin 发生在视图加载之前，这里补上整页上浮与右侧滑入动画。
         if (_boundVm is { ShowPluginsTab: true })
         {
             FadeSlideUp(PluginsTabRoot, PluginsTabSlide);
@@ -104,7 +104,7 @@ public partial class SettingsView : UserControl
                 FadeSlideUp(NotificationTabRoot, NotificationTabSlide);
                 PositionToastPreviewPill(animate: false);
                 break;
-            case nameof(SettingsViewModel.TrackToastPosition):
+            case nameof(SettingsViewModel.ToastEditingPosition):
                 if (!_isDraggingToastPill) PositionToastPreviewPill(animate: true);
                 break;
             case nameof(SettingsViewModel.ShowPluginsTab) when _boundVm.ShowPluginsTab:
@@ -281,6 +281,23 @@ public partial class SettingsView : UserControl
             item.AddFolder(dialog.FolderName);
     }
 
+    /// <summary>扫一遍本机现成的歌词缓存目录，找到几个就加几个。</summary>
+    private void OnProbeLyricFolders(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: PluginSettingVm item }) return;
+
+        var found = LyricsFolderProbe.Find();
+        if (found.Count == 0)
+        {
+            ConfirmWindow.Alert(Window.GetWindow(this), "探测目录", "没找到 QQ 音乐或酷狗的歌词目录。");
+            return;
+        }
+
+        var added = found.Count(path => item.AddFolder(path));
+        if (added == 0)
+            ConfirmWindow.Alert(Window.GetWindow(this), "探测目录", "目录已经在列表里了。");
+    }
+
     private void OnRemovePluginFolder(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string folder } button) return;
@@ -367,7 +384,7 @@ public partial class SettingsView : UserControl
     private void PositionToastPreviewPill(bool animate)
     {
         if (_boundVm is null || ToastPreviewSlide is null) return;
-        var (x, y) = GetToastPillAnchor(_boundVm.TrackToastPosition);
+        var (x, y) = GetToastPillAnchor(_boundVm.ToastEditingPosition);
 
         if (!animate)
         {
@@ -392,7 +409,7 @@ public partial class SettingsView : UserControl
 
         var pos = e.GetPosition(ToastScreenCanvas);
         _toastDragOffset = new Point(pos.X - ToastPreviewSlide.X, pos.Y - ToastPreviewSlide.Y);
-        _toastPosBeforeDrag = _boundVm.TrackToastPosition;
+        _toastPosBeforeDrag = _boundVm.ToastEditingPosition;
         _isDraggingToastPill = true;
         ToastPreviewPill.CaptureMouse();
         e.Handled = true;
@@ -415,7 +432,7 @@ public partial class SettingsView : UserControl
             var anchor = GetToastPillAnchor(nearest);
             ToastPreviewSlide.X = anchor.X;
             ToastPreviewSlide.Y = anchor.Y;
-            if (_boundVm.TrackToastPosition != nearest) _boundVm.TrackToastPosition = nearest;
+            if (_boundVm.ToastEditingPosition != nearest) _boundVm.ToastEditingPosition = nearest;
         }
         else
         {
@@ -454,12 +471,12 @@ public partial class SettingsView : UserControl
 
         if (cancel)
         {
-            _boundVm.TrackToastPosition = _toastPosBeforeDrag;
+            _boundVm.ToastEditingPosition = _toastPosBeforeDrag;
         }
         else
         {
             var nearest = FindNearestToastPosition(ToastPreviewSlide.X, ToastPreviewSlide.Y, out _);
-            _boundVm.TrackToastPosition = nearest;
+            _boundVm.ToastEditingPosition = nearest;
         }
 
         PositionToastPreviewPill(animate: true);

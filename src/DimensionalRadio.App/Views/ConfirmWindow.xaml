@@ -9,13 +9,13 @@
         UseLayoutRounding="True"
     FontFamily="{StaticResource UiFont}">
 
-    <Border Background="{DynamicResource PanelBrush}" CornerRadius="18" Padding="26" Margin="14">
+    <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R18}" Padding="26" Margin="14">
         <Border.Effect>
             <DropShadowEffect BlurRadius="28" ShadowDepth="5" Opacity="0.32" />
         </Border.Effect>
 
         <StackPanel>
-            <TextBlock x:Name="TitleText" FontSize="17" FontWeight="SemiBold" />
+            <TextBlock x:Name="TitleText" FontSize="{StaticResource Fs17}" FontWeight="SemiBold" />
             <TextBlock x:Name="MessageText" Margin="0,10,0,0" TextWrapping="Wrap" LineHeight="21" />
             <TextBox x:Name="InputBox" Style="{StaticResource InputBox}" Margin="0,14,0,0"
                      Visibility="Collapsed" />

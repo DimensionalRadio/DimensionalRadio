@@ -3,3 +3,6 @@ obj/
 *.user
 *.suo
 .vs/
+
+# WPF 构建时生成的临时工程（每次构建随机后缀），不该进版本库
+*_wpftmp.csproj

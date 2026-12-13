@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -13,7 +12,6 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
-using DimensionalRadio.Plugins;
 using DimensionalRadio.Plugins.Shared;
 using Path = System.Windows.Shapes.Path;
 
@@ -906,11 +904,15 @@ internal sealed class MediaCardWindow : Window, IManagedPanelWindow
             : _duration > 0 ? Math.Clamp(_position / _duration, 0, 1) : 0;
 
         var playedWidth = width * fraction;
+        var wavy = _config.WavyProgress;
         _idleFill.Width = playedWidth;
-        _litStraightFill.Width = playedWidth;
+        // 波浪模式下已播那段由波浪线表示：直线填充收掉，亮色底轨从圆点处才开始，
+        // 否则波浪下面会压着一条横线
+        _litStraightFill.Width = wavy ? 0 : playedWidth;
+        _litTrack.Margin = wavy ? new Thickness(playedWidth, 0, 0, 0) : new Thickness(0);
         _thumbMove.X = Math.Clamp(playedWidth - _seekThumb.Width / 2, 0, Math.Max(0, width - _seekThumb.Width));
 
-        if (!_config.WavyProgress || !_isLit) return;
+        if (!wavy || !_isLit) return;
 
         // 播放时轻柔波动，暂停时振幅平滑归零变直。
         var targetAmp = _playing ? 2.4 : 0.0;

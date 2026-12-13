@@ -103,8 +103,7 @@ internal sealed class KuGouMetadataProbe(ProcessMemory memory)
                             Buffer.BlockCopy(chunk, 0, combined, carry.Length, chunk.Length);
                         }
 
-                        var baseAddress = position - (carry?.Length ?? 0);
-                        if (TryParseChunk(combined, baseAddress, expectedFilename, out duration))
+                        if (TryParseChunk(combined, expectedFilename, out duration))
                             return true;
 
                         var keep = Math.Min(OverlapBytes, combined.Length);
@@ -125,7 +124,7 @@ internal sealed class KuGouMetadataProbe(ProcessMemory memory)
         return false;
     }
 
-    private bool TryParseChunk(byte[] data, nint baseAddress, string expectedFilename, out double duration)
+    private bool TryParseChunk(byte[] data, string expectedFilename, out double duration)
     {
         duration = 0;
         var search = 0;

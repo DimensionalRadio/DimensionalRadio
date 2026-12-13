@@ -10,5 +10,5 @@ public sealed record BilibiliVideo(
     long Play,
     int Pages);
 
-/// <summary>一条可直接下载的流（durl 格式，音视频已封装在一起）。</summary>
-public sealed record BilibiliStream(string Url, string Quality, long Size);
+/// <summary>一条可直接下载的流；DASH 场景下附带独立的音频流地址用于混流。</summary>
+public sealed record BilibiliStream(string Url, string Quality, long Size, string? AudioUrl = null, long AudioSize = 0);

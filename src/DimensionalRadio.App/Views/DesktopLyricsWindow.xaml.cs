@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -1051,13 +1050,13 @@ public partial class DesktopLyricsWindow : Window
     }
 
     /// <summary>
-    /// 右键菜单现拉现建：「自动」加各来源，勾着锁定的那个。点谁锁谁，「自动」解锁回先到先用。
+    /// 右键菜单现拉现建：「自动」加各来源，勾着锁定的那个。点谁锁谁，「自动」解锁回按优先级挑。
     /// </summary>
     private void BuildSourceMenu(object sender, ContextMenuEventArgs e)
     {
         var menu = new ContextMenu();
 
-        menu.Items.Add(SourceItem("自动（先到先用）", null, _board.ActiveSource is null));
+        menu.Items.Add(SourceItem("自动（本地优先）", null, _board.ActiveSource is null));
 
         foreach (var source in _board.Sources)
         {

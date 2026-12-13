@@ -1,6 +1,7 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -21,11 +22,13 @@ namespace DimensionalRadio.App;
 public partial class MainWindow : Window
 {
     private static readonly IEasingFunction EaseOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+    private static readonly IEasingFunction EaseIn = new CubicEase { EasingMode = EasingMode.EaseIn };
     private static string? _lastHandledShareCode;
     private bool _allowClose;
     private bool _isPromptingShareCode;
     private MainViewModel? _boundVm;
     private int _pageAnimVersion;
+    private int _overlayAnimVersion;
 
     /// <summary>记录程序自己刚复制出去的 DR1 口令，切回主窗口时不重复弹出导入窗。</summary>
     public static void MarkSelfCopiedShareCode(string code)
@@ -48,10 +51,16 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainViewModel.IsNowPlayingOpen))
+        {
+            AnimateNowPlayingOverlay(_boundVm?.IsNowPlayingOpen == true);
+            return;
+        }
+
         if (e.PropertyName != nameof(MainViewModel.CurrentPage)) return;
 
         // 先把新页压到起始态，等 DataTemplate 构建、Refresh 与首轮布局完成后再起跑动画，
-        // 避免场景库、插件中心、设置等较重页面在布局耗时里把动画时钟吃掉。
+        // 避免场景库、扩展中心、设置等较重页面在布局耗时里把动画时钟吃掉。
         var version = ++_pageAnimVersion;
         PageHost.BeginAnimation(OpacityProperty, null);
         PageSlide.BeginAnimation(TranslateTransform.YProperty, null);
@@ -66,6 +75,62 @@ public partial class MainWindow : Window
             PageHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = EaseOut });
             PageSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, duration) { EasingFunction = EaseOut });
         });
+    }
+
+    private void AnimateNowPlayingOverlay(bool open)
+    {
+        var travel = Math.Max(ActualHeight - 68, 480);
+
+        if (open)
+        {
+            var version = ++_overlayAnimVersion;
+            NowPlayingSlide.BeginAnimation(TranslateTransform.YProperty, null);
+            NowPlayingOverlay.BeginAnimation(OpacityProperty, null);
+            NowPlayingSlide.Y = travel;
+            NowPlayingOverlay.Opacity = 0.25;
+            NowPlayingOverlay.Visibility = Visibility.Visible;
+
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                if (version != _overlayAnimVersion) return;
+
+                NowPlayingSlide.BeginAnimation(TranslateTransform.YProperty,
+                    new DoubleAnimation(travel, 0, TimeSpan.FromMilliseconds(320)) { EasingFunction = EaseOut });
+                NowPlayingOverlay.BeginAnimation(OpacityProperty,
+                    new DoubleAnimation(0.25, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = EaseOut });
+            });
+            return;
+        }
+
+        if (NowPlayingOverlay.Visibility != Visibility.Visible) return;
+
+        var closeVersion = ++_overlayAnimVersion;
+        var slideDown = new DoubleAnimation(NowPlayingSlide.Y, travel, TimeSpan.FromMilliseconds(240))
+        {
+            EasingFunction = EaseIn
+        };
+        slideDown.Completed += (_, _) =>
+        {
+            if (closeVersion != _overlayAnimVersion) return;
+            NowPlayingOverlay.Visibility = Visibility.Collapsed;
+            NowPlayingSlide.Y = 0;
+        };
+
+        NowPlayingSlide.BeginAnimation(TranslateTransform.YProperty, slideDown);
+        NowPlayingOverlay.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(NowPlayingOverlay.Opacity, 0, TimeSpan.FromMilliseconds(200)) { EasingFunction = EaseIn });
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _boundVm?.IsNowPlayingOpen == true)
+        {
+            _boundVm.IsNowPlayingOpen = false;
+            e.Handled = true;
+            return;
+        }
+
+        base.OnPreviewKeyDown(e);
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -322,29 +387,37 @@ public partial class MainWindow : Window
         // 2. 拖入视频 / 图片 / 网页：在场景库页且已选中作品时，直接绑定到当前场景（或新建场景）。
         var type = ResolveWallpaperType(file);
         if (DataContext is MainViewModel vm &&
-            string.Equals(vm.SelectedNav?.Key, "library", StringComparison.OrdinalIgnoreCase) &&
+            vm.CurrentPage is LibraryViewModel &&
             vm.Library.SelectedWork is not null)
         {
             vm.Library.AssignDroppedMedia(file, type);
             return;
         }
 
-        // 3. 首页 / 正在播放页：设为当前播放歌曲壁纸。
+        // 3. 首页 / 正在播放页：有歌就配当前歌曲，没歌就落成桌面默认场景。
         var runtime = App.Runtime;
-        if (runtime is null || runtime.State.TrackId is null)
+        if (type == SceneResourceType.Video && !MpvLibrary.IsAvailable())
         {
-            ShowDropToast("先播放一首歌，再拖入壁纸文件");
+            ShowDropToast("视频壁纸需要 libmpv，请先在扩展中心安装");
             return;
         }
 
-        if (type == SceneResourceType.Video && !MpvLibrary.IsAvailable())
+        if (runtime is null)
         {
-            ShowDropToast("视频壁纸需要 libmpv，请先在插件中心安装");
+            ShowDropToast("壁纸后端还没准备好");
             return;
         }
 
         try
         {
+            if (runtime.State.TrackId is null)
+            {
+                var deskTitle = Path.GetFileNameWithoutExtension(file);
+                var error = await runtime.SetDefaultSceneAsync(file, type, deskTitle);
+                ShowDropToast(error ?? $"已将「{Path.GetFileName(file)}」设为桌面默认场景");
+                return;
+            }
+
             var workName = await runtime.AssignWallpaperToCurrentTrackAsync(file, type);
             ShowDropToast($"已将「{Path.GetFileName(file)}」设为「{workName}」壁纸");
         }
@@ -360,8 +433,8 @@ public partial class MainWindow : Window
         if (kind == DropKind.Pack) return "松手导入作品 / 场景包";
         if (kind != DropKind.Media || DataContext is not MainViewModel vm) return null;
 
-        var page = vm.SelectedNav?.Key;
-        if (string.Equals(page, "library", StringComparison.OrdinalIgnoreCase))
+        var page = vm.CurrentPage;
+        if (page is LibraryViewModel)
         {
             if (vm.Library.SelectedWork is not { } workItem) return null;
             return vm.Library.SelectedScene is { } scene
@@ -369,13 +442,12 @@ public partial class MainWindow : Window
                 : $"松手为「{workItem.Work.Name}」新建场景";
         }
 
-        if (string.Equals(page, "home", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(page, "nowplaying", StringComparison.OrdinalIgnoreCase))
-        {
-            return "松手设为当前歌曲的壁纸";
-        }
+        if (page is DashboardViewModel or NowPlayingViewModel)
+            return App.Runtime?.State.TrackId is null
+                ? "松手设为桌面默认场景"
+                : "松手设为当前歌曲的壁纸";
 
-        // 插件中心、设置页等不接收视频/图片/网页拖放，避免误触发配壁纸浮层。
+        // 扩展中心、设置页等不接收视频/图片/网页拖放，避免误触发配壁纸浮层。
         return null;
     }
 

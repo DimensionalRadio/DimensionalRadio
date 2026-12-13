@@ -6,8 +6,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
-using DimensionalRadio.Plugins;
-using Lyricify.Lyrics.Models;
 using Lyricify.Lyrics.Parsers;
 using Lyricify.Lyrics.Providers.Web.AppleMusic;
 using Lyricify.Lyrics.Searchers;

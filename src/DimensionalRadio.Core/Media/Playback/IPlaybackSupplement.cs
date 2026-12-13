@@ -10,7 +10,7 @@ namespace DimensionalRadio.Core.Media.Playback;
 /// </summary>
 public sealed record TrackProgress(double PositionSeconds, double DurationSeconds, bool IsPlaying,
     string? CanonicalTitle = null, string? CanonicalArtist = null, string? CanonicalAlbum = null,
-    string? NetEaseSongId = null, string? CoverUrl = null);
+    string? NetEaseSongId = null, string? CoverUrl = null, bool CoverPending = false);
 
 /// <summary>
 /// 播放进度的补充来源。

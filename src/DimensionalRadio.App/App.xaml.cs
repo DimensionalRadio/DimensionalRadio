@@ -117,7 +117,7 @@ public partial class App : Application
                 var current = settings.Current;
                 _ = Task.Run(() => DownloadSweeper.Clean(
                     current.VideoDirectory, library.BoundResourcePaths(), library.ReadResourceUsage(),
-                    TimeSpan.FromDays(3)));
+                    TimeSpan.FromDays(3), current.DefaultScenePath));
             }
 
             // 插件统一安装在用户数据目录（%LocalAppData%\DimensionalRadio\plugins），不随主程序打包内置。
@@ -138,6 +138,9 @@ public partial class App : Application
             MainWindow = window;
             ShutdownMode = ShutdownMode.OnMainWindowClose;
             window.Show();
+
+            // 没有歌的时候也要有桌面：把上次设的默认场景贴回去，别等第一首歌。
+            _ = _runtime.RestoreDefaultSceneAsync();
 
             // 匿名启动统计（用户同意引导且开关开启时才异步上报，零启动阻塞）。
             var screen = $"{(int)SystemParameters.PrimaryScreenWidth}x{(int)SystemParameters.PrimaryScreenHeight}";
@@ -197,10 +200,11 @@ public partial class App : Application
     {
         try
         {
-            await Task.Delay(3000);
+            await Task.Delay(1200);
             var result = await AppUpdateChecker.CheckAsync(currentVersion, settings.Current.PluginMirror);
             if (result.Status != AppUpdateStatus.UpdateAvailable) return;
-            if (!string.IsNullOrWhiteSpace(result.LatestVersion) &&
+            if (!result.IsMandatory &&
+                !string.IsNullOrWhiteSpace(result.LatestVersion) &&
                 string.Equals(settings.Current.IgnoredUpdateVersion, result.LatestVersion, StringComparison.OrdinalIgnoreCase))
             {
                 return;
@@ -209,6 +213,13 @@ public partial class App : Application
             await Dispatcher.InvokeAsync(() =>
             {
                 if (MainWindow is not { IsLoaded: true } owner) return;
+                if (result.IsMandatory)
+                {
+                    Views.TextContentWindow.ShowMandatoryUpdatePrompt(owner, result, settings.Current.PluginMirror);
+                    Shutdown();
+                    return;
+                }
+
                 var markdown = $"# {result.Title}\n\n当前版本：`v{currentVersion}` → 最新版本：`v{result.LatestVersion}`\n\n{result.ReleaseNotes}";
                 var choice = Views.TextContentWindow.ShowUpdatePrompt(owner, $"发现新版本 v{result.LatestVersion}", markdown);
                 if (choice == Views.UpdatePromptChoice.Download)
@@ -693,6 +704,7 @@ public partial class App : Application
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         RadioLog.Error("未处理的界面异常", e.Exception);
+        RadioLog.Info($"未处理异常堆栈：{e.Exception}");
         if (_settings is not null)
         {
             var appVersion = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";

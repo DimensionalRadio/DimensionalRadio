@@ -11,7 +11,7 @@
 | [SQLitePCLRaw](https://github.com/ericsink/SQLitePCL) | 3.0.5 | Apache-2.0 | SQLite 的原生绑定 |
 | [SQLite](https://sqlite.org) | 3.53.4 | Public Domain | 数据库引擎（由 SQLitePCLRaw 带入） |
 | [OpenccNetLib](https://github.com/laisuk/OpenccNet) | 1.7.0 | MIT | 繁简归一（词典内嵌在程序集里） |
-| [System.Formats.Cbor](https://github.com/dotnet/runtime) | 11.0.0 | MIT | 提升版本以避开 OpenccNetLib 带入的 8.0.0 安全公告 |
+| [System.Formats.Cbor](https://github.com/dotnet/runtime) | 11.0.1 | MIT | CBOR 编解码；11.0.1 修复高危 DoS 漏洞 CVE-2026-128145（更早抬版本是为避开 OpenccNetLib 带入的 8.0.0 公告） |
 | [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) | 8.4.0 | MIT | 界面层的属性变更与命令 |
 | [Markdown.Xaml](https://github.com/theunrepentantgeek/Markdown.XAML) | 1.0.0 | MIT | 许可证、隐私政策弹窗里的 Markdown 渲染 |
 | [QRCoder](https://github.com/codebude/QRCoder) | 1.6.0 | MIT | B 站扫码登录二维码（官方插件） |
@@ -43,6 +43,7 @@ Lively Wallpaper 后端已经移除，项目不再通过命令行调用 Lively�
 | [AF Media Bar](https://github.com/af-desktop/AF-Media-Bar) | MIT | 标题清洗规则的部分用法参考了该项目，这部分是重写。<br>**网易云 / 酷狗的进程内存读取是直接移植的**：`ProcessMemory`、`MemoryPatternScanner`、`PeBuildFingerprint`、`ProcessIdentity`、`NetEase`、`KuGou` 及其构建表，去掉了歌词与来源仲裁部分。详见 `docs/af-media-bar-reuse.md`。 |
 | [am-lyrics](https://github.com/binimum/am-lyrics) | MPL-2.0 | 歌词面板的逐字推进、弹簧、间奏呼吸和行间布局参考了该项目；代码按 WPF 重写，没有复制源文件。详见 `docs/reference-projects.md`。 |
 | [nons-adapter-bilibili](https://github.com/Miaoyww/nons-adapter-bilibili) | MIT | B 站搜索、WBI 签名和下载协议对照了 `src/api.rs` / `src/wbi.rs`，只保留壁纸需要的最小接口。 |
+| [netdisk-fast-download](https://github.com/qaiu/netdisk-fast-download) | MIT | QQ闪传与 QQ邮箱分享解析：`QqFlashParser` / `QqMailParser` 由 `QQscTool` / `QQTool` / `QQwTool`（commit `ab8b687`）移植到 C#，去掉 Vert.x 与 PanBase，改用 `HttpClient` 和 `System.Text.Json`。 |
 | [Kxnrl/NetEase-Cloud-Music-DiscordRPC](https://github.com/Kxnrl/NetEase-Cloud-Music-DiscordRPC) | MIT | 上述内存读取代码的上游（AF 的 `Memory.cs` / `NetEase.cs` 注明改自该项目）。 |
 
 ## 关于素材

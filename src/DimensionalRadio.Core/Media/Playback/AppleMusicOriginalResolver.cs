@@ -7,9 +7,7 @@
 // 移植自 AF-Media-Bar 的 AppleMusicCatalogPolicy + AppleMusicOriginalMetadataResolver，
 // 砍掉两轮评分（这边的广播-提交模型自己会处理先后），相似度判定内联不再引第三方库。
 using System.Globalization;
-using System.IO;
 using System.Net;
-using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 
@@ -48,11 +46,12 @@ public sealed class AppleMusicOriginalResolver
     private static readonly TimeSpan BlockedCooldown = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan RequestWindow = TimeSpan.FromSeconds(60);
 
-    private readonly HttpClient _client = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private readonly HttpClient _client = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly object _gate = new();
     private readonly Queue<long> _requestTimes = new();
     private readonly LinkedList<(string Title, string Artist, long Ticks, AppleMusicOriginal? Original)> _cache = new();
     private readonly Dictionary<(string Title, string Artist), LinkedListNode<(string, string, long, AppleMusicOriginal?)>> _cacheIndex = new();
+    private readonly Dictionary<(string Title, string Artist), Task<AppleMusicOriginal?>> _inflight = new();
     private long? _blockedAt;
 
     /// <summary>播放源是不是 Apple Music。参数是系统媒体会话的 SourceAppUserModelId。</summary>
@@ -62,7 +61,7 @@ public sealed class AppleMusicOriginalResolver
 
     /// <summary>
     /// 解析一次原名。命中的结果常驻缓存（带 LRU 淘汰），确认没有原名的缓存 6 小时；
-    /// 时长对不上导致的未命中、冷却、限流和网络失败都返回 null 且不写缓存 —— 可能只是切歌瞬间时长还是上一首的。
+    /// 同一曲目并发调用会合并到同一个在途请求上，避免场景匹配与歌词检索重复请求 iTunes API。
     /// </summary>
     public async Task<AppleMusicOriginal?> ResolveAsync(
         string title, string artist, string album, double? durationSeconds, CancellationToken cancellationToken)
@@ -71,6 +70,42 @@ public sealed class AppleMusicOriginalResolver
 
         if (TryGetFromCache(title, artist) is { } cached) return cached;
 
+        var key = (title, artist);
+        Task<AppleMusicOriginal?> task;
+        lock (_gate)
+        {
+            if (_inflight.TryGetValue(key, out var existing))
+            {
+                task = existing;
+            }
+            else
+            {
+                // 共享任务不绑定单个调用方的取消令牌，避免一方切歌取消连累另一方正在等的请求。
+                task = RunAndReleaseInflightAsync(key, title, artist, album, durationSeconds);
+                _inflight[key] = task;
+            }
+        }
+
+        return await task.WaitAsync(cancellationToken);
+    }
+
+    private async Task<AppleMusicOriginal?> RunAndReleaseInflightAsync(
+        (string Title, string Artist) key,
+        string title, string artist, string album, double? durationSeconds)
+    {
+        try
+        {
+            return await ResolveCoreAsync(title, artist, album, durationSeconds, CancellationToken.None);
+        }
+        finally
+        {
+            lock (_gate) _inflight.Remove(key);
+        }
+    }
+
+    private async Task<AppleMusicOriginal?> ResolveCoreAsync(
+        string title, string artist, string album, double? durationSeconds, CancellationToken cancellationToken)
+    {
         try
         {
             // 实机：SMTC 的歌手字段是「歌手 — 专辑」（如「Aya Hirano — 冒険でしょでしょ? - EP」），

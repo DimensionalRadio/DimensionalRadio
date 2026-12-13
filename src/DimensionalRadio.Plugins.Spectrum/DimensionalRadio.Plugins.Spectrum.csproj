@@ -9,7 +9,7 @@
     <RootNamespace>DimensionalRadio.Plugins.Spectrum</RootNamespace>
     <Authors>Dimensional Radio</Authors>
     <!-- 版本号只写在这里，插件运行时读程序集；1.0.4 修锁定穿透时锁钮提示不淡出 -->
-    <Version>1.0.5</Version>
+    <Version>1.0.6</Version>
     <!-- 官方插件随主程序协议走；SDK 默认 MIT 是给第三方的 -->
     <PluginLicense>Apache-2.0</PluginLicense>
   </PropertyGroup>

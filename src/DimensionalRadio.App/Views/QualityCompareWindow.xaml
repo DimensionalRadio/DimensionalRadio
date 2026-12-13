@@ -36,7 +36,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <TextBlock Grid.Column="0" Text="画质对比" FontSize="14" FontWeight="SemiBold"
+            <TextBlock Grid.Column="0" Text="画质对比" FontSize="{StaticResource Fs14}" FontWeight="SemiBold"
                        VerticalAlignment="Center" Margin="0,0,16,0" />
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
@@ -51,31 +51,31 @@
                     </ComboBox.ItemTemplate>
                 </ComboBox>
                 <Button Content="选择文件" Style="{StaticResource GhostButton}"
-                        Padding="10,5" FontSize="12" Margin="8,0,0,0"
+                        Padding="10,5" FontSize="{StaticResource Fs12}" Margin="8,0,0,0"
                         Click="BrowseVideoClicked" />
             </StackPanel>
 
             <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True">
                 <Button Style="{StaticResource CaptionButton}" Click="MaximizeClicked" ToolTip="最大化">
-                    <TextBlock x:Name="MaximizeIcon" Text="&#xE922;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                    <TextBlock x:Name="MaximizeIcon" Text="&#xE922;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}" />
                 </Button>
                 <Button Style="{StaticResource CloseCaptionButton}" Click="CloseClicked" ToolTip="关闭">
-                    <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                    <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}" />
                 </Button>
             </StackPanel>
         </Grid>
 
         <!-- 双路叠放视频画布 -->
         <Border x:Name="ViewportBorder" Grid.Row="1" Margin="16,0,16,0"
-                CornerRadius="10" Background="#000000" ClipToBounds="True">
+                CornerRadius="{StaticResource R10}" Background="#000000" ClipToBounds="True">
             <views:MpvCompareHost x:Name="CompareHost" />
         </Border>
 
         <!-- 播放控制条 -->
         <Border Grid.Row="2" Margin="16,12,16,0" Background="{DynamicResource PanelBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                CornerRadius="12" Padding="14,8">
+                CornerRadius="{StaticResource R12}" Padding="14,8">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -90,17 +90,17 @@
 
                 <Button Grid.Column="0" Style="{StaticResource GhostButton}" Padding="8,5" ToolTip="后退 5 秒"
                         Click="RewindClicked">
-                    <TextBlock Text="&#xE892;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
+                    <TextBlock Text="&#xE892;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}" />
                 </Button>
 
                 <Button x:Name="PlayPauseButton" Grid.Column="1" Style="{StaticResource PrimaryButton}"
                         Padding="12,5" Margin="6,0" ToolTip="播放/暂停（空格）" Click="PlayPauseClicked">
-                    <TextBlock x:Name="PlayPauseIcon" Text="&#xE769;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
+                    <TextBlock x:Name="PlayPauseIcon" Text="&#xE769;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}" />
                 </Button>
 
                 <Button Grid.Column="2" Style="{StaticResource GhostButton}" Padding="8,5" ToolTip="前进 5 秒"
                         Click="ForwardClicked">
-                    <TextBlock Text="&#xE893;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
+                    <TextBlock Text="&#xE893;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}" />
                 </Button>
 
                 <Slider x:Name="SeekSlider" Grid.Column="3" VerticalAlignment="Center" Margin="14,0,12,0"
@@ -113,17 +113,17 @@
 
                 <Button Grid.Column="5" Style="{StaticResource GhostButton}" Padding="7,5" ToolTip="静音"
                         Click="MuteClicked">
-                    <TextBlock x:Name="MuteIcon" Text="&#xE74F;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
+                    <TextBlock x:Name="MuteIcon" Text="&#xE74F;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}" />
                 </Button>
 
                 <Button Grid.Column="6" Content="50%" Style="{StaticResource GhostButton}"
-                        Padding="10,5" FontSize="12" Margin="8,0,0,0" ToolTip="复位分割线到中间"
+                        Padding="10,5" FontSize="{StaticResource Fs12}" Margin="8,0,0,0" ToolTip="复位分割线到中间"
                         Click="ResetSplitClicked" />
 
                 <Button Grid.Column="7" Style="{StaticResource GhostButton}"
                         Padding="8,5" Margin="6,0,0,0" ToolTip="全屏对比（F11）"
                         Click="FullscreenClicked">
-                    <TextBlock x:Name="FullscreenIcon" Text="&#xE740;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
+                    <TextBlock x:Name="FullscreenIcon" Text="&#xE740;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}" />
                 </Button>
             </Grid>
         </Border>
@@ -131,7 +131,7 @@
         <!-- 底部画质参数实时切换栏 -->
         <Border Grid.Row="3" Margin="16,10,16,16" Background="{DynamicResource PanelBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                CornerRadius="12" Padding="16,12">
+                CornerRadius="{StaticResource R12}" Padding="16,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -141,36 +141,36 @@
                 <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <StackPanel x:Name="VsrPanel" Orientation="Horizontal" Margin="0,2,18,2" VerticalAlignment="Center">
                         <CheckBox x:Name="VsrCheck" Style="{StaticResource Check}" Checked="QualityCheckChanged" Unchecked="QualityCheckChanged" />
-                        <TextBlock Text="RTX 视频超分" FontSize="12.5" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <TextBlock Text="RTX 视频超分" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" Margin="8,0,0,0" />
                     </StackPanel>
                     <StackPanel x:Name="IntelVsrPanel" Orientation="Horizontal" Margin="0,2,18,2" VerticalAlignment="Center">
                         <CheckBox x:Name="IntelVsrCheck" Style="{StaticResource Check}" Checked="QualityCheckChanged" Unchecked="QualityCheckChanged" />
-                        <TextBlock Text="Intel 视频超分" FontSize="12.5" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <TextBlock Text="Intel 视频超分" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" Margin="8,0,0,0" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,2,18,2" VerticalAlignment="Center">
                         <CheckBox x:Name="FsrCheck" Style="{StaticResource Check}" Checked="QualityCheckChanged" Unchecked="QualityCheckChanged" />
-                        <TextBlock Text="AMD FSR 超分" FontSize="12.5" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <TextBlock Text="AMD FSR 超分" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" Margin="8,0,0,0" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,2,18,2" VerticalAlignment="Center">
                         <CheckBox x:Name="Anime4KCheck" Style="{StaticResource Check}" Checked="QualityCheckChanged" Unchecked="QualityCheckChanged" />
-                        <TextBlock Text="Anime4K 动漫超分" FontSize="12.5" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <TextBlock Text="Anime4K 动漫超分" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" Margin="8,0,0,0" />
                     </StackPanel>
                     <StackPanel x:Name="RtxHdrPanel" Orientation="Horizontal" Margin="0,2,18,2" VerticalAlignment="Center">
                         <CheckBox x:Name="RtxHdrCheck" Style="{StaticResource Check}" Checked="QualityCheckChanged" Unchecked="QualityCheckChanged" />
-                        <TextBlock Text="SDR 转 HDR" FontSize="12.5" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <TextBlock Text="SDR 转 HDR" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" Margin="8,0,0,0" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,2,18,2" VerticalAlignment="Center">
                         <CheckBox x:Name="NisCheck" Style="{StaticResource Check}" Checked="QualityCheckChanged" Unchecked="QualityCheckChanged" />
-                        <TextBlock Text="NIS 锐化" FontSize="12.5" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <TextBlock Text="NIS 锐化" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" Margin="8,0,0,0" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,2,0,2" VerticalAlignment="Center">
                         <CheckBox x:Name="DebandCheck" Style="{StaticResource Check}" Checked="QualityCheckChanged" Unchecked="QualityCheckChanged" />
-                        <TextBlock Text="画面去色带" FontSize="12.5" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <TextBlock Text="画面去色带" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" Margin="8,0,0,0" />
                     </StackPanel>
                 </WrapPanel>
 
                 <Button x:Name="ApplyButton" Grid.Column="1" Content="应用到设置"
-                        Style="{StaticResource PrimaryButton}" Padding="14,7" FontSize="12.5"
+                        Style="{StaticResource PrimaryButton}" Padding="14,7" FontSize="{StaticResource Fs12_5}"
                         Margin="16,0,0,0" VerticalAlignment="Center" Click="ApplyClicked" />
             </Grid>
         </Border>

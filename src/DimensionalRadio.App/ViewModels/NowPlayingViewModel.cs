@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DimensionalRadio.App.Views;
@@ -38,6 +39,38 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
 
     /// <summary>切入/切出正在播放页时开关歌词板订阅需求。</summary>
     public void SetActive(bool active) => _lyricsBoard.SetPageWants(active);
+
+    /// <summary>
+    /// 开发者选项开着时，给「高清」角标准备一段封面参数：增强前后尺寸和专辑 ID，用来核对有没有拿对碟。
+    /// 开关没开、或者当前封面没增强，返回 null，角标照旧弹默认那句话。
+    /// </summary>
+    public string? BuildCoverReport()
+    {
+        if (!_runtime.Settings.CoverDebugToast) return null;
+
+        var playback = _runtime.State.Playback;
+        if (!playback.CoverEnhanced) return null;
+
+        var albumId = string.IsNullOrWhiteSpace(playback.CoverAlbumId) ? "—" : playback.CoverAlbumId;
+        return $"增强前 {ImageSize(playback.SourceArtwork)} → 增强后 {ImageSize(playback.Artwork)} · 专辑 {albumId}";
+    }
+
+    /// <summary>只读图片头拿像素尺寸，不把整张图解出来。</summary>
+    private static string ImageSize(byte[]? bytes)
+    {
+        if (bytes is not { Length: > 0 }) return "—";
+
+        try
+        {
+            using var stream = new MemoryStream(bytes);
+            var frame = BitmapFrame.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            return $"{frame.PixelWidth}×{frame.PixelHeight}";
+        }
+        catch (Exception)
+        {
+            return "—";
+        }
+    }
 
     /// <summary>读取当前音频频谱能量（复用宿主共享 WASAPI+FFT 引擎）。</summary>
     internal bool ReadAudioSpectrum(Span<float> destination) => _host.ReadAudioSpectrum(destination);
@@ -92,6 +125,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
 
     [ObservableProperty] private ImageSource? _cover;
     [ObservableProperty] private bool _hasCover;
+    [ObservableProperty] private bool _coverEnhanced;
 
     [ObservableProperty] private string _title = "没有正在播放的音乐";
     [ObservableProperty] private string _artist = string.Empty;
@@ -225,7 +259,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
 
         if (type == SceneResourceType.Video && !MpvLibrary.IsAvailable())
         {
-            ShowFeedback("视频需要 libmpv，去插件中心安装。");
+            ShowFeedback("视频需要 libmpv，去扩展中心安装。");
             return;
         }
 
@@ -245,13 +279,13 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         var source = _host.VideoSources.FirstOrDefault();
         if (source is null)
         {
-            ShowFeedback("没有视频源插件，去插件中心装一个");
+            ShowFeedback("没有视频源插件，去扩展中心装一个");
             return;
         }
 
         if (!MpvLibrary.IsAvailable())
         {
-            ShowFeedback("视频需要 libmpv，去插件中心安装。");
+            ShowFeedback("视频需要 libmpv，去扩展中心安装。");
             return;
         }
 
@@ -385,8 +419,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
     }
 
     public void ApplyState(RadioState state)
-    {
-        var playback = state.Playback;
+    {        var playback = state.Playback;
 
         Title = playback.HasSession && !string.IsNullOrWhiteSpace(playback.Title)
             ? playback.Title
@@ -406,6 +439,8 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
             Cover = ArtworkImage.Create(playback.Artwork);
             HasCover = Cover is not null;
         }
+
+        CoverEnhanced = playback.CoverEnhanced;
 
         HasMatchedWork = state.Match.Work is not null;
         WorkName = state.Match.Work?.Name ?? "未识别";

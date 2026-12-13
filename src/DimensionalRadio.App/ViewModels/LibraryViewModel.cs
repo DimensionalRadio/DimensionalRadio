@@ -400,7 +400,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     {
         if (EditSceneType == SceneResourceType.Video && !MpvLibrary.IsAvailable())
         {
-            ShowFeedback("视频壁纸需要 libmpv，可在插件中心安装");
+            ShowFeedback("视频壁纸需要 libmpv，可在扩展中心安装");
             return;
         }
 
@@ -451,7 +451,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
             }
             if (!MpvLibrary.IsAvailable())
             {
-                ShowFeedback("预览视频需要 libmpv，可在插件中心安装");
+                ShowFeedback("预览视频需要 libmpv，可在扩展中心安装");
                 return;
             }
 
@@ -496,7 +496,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 
         if (!MpvLibrary.IsAvailable())
         {
-            ShowFeedback("预览需要 libmpv，可在插件中心安装");
+            ShowFeedback("预览需要 libmpv，可在扩展中心安装");
             return;
         }
 

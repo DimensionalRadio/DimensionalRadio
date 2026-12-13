@@ -43,7 +43,7 @@ public interface IRadioPlugin
     void Shutdown() { }
 }
 
-/// <summary>能让宿主直接搜视频、下视频的插件。插件中心只显示这类插件。</summary>
+/// <summary>能让宿主直接搜视频、下视频的插件。扩展中心只显示这类插件。</summary>
 public interface IVideoSourcePlugin : IRadioPlugin
 {
     Task<IReadOnlyList<SourceVideo>> SearchAsync(string keyword, CancellationToken cancellationToken = default);
@@ -474,6 +474,48 @@ public interface ILegalNoticePlugin : IRadioPlugin
 
     /// <summary>插件的使用协议或免责声明（Markdown，选填）。</summary>
     string? TermsOfUse => null;
+}
+
+/// <summary>
+/// 能把面板内容嵌进演出的插件。Content 是插件在当前 UI 线程新建的 WPF 视觉树，
+/// 宿主只负责摆放和缩放，不接管插件的绘制。
+/// </summary>
+public interface IShowPanelPlugin : IRadioPlugin
+{
+    /// <summary>演出接管期间收起独立桌面窗口，但不改用户的启用设置。</summary>
+    bool ShowHosted { get; set; }
+
+    IShowPanel CreateShowPanel();
+}
+
+/// <summary>演出里的一块插件内容；Content 用 object 是为了让基础插件契约不依赖 WPF。</summary>
+public interface IShowPanel : IDisposable
+{
+    object Content { get; }
+}
+
+/// <summary>样式可由演出改的面板，值用插件自己的样式名。</summary>
+public interface IShowPanelStyle : IShowPanel
+{
+    void SetStyle(string style);
+}
+
+/// <summary>颜色可由演出指定的面板。传 #RRGGBB，面板自己决定拿它染哪部分。</summary>
+public interface IShowPanelAccent : IShowPanel
+{
+    void SetAccent(string hex);
+}
+
+/// <summary>要跟着当前歌曲重刷的面板，比如取封面主色。</summary>
+public interface IShowPanelRefresh : IShowPanel
+{
+    void Refresh();
+}
+
+/// <summary>需要接收完整歌词状态的面板，在 Content 之外再实现这一份推送。</summary>
+public interface ILyricsShowPanel : IShowPanel
+{
+    void Render(LyricsPanelFrame frame);
 }
 
 /// <summary>

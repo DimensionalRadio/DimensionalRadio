@@ -13,6 +13,10 @@ public sealed partial class PlaybackProgress : ObservableObject
     [ObservableProperty] private string _durationText = "0:00";
     [ObservableProperty] private bool _isVisible;
 
+    /// <summary>秒数原值，给需要算跳转目标的界面用（比如通知面板拖进度条）。</summary>
+    [ObservableProperty] private double _positionSeconds;
+    [ObservableProperty] private double _durationSeconds;
+
     /// <summary>按当前时刻重算一次。播放器没报时长就整个隐藏，不显示一个永远满格的假进度。</summary>
     public void Update(PlaybackSnapshot playback, DateTimeOffset now)
     {
@@ -25,6 +29,8 @@ public sealed partial class PlaybackProgress : ObservableObject
         // 只算一次：Fraction 内部也是拿这个位置去除时长，重复调用等于白算一遍。
         var position = PlaybackClock.EstimatePosition(playback, now);
 
+        PositionSeconds = position;
+        DurationSeconds = playback.DurationSeconds;
         Fraction = playback.DurationSeconds > 0 ? position / playback.DurationSeconds : 0;
         PositionText = Format(position);
         DurationText = Format(playback.DurationSeconds);
@@ -34,6 +40,8 @@ public sealed partial class PlaybackProgress : ObservableObject
     public void Clear()
     {
         Fraction = 0;
+        PositionSeconds = 0;
+        DurationSeconds = 0;
         PositionText = "0:00";
         DurationText = "0:00";
         IsVisible = false;

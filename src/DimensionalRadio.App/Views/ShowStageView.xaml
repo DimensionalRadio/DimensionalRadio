@@ -1,0 +1,1028 @@
+<UserControl x:Class="DimensionalRadio.App.Views.ShowStageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:DimensionalRadio.App.Views"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+
+    <UserControl.Resources>
+        <views:FractionToOffsetConverter x:Key="FractionToOffset" />
+
+        <Storyboard x:Key="StagePulse" RepeatBehavior="Forever" AutoReverse="True">
+            <DoubleAnimation Storyboard.TargetName="CoverScale" Storyboard.TargetProperty="ScaleX"
+                             To="1.025" Duration="0:0:3.4">
+                <DoubleAnimation.EasingFunction>
+                    <SineEase EasingMode="EaseInOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetName="CoverScale" Storyboard.TargetProperty="ScaleY"
+                             To="1.025" Duration="0:0:3.4">
+                <DoubleAnimation.EasingFunction>
+                    <SineEase EasingMode="EaseInOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetName="CoverGlow" Storyboard.TargetProperty="Opacity"
+                             To="0.72" Duration="0:0:3.4">
+                <DoubleAnimation.EasingFunction>
+                    <SineEase EasingMode="EaseInOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
+    </UserControl.Resources>
+
+    <!-- 固定 1600×900 的舞台画布，预览和桌面窗口都用 Viewbox 缩放到实际尺寸。 -->
+    <Grid Width="1600" Height="900" ClipToBounds="True" Background="Transparent"
+          TextOptions.TextFormattingMode="Display"
+          TextOptions.TextRenderingMode="ClearType">
+        <!-- 背景单独一层。GPU 合成时这层剥出来垫在特效下面，特效才穿不到文字上。 -->
+        <Grid x:Name="BackdropLayer" Background="Transparent"
+              Visibility="{Binding BackdropLayerVisible, Converter={StaticResource BoolToVisibility}}">
+        <!-- 不透出桌面底层：先铺一块实底，后面的背景再怎么透也只能看到这一层。 -->
+        <Rectangle Fill="#0B0E16"
+                   Visibility="{Binding BlockDesktop, Converter={StaticResource BoolToVisibility}}" />
+
+        <Grid Opacity="{Binding StageOpacity}">
+
+        <!-- 背景层单独调透明度，内容层不受影响。 -->
+        <Grid Opacity="{Binding BackgroundOpacity}">
+            <!-- 玻璃底 -->
+            <Rectangle Visibility="{Binding IsGlassBackdrop, Converter={StaticResource BoolToVisibility}}">
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#F20B0E16" Offset="0" />
+                        <GradientStop Color="#D9141B2B" Offset="0.52" />
+                        <GradientStop Color="#F2090B12" Offset="1" />
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+
+            <!-- 封面氛围底 -->
+            <Grid Visibility="{Binding IsArtworkBackdrop, Converter={StaticResource BoolToVisibility}}">
+                <Image x:Name="BackdropImage" Stretch="UniformToFill" Opacity="0.82"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+                <Rectangle>
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#46000000" Offset="0" />
+                            <GradientStop Color="#B0000000" Offset="0.72" />
+                            <GradientStop Color="#E6000000" Offset="1" />
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+            </Grid>
+
+            <!-- 暗角和背景一起调，避免背景透明后还留着一层黑雾。 -->
+            <Rectangle Visibility="{Binding IsBackdropVisible, Converter={StaticResource BoolToVisibility}}">
+                <Rectangle.Fill>
+                    <RadialGradientBrush Center="0.42,0.46" RadiusX="0.9" RadiusY="0.9">
+                        <GradientStop Color="#00000000" Offset="0" />
+                        <GradientStop Color="#66000000" Offset="1" />
+                    </RadialGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+        </Grid>
+        </Grid>
+        </Grid>
+
+        <!-- 警戒线底板：底色交给 GPU，这里只铺极淡点阵和两条实体警戒带。
+             不带整块不透明底，不然 D3D 的扫描线和边光全被盖死。 -->
+        <Grid x:Name="CrimeBackdrop" Visibility="Collapsed" ClipToBounds="True" IsHitTestVisible="False"
+              Opacity="{Binding StageOpacity}">
+            <Rectangle Opacity="0.045">
+                <Rectangle.Fill>
+                    <DrawingBrush TileMode="Tile" Viewport="0,0,3,3" ViewportUnits="Absolute">
+                        <DrawingBrush.Drawing>
+                            <GeometryDrawing Brush="#FFFFFF">
+                                <GeometryDrawing.Geometry>
+                                    <EllipseGeometry Center="1.5,1.5" RadiusX="0.55" RadiusY="0.55" />
+                                </GeometryDrawing.Geometry>
+                            </GeometryDrawing>
+                        </DrawingBrush.Drawing>
+                    </DrawingBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+
+            <!-- 主警戒带：一条就够。上下 6px 稀疏斜纹描边，中间 36px 哑光黄专门托字，
+                 整条压到 36% 退背景。带子走画面中上部，从歌名和封面角标上方过。 -->
+            <Grid Height="48" VerticalAlignment="Top" Margin="0,190,0,0" Opacity="0.36"
+                  RenderTransformOrigin="0.5,0.5">
+                <Grid.RenderTransform>
+                    <RotateTransform Angle="-7" />
+                </Grid.RenderTransform>
+
+                <!-- 中间纯色带，黑字只印这一层 -->
+                <Rectangle Height="36" VerticalAlignment="Center" Margin="-240,0" Fill="#C89F12" />
+
+                <Rectangle Height="6" VerticalAlignment="Top" Margin="-240,0">
+                    <Rectangle.Fill>
+                        <DrawingBrush TileMode="Tile" Viewport="0,0,48,12" ViewportUnits="Absolute">
+                            <DrawingBrush.Drawing>
+                                <DrawingGroup>
+                                    <GeometryDrawing Brush="#C89F12">
+                                        <GeometryDrawing.Geometry>
+                                            <RectangleGeometry Rect="0,0,48,12" />
+                                        </GeometryDrawing.Geometry>
+                                    </GeometryDrawing>
+                                    <GeometryDrawing Brush="#0D0E11">
+                                        <GeometryDrawing.Geometry>
+                                            <PathGeometry Figures="M-4,12 L2,0 L14,0 L8,12 Z M24,12 L30,0 L42,0 L36,12 Z" />
+                                        </GeometryDrawing.Geometry>
+                                    </GeometryDrawing>
+                                </DrawingGroup>
+                            </DrawingBrush.Drawing>
+                        </DrawingBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+
+                <Rectangle Height="6" VerticalAlignment="Bottom" Margin="-240,0">
+                    <Rectangle.Fill>
+                        <DrawingBrush TileMode="Tile" Viewport="0,0,48,12" ViewportUnits="Absolute">
+                            <DrawingBrush.Drawing>
+                                <DrawingGroup>
+                                    <GeometryDrawing Brush="#C89F12">
+                                        <GeometryDrawing.Geometry>
+                                            <RectangleGeometry Rect="0,0,48,12" />
+                                        </GeometryDrawing.Geometry>
+                                    </GeometryDrawing>
+                                    <GeometryDrawing Brush="#0D0E11">
+                                        <GeometryDrawing.Geometry>
+                                            <PathGeometry Figures="M-4,12 L2,0 L14,0 L8,12 Z M24,12 L30,0 L42,0 L36,12 Z" />
+                                        </GeometryDrawing.Geometry>
+                                    </GeometryDrawing>
+                                </DrawingGroup>
+                            </DrawingBrush.Drawing>
+                        </DrawingBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+
+                <Grid ClipToBounds="True" Margin="-240,0">
+                    <TextBlock x:Name="CrimeBandText" FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Fs26}"
+                               FontWeight="Bold" Foreground="#0D0E11" VerticalAlignment="Center"
+                               Text="CAUTION // DO NOT CROSS // CRIME SCENE // CAUTION // DO NOT CROSS // CRIME SCENE // CAUTION // DO NOT CROSS // CRIME SCENE // CAUTION // DO NOT CROSS // CRIME SCENE // ">
+                        <TextBlock.RenderTransform>
+                            <TranslateTransform x:Name="CrimeBandShift" />
+                        </TextBlock.RenderTransform>
+                    </TextBlock>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- 内容层：封面、文字、歌词、彩蛋。合成时盖在特效上面。 -->
+        <Grid x:Name="ContentLayer" Background="Transparent">
+        <Grid Opacity="{Binding StageOpacity}">
+
+        <!-- 彩蛋层：按歌名和当前歌词放雪、雨、烟花这类天气。只在星轨和唱片下出，
+             全息/警戒线/波普自己撑场，再叠一层雪就是两套天气打架。 -->
+        <views:ShowEffectLayer x:Name="ShowEffectsLayer" IsHitTestVisible="False" />
+
+        <!-- 曲目彩蛋：每首歌一套常驻微粒加两句短词触发，切歌整层重建。 -->
+        <views:SongEmblemEffects IsHitTestVisible="False" />
+
+        <!-- 「時を刻む唄」专属粒子层，别的歌不进场。 -->
+        <views:ClockSongEffects IsHitTestVisible="False" />
+
+        <!-- 星轨：封面周围的低亮度轨道和上方掠过的一条星尘 -->
+        <Canvas x:Name="StarOrbit" IsHitTestVisible="False" ClipToBounds="True" Opacity="0.9">
+            <Ellipse Canvas.Left="-180" Canvas.Top="150" Width="920" Height="560"
+                     Stroke="#3ACFE5FF" StrokeThickness="1.6"
+                     RenderTransformOrigin="0.5,0.5">
+                <Ellipse.RenderTransform>
+                    <RotateTransform Angle="-16" />
+                </Ellipse.RenderTransform>
+            </Ellipse>
+            <Ellipse Canvas.Left="-100" Canvas.Top="225" Width="760" Height="430"
+                     Stroke="#4DCFE5FF" StrokeThickness="1.4"
+                     RenderTransformOrigin="0.5,0.5">
+                <Ellipse.RenderTransform>
+                    <RotateTransform Angle="-16" />
+                </Ellipse.RenderTransform>
+            </Ellipse>
+            <Ellipse Canvas.Left="-30" Canvas.Top="300" Width="620" Height="300"
+                     Stroke="#2EFFFFFF" StrokeThickness="1"
+                     RenderTransformOrigin="0.5,0.5">
+                <Ellipse.RenderTransform>
+                    <RotateTransform Angle="-16" />
+                </Ellipse.RenderTransform>
+            </Ellipse>
+
+            <Path StrokeThickness="3.2" StrokeDashArray="2 5" Opacity="0.95"
+                  Data="M 40,270 C 250,130 520,80 820,120 C 1100,150 1360,210 1570,300">
+                <Path.Stroke>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#00CFE5FF" Offset="0" />
+                        <GradientStop Color="#99CFE5FF" Offset="0.6" />
+                        <GradientStop Color="#00CFE5FF" Offset="1" />
+                    </LinearGradientBrush>
+                </Path.Stroke>
+            </Path>
+
+            <Ellipse Canvas.Left="560" Canvas.Top="126" Width="5" Height="5" Fill="#8ECFFF" Opacity="0.8" />
+            <Ellipse Canvas.Left="824" Canvas.Top="114" Width="8" Height="8" Fill="#CFE9FF" Opacity="0.85" />
+            <Ellipse Canvas.Left="1088" Canvas.Top="150" Width="4" Height="4" Fill="#8ECFFF" Opacity="0.7" />
+            <Ellipse Canvas.Left="1340" Canvas.Top="208" Width="7" Height="7" Fill="#CFE9FF" Opacity="0.75" />
+            <Ellipse Canvas.Left="68" Canvas.Top="558" Width="6" Height="6" Fill="#8ECFFF" Opacity="0.6" />
+            <Ellipse Canvas.Left="54" Canvas.Top="700" Width="4" Height="4" Fill="#CFE9FF" Opacity="0.5" />
+            <Ellipse Canvas.Left="28" Canvas.Top="410" Width="5" Height="5" Fill="#CFE9FF" Opacity="0.55" />
+            <Ellipse Canvas.Left="250" Canvas.Top="238" Width="4" Height="4" Fill="#8ECFFF" Opacity="0.5" />
+            <Ellipse Canvas.Left="470" Canvas.Top="250" Width="3" Height="3" Fill="#CFE9FF" Opacity="0.45" />
+
+            <!-- 流星：斜着往下滑的亮线，长度、角度、速度都在代码里随机生成 -->
+            <Canvas x:Name="MeteorLayer" IsHitTestVisible="False" />
+        </Canvas>
+
+        <Grid x:Name="StarContent" Margin="86,60,86,72">
+            <Grid.LayoutTransform>
+                <ScaleTransform ScaleX="{Binding ContentScale}" ScaleY="{Binding ContentScale}" />
+            </Grid.LayoutTransform>
+
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- 舞台眉标 -->
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding ShowName}" FontSize="{StaticResource Fs17}" FontWeight="SemiBold"
+                               Foreground="#F2FFFFFF" />
+                    <TextBlock Text="{Binding ShowEnglishName}" FontSize="{StaticResource Fs9_5}" FontWeight="Medium"
+                               Foreground="#80FFFFFF" Margin="12,2,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="6" Height="6" Fill="{DynamicResource AccentBrush}" Margin="0,0,8,0" />
+                    <TextBlock Text="{Binding PlaybackStateText}" FontSize="{StaticResource Fs9_5}" FontWeight="SemiBold"
+                               Foreground="#A8FFFFFF" />
+                </StackPanel>
+            </Grid>
+
+            <!-- 主内容 -->
+            <Grid Grid.Row="1" VerticalAlignment="Center" Margin="0,20,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="{Binding CoverColumnWidth}" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- 封面 -->
+                <Grid Grid.Column="0" Width="380" Height="380" Margin="0,0,58,0"
+                      VerticalAlignment="Center"
+                      Visibility="{Binding IsCoverVisible, Converter={StaticResource BoolToVisibility}}">
+                    <Ellipse x:Name="CoverGlow" Width="420" Height="420" Opacity="0.5"
+                             HorizontalAlignment="Center" VerticalAlignment="Center"
+                             RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
+                        <Ellipse.RenderTransform>
+                            <ScaleTransform x:Name="StarGlowScale" ScaleX="1" ScaleY="1" />
+                        </Ellipse.RenderTransform>
+                        <Ellipse.Fill>
+                            <RadialGradientBrush>
+                                <GradientStop Color="#668EC8FF" Offset="0" />
+                                <GradientStop Color="#228EC8FF" Offset="0.55" />
+                                <GradientStop Color="#008EC8FF" Offset="1" />
+                            </RadialGradientBrush>
+                        </Ellipse.Fill>
+                    </Ellipse>
+
+                    <Border CornerRadius="28" Background="#141A26"
+                            RenderTransformOrigin="0.5,0.5">
+                        <Border.RenderTransform>
+                            <ScaleTransform x:Name="CoverScale" ScaleX="1" ScaleY="1" />
+                        </Border.RenderTransform>
+                        <Border.Clip>
+                            <RectangleGeometry Rect="0,0,380,380" RadiusX="28" RadiusY="28" />
+                        </Border.Clip>
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="42" ShadowDepth="0" Direction="270"
+                                              Color="#AA000000" Opacity="0.55" RenderingBias="Performance" />
+                        </Border.Effect>
+
+                        <Grid>
+                            <Rectangle>
+                                <Rectangle.Fill>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#293854" Offset="0" />
+                                        <GradientStop Color="#141B2A" Offset="0.6" />
+                                        <GradientStop Color="#0E121B" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Rectangle.Fill>
+                            </Rectangle>
+                            <TextBlock Text="♪" FontSize="64" Foreground="#38FFFFFF"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Image Source="{Binding Cover}" Stretch="UniformToFill"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                            <Rectangle Height="120" VerticalAlignment="Bottom" IsHitTestVisible="False">
+                                <Rectangle.Fill>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Color="#00000000" Offset="0" />
+                                        <GradientStop Color="#7A000000" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Rectangle.Fill>
+                            </Rectangle>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- 曲目、歌词和进度：行高固定，标题或歌词换行时下面的元素不跳 -->
+                <Grid Grid.Column="1" Width="920" Height="348" HorizontalAlignment="Left"
+                      VerticalAlignment="Center">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="96" />
+                        <RowDefinition Height="28" />
+                        <RowDefinition Height="140" />
+                        <RowDefinition Height="32" />
+                        <RowDefinition Height="52" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Text="{Binding Title}" FontSize="38" FontWeight="SemiBold"
+                               Foreground="#F5FFFFFF" TextWrapping="Wrap" LineHeight="44" MaxHeight="96"
+                               TextTrimming="CharacterEllipsis" TextAlignment="Left"
+                               VerticalAlignment="Center">
+                        <TextBlock.Effect>
+                            <DropShadowEffect BlurRadius="14" ShadowDepth="0" Direction="270"
+                                              Color="#CC000000" Opacity="0.8" RenderingBias="Performance" />
+                        </TextBlock.Effect>
+                    </TextBlock>
+
+                    <TextBlock Grid.Row="1" Text="{Binding Artist}" FontSize="{StaticResource Fs18}" Foreground="#B8FFFFFF"
+                               TextTrimming="CharacterEllipsis" TextAlignment="Left"
+                               VerticalAlignment="Center">
+                        <TextBlock.Effect>
+                            <DropShadowEffect BlurRadius="10" ShadowDepth="0" Direction="270"
+                                              Color="#B0000000" Opacity="0.7" RenderingBias="Performance" />
+                        </TextBlock.Effect>
+                    </TextBlock>
+
+                    <!-- 歌词超宽时在固定行里横向滑动，不截断；两行以内都走这一块 -->
+                    <ScrollViewer x:Name="LyricViewport" Grid.Row="2" Width="920" Height="116"
+                                  Margin="0,18,0,0" ClipToBounds="True"
+                                  HorizontalAlignment="Left"
+                                  HorizontalScrollBarVisibility="Hidden"
+                                  VerticalScrollBarVisibility="Disabled"
+                                  CanContentScroll="False" IsHitTestVisible="False"
+                                  Visibility="{Binding IsLyricVisible, Converter={StaticResource BoolToVisibility}}">
+                        <Grid x:Name="LyricContent" HorizontalAlignment="Left">
+                            <TextBlock x:Name="LyricMarquee" Text="{Binding LyricText}" FontSize="48"
+                                       FontWeight="SemiBold" Foreground="#F7FFFFFF" LineHeight="58"
+                                       TextWrapping="NoWrap" TextTrimming="None" TextAlignment="Left"
+                                       HorizontalAlignment="Left" Margin="0,0,96,0">
+                                <TextBlock.Effect>
+                                    <DropShadowEffect BlurRadius="16" ShadowDepth="0" Direction="270"
+                                                      Color="#CC000000" Opacity="0.8" RenderingBias="Performance" />
+                                </TextBlock.Effect>
+                            </TextBlock>
+                        </Grid>
+                    </ScrollViewer>
+
+                    <ScrollViewer x:Name="SubtitleViewport" Grid.Row="3" Width="920" Height="32"
+                                  Margin="0,2,0,0" ClipToBounds="True"
+                                  HorizontalAlignment="Left"
+                                  HorizontalScrollBarVisibility="Hidden"
+                                  VerticalScrollBarVisibility="Disabled"
+                                  CanContentScroll="False" IsHitTestVisible="False"
+                                  Visibility="{Binding IsTranslationVisible, Converter={StaticResource BoolToVisibility}}">
+                        <Grid x:Name="SubtitleContent" HorizontalAlignment="Left">
+                            <TextBlock x:Name="SubtitleMarquee" Text="{Binding LyricTranslation}" FontSize="{StaticResource Fs19}"
+                                       Foreground="#A8FFFFFF" TextWrapping="NoWrap" TextTrimming="None"
+                                       TextAlignment="Left" HorizontalAlignment="Left" Margin="0,0,96,0">
+                                <TextBlock.Effect>
+                                    <DropShadowEffect BlurRadius="10" ShadowDepth="0" Direction="270"
+                                                      Color="#B0000000" Opacity="0.7" RenderingBias="Performance" />
+                                </TextBlock.Effect>
+                            </TextBlock>
+                        </Grid>
+                    </ScrollViewer>
+
+                    <Grid Grid.Row="4" Margin="0,24,0,0"
+                          Width="{Binding Width, ElementName=LyricViewport}"
+                          HorizontalAlignment="Left"
+                          Visibility="{Binding IsProgressVisible, Converter={StaticResource BoolToVisibility}}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Height="3">
+                            <Rectangle RadiusX="1.5" RadiusY="1.5" Fill="#66000000" />
+                            <Rectangle RadiusX="1.5" RadiusY="1.5" RenderTransformOrigin="0,0.5">
+                                <Rectangle.Fill>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                        <GradientStop Color="#E8FFFFFF" Offset="0" />
+                                        <GradientStop Color="#9BD7FF" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Rectangle.Fill>
+                                <Rectangle.RenderTransform>
+                                    <ScaleTransform ScaleX="{Binding Progress.Fraction}" />
+                                </Rectangle.RenderTransform>
+                            </Rectangle>
+                        </Grid>
+
+                        <Grid Grid.Row="1" Margin="0,9,0,0">
+                            <TextBlock Text="{Binding Progress.PositionText}" FontSize="{StaticResource Fs11_5}"
+                                       Foreground="#A8FFFFFF" HorizontalAlignment="Left" />
+                            <TextBlock Text="{Binding Progress.DurationText}" FontSize="{StaticResource Fs11_5}"
+                                       Foreground="#78FFFFFF" HorizontalAlignment="Right" />
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- 全息：圆盘封面沉在环心，文字整块竖排居中。 -->
+        <Grid x:Name="HoloContent" Visibility="Collapsed" Margin="86,60,86,72">
+            <Grid.LayoutTransform>
+                <ScaleTransform ScaleX="{Binding ContentScale}" ScaleY="{Binding ContentScale}" />
+            </Grid.LayoutTransform>
+
+            <Grid VerticalAlignment="Top">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding ShowName}" FontSize="{StaticResource Fs17}" FontWeight="SemiBold" Foreground="#F2FFFFFF" />
+                    <TextBlock Text="{Binding ShowEnglishName}" FontSize="{StaticResource Fs9_5}" FontWeight="Medium"
+                               Foreground="#80FFFFFF" Margin="12,2,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="6" Height="6" Fill="#5B6BFF" Margin="0,0,8,0" />
+                    <TextBlock Text="{Binding PlaybackStateText}" FontSize="{StaticResource Fs9_5}" FontWeight="SemiBold" Foreground="#A8FFFFFF" />
+                </StackPanel>
+            </Grid>
+
+            <!-- 封面钉在固定高度，不跟歌词行数上下漂，D3D 那圈环才套得准 -->
+            <Grid x:Name="HoloCoverHost" Width="300" Height="300" HorizontalAlignment="Center" VerticalAlignment="Top"
+                  Margin="0,90,0,0" RenderTransformOrigin="0.5,0.5"
+                  Visibility="{Binding IsCoverVisible, Converter={StaticResource BoolToVisibility}}">
+                <Grid.RenderTransform>
+                    <ScaleTransform x:Name="HoloCoverScale" ScaleX="1" ScaleY="1" />
+                </Grid.RenderTransform>
+                <!-- 环、频谱、封面全在同一个 Grid 里，圆心锁死。 -->
+                <Canvas Width="600" Height="600" IsHitTestVisible="False"
+                        HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <!-- HUD 弧只露上半圈：容器裁到 300 高，转起来下半截自己就没了，压不到歌名 -->
+                    <Canvas Width="600" Height="300" VerticalAlignment="Top" ClipToBounds="True">
+                        <Ellipse x:Name="HoloArcOuterRing" Width="524" Height="524" Canvas.Left="38" Canvas.Top="38"
+                                 Stroke="#66B9AEFF" StrokeThickness="1"
+                                 StrokeDashArray="1.6 9" RenderTransformOrigin="0.5,0.5">
+                            <Ellipse.RenderTransform>
+                                <RotateTransform x:Name="HoloArcOuter" />
+                            </Ellipse.RenderTransform>
+                        </Ellipse>
+                        <Ellipse x:Name="HoloArcInnerRing" Width="564" Height="564" Canvas.Left="18" Canvas.Top="18"
+                                 Stroke="#3DB9AEFF" StrokeThickness="1"
+                                 StrokeDashArray="0.8 14" RenderTransformOrigin="0.5,0.5">
+                            <Ellipse.RenderTransform>
+                                <RotateTransform x:Name="HoloArcInner" />
+                            </Ellipse.RenderTransform>
+                        </Ellipse>
+                    </Canvas>
+
+                    <Grid x:Name="HoloRingGroup" Width="600" Height="600" RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <ScaleTransform x:Name="HoloRingScale" ScaleX="1" ScaleY="1" />
+                        </Grid.RenderTransform>
+                        <!-- 很宽但几乎透明的一圈，负责发光；轮廓靠下面那根细线定 -->
+                        <Ellipse x:Name="HoloRingGlow" Width="419" Height="419"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Opacity="0.16">
+                            <Ellipse.Stroke>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#FF7B8BFF" Offset="0" />
+                                    <GradientStop Color="#FFD46BFF" Offset="0.55" />
+                                    <GradientStop Color="#FF7B8BFF" Offset="1" />
+                                </LinearGradientBrush>
+                            </Ellipse.Stroke>
+                            <Ellipse.StrokeThickness>26</Ellipse.StrokeThickness>
+                        </Ellipse>
+                        <Ellipse x:Name="HoloRingLine" Width="419" Height="419"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Stroke="#FFEDE6FF" StrokeThickness="1.5" Opacity="0.9" />
+                        <!-- 内细环，撑出仪表盘的双层感 -->
+                        <Ellipse x:Name="HoloRingInner" Width="325" Height="325"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Stroke="#8CB9AEFF" StrokeThickness="1" Opacity="0.5" />
+                    </Grid>
+
+                    <!-- 放射频谱由代码铺满 56 根，跟音频跳 -->
+                    <Canvas x:Name="HoloSpectrum" Width="600" Height="600" />
+                </Canvas>
+
+                    <Ellipse x:Name="HoloHalo" Width="368" Height="368" IsHitTestVisible="False">
+                        <Ellipse.Fill>
+                            <RadialGradientBrush>
+                                <GradientStop Color="#3A5B6BFF" Offset="0" />
+                                <GradientStop Color="#185B6BFF" Offset="0.62" />
+                                <GradientStop Color="#005B6BFF" Offset="1" />
+                            </RadialGradientBrush>
+                        </Ellipse.Fill>
+                    </Ellipse>
+                    <Ellipse Width="300" Height="300" Fill="#10141F" />
+                    <Ellipse Width="300" Height="300">
+                        <Ellipse.Fill>
+                            <ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" />
+                        </Ellipse.Fill>
+                    </Ellipse>
+                    <!-- 内圈压一点暗，白底封面贴深背景才不生硬 -->
+                    <Ellipse Width="300" Height="300" IsHitTestVisible="False">
+                        <Ellipse.Fill>
+                            <RadialGradientBrush>
+                                <GradientStop Color="#00000000" Offset="0.62" />
+                                <GradientStop Color="#4D000000" Offset="0.94" />
+                                <GradientStop Color="#80000000" Offset="1" />
+                            </RadialGradientBrush>
+                        </Ellipse.Fill>
+                    </Ellipse>
+                    <Ellipse Width="300" Height="300" Stroke="#A0C8BEFF" StrokeThickness="1.2" />
+                </Grid>
+
+            <StackPanel VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,514,0,0">
+                <TextBlock Text="{Binding Title}" FontSize="28" FontWeight="SemiBold" Foreground="#F4FFFFFF"
+                           TextAlignment="Center" HorizontalAlignment="Center" Width="1020"
+                           TextTrimming="CharacterEllipsis" />
+
+                <TextBlock Text="{Binding Artist}" FontSize="{StaticResource Fs13}" Foreground="#A8FFFFFF"
+                           TextAlignment="Center" HorizontalAlignment="Center" Width="1020"
+                           TextTrimming="CharacterEllipsis" Margin="0,9,0,0" />
+
+                <TextBlock x:Name="HoloLyricText" Text="{Binding LyricText}" FontSize="42" FontWeight="SemiBold"
+                           Foreground="#F7FFFFFF" LineHeight="54" TextWrapping="Wrap"
+                           TextAlignment="Center" HorizontalAlignment="Center" Width="1080"
+                           MaxHeight="108" TextTrimming="CharacterEllipsis" Margin="0,20,0,0"
+                           Visibility="{Binding IsLyricVisible, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock.RenderTransform>
+                        <TranslateTransform x:Name="HoloLyricSlide" />
+                    </TextBlock.RenderTransform>
+                    <TextBlock.Effect>
+                        <DropShadowEffect BlurRadius="16" ShadowDepth="0" Direction="270"
+                                          Color="#CC000000" Opacity="0.8" RenderingBias="Performance" />
+                    </TextBlock.Effect>
+                </TextBlock>
+
+                <TextBlock Text="{Binding LyricTranslation}" FontSize="{StaticResource Fs17}" Foreground="#A8FFFFFF"
+                           TextAlignment="Center" HorizontalAlignment="Center" Width="1080"
+                           TextTrimming="CharacterEllipsis" Margin="0,7,0,0"
+                           Visibility="{Binding IsTranslationVisible, Converter={StaticResource BoolToVisibility}}" />
+
+                <Grid Width="640" HorizontalAlignment="Center" Margin="0,20,0,0"
+                      Visibility="{Binding IsProgressVisible, Converter={StaticResource BoolToVisibility}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Text="{Binding Progress.PositionText}" FontFamily="Cascadia Mono, Consolas"
+                               FontSize="{StaticResource Fs10_5}" Foreground="#8AFFFFFF" VerticalAlignment="Center" />
+
+                    <Grid x:Name="HoloProgressTrack" Grid.Column="1" Height="12" Margin="10,0">
+                        <Rectangle Height="2" VerticalAlignment="Center" RadiusX="1" RadiusY="1" Fill="#33FFFFFF" />
+                        <Rectangle Height="2" VerticalAlignment="Center" RadiusX="1" RadiusY="1" RenderTransformOrigin="0,0.5">
+                            <Rectangle.Fill>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <GradientStop Color="#E8FFFFFF" Offset="0" />
+                                    <GradientStop Color="#9BB4FF" Offset="1" />
+                                </LinearGradientBrush>
+                            </Rectangle.Fill>
+                            <Rectangle.RenderTransform>
+                                <ScaleTransform ScaleX="{Binding Progress.Fraction}" />
+                            </Rectangle.RenderTransform>
+                        </Rectangle>
+                        <!-- 进度头上一颗带光的小点，跟着走 -->
+                        <Ellipse Width="5" Height="5" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                 Fill="#FFFFFFFF">
+                            <Ellipse.Margin>
+                                <MultiBinding Converter="{StaticResource FractionToOffset}">
+                                    <Binding Path="Progress.Fraction" />
+                                    <Binding Path="ActualWidth" ElementName="HoloProgressTrack" />
+                                </MultiBinding>
+                            </Ellipse.Margin>
+                            <Ellipse.Effect>
+                                <DropShadowEffect BlurRadius="9" ShadowDepth="0" Direction="270"
+                                                  Color="#FF9B8BFF" Opacity="0.9" RenderingBias="Performance" />
+                            </Ellipse.Effect>
+                        </Ellipse>
+                    </Grid>
+
+                    <TextBlock Grid.Column="2" Text="{Binding Progress.DurationText}" FontFamily="Cascadia Mono, Consolas"
+                               FontSize="{StaticResource Fs10_5}" Foreground="#6AFFFFFF" VerticalAlignment="Center" />
+                </Grid>
+            </StackPanel>
+        </Grid>
+
+        <!-- 警戒线：证物框封面收在右侧三分之一，左侧大字压在安全线以上。 -->
+        <Grid x:Name="CrimeContent" Visibility="Collapsed" Margin="86,60,86,72">
+            <Grid.LayoutTransform>
+                <ScaleTransform ScaleX="{Binding ContentScale}" ScaleY="{Binding ContentScale}" />
+            </Grid.LayoutTransform>
+
+            <Grid VerticalAlignment="Top">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="#F5C800" CornerRadius="{StaticResource R2}" Padding="6,2" Margin="0,0,10,0">
+                        <TextBlock Text="CRIME SCENE" FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Fs9}"
+                                   FontWeight="Bold" Foreground="#0D0E11" />
+                    </Border>
+                    <TextBlock Text="{Binding ShowName}" FontSize="{StaticResource Fs17}" FontWeight="SemiBold" Foreground="#F2FFFFFF" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- 鼓点冲上来时闪一下，像设备报警 -->
+                    <Border x:Name="CrimeAlert" Background="#FF2E2E" CornerRadius="{StaticResource R2}" Padding="7,2"
+                            Margin="0,0,12,0" Opacity="0">
+                        <TextBlock Text="ALERT" FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Fs9}"
+                                   FontWeight="Bold" Foreground="#FFFFFF" />
+                    </Border>
+                    <Ellipse Width="7" Height="7" Fill="#FF2E2E" Margin="0,0,8,0" />
+                    <TextBlock Text="{Binding PlaybackStateText}" FontSize="{StaticResource Fs9_5}" FontWeight="SemiBold" Foreground="#A8FFFFFF" />
+                </StackPanel>
+            </Grid>
+
+            <!-- 证物框：四角粗 L 标尺，一角斜贴封条 -->
+            <Grid x:Name="CrimeCover" Width="360" Height="360" HorizontalAlignment="Right" VerticalAlignment="Center"
+                  Margin="0,54,186,0" RenderTransformOrigin="0.5,0.5"
+                  Visibility="{Binding IsCoverVisible, Converter={StaticResource BoolToVisibility}}">
+                <Grid.RenderTransform>
+                    <ScaleTransform x:Name="CrimeCoverScale" ScaleX="1" ScaleY="1" />
+                </Grid.RenderTransform>
+
+                <Rectangle Fill="#12141A" Stroke="#2E323C" StrokeThickness="1" />
+                <Image Source="{Binding Cover}" Stretch="UniformToFill" Margin="10"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+
+                <Path Stroke="#F5C800" StrokeThickness="4" Data="M0,46 L0,0 L46,0"
+                      HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-11,-11,0,0" />
+                <Path Stroke="#F5C800" StrokeThickness="4" Data="M0,0 L46,0 L46,46"
+                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-11,-11,0" />
+                <Path Stroke="#F5C800" StrokeThickness="4" Data="M0,0 L0,46 L46,46"
+                      HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-11,0,0,-11" />
+                <Path Stroke="#F5C800" StrokeThickness="4" Data="M46,0 L46,46 L0,46"
+                      HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-11,-11" />
+
+                <TextBlock Text="EVIDENCE / TRACK" FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Fs10_5}"
+                           Foreground="#8AF5C800" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                           Margin="2,0,0,-25" />
+
+                <Border Width="172" Height="26" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Margin="0,40,-32,0" Background="#F5C800" RenderTransformOrigin="0.5,0.5">
+                    <Border.RenderTransform>
+                        <RotateTransform Angle="36" />
+                    </Border.RenderTransform>
+                    <TextBlock Text="DO NOT CROSS" FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Fs12}"
+                               FontWeight="Bold" Foreground="#0D0E11"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+            </Grid>
+
+            <!-- 文字块整体上移到安全线以上，底部由 ApplyWorkAreaInset 避让任务栏 -->
+            <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Left" Width="840" Margin="0,0,0,48">
+                <TextBlock x:Name="CrimeCaseLabel" Text="CASE FILE 001" FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Fs10_5}"
+                           Foreground="#7AF5C800" Margin="0,0,0,8" />
+
+                <TextBlock Text="{Binding Title}" FontSize="46" FontWeight="Bold" Foreground="#FBFFFFFF"
+                           TextWrapping="Wrap" LineHeight="54" MaxHeight="110"
+                           TextTrimming="CharacterEllipsis" TextAlignment="Left">
+                    <TextBlock.Effect>
+                        <DropShadowEffect BlurRadius="18" ShadowDepth="0" Direction="270"
+                                          Color="#CC000000" Opacity="0.85" RenderingBias="Performance" />
+                    </TextBlock.Effect>
+                </TextBlock>
+
+                <TextBlock Text="{Binding Artist}" FontSize="{StaticResource Fs16}" Foreground="#C4FFFFFF"
+                           TextTrimming="CharacterEllipsis" Margin="0,10,0,0" />
+
+                <!-- 歌词托底：粗细跟着词走，右边渐隐出去。左边那根黄竖杠不动 -->
+                <Border HorizontalAlignment="Left" MaxWidth="720" Margin="0,22,0,0"
+                        Visibility="{Binding IsLyricVisible, Converter={StaticResource BoolToVisibility}}">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#B80A0B0E" Offset="0" />
+                            <GradientStop Color="#B80A0B0E" Offset="0.74" />
+                            <GradientStop Color="#000A0B0E" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Rectangle Fill="#F5C800" />
+
+                        <StackPanel Grid.Column="1" Margin="18,12,22,12">
+                            <TextBlock x:Name="CrimeLyricText" Text="{Binding LyricText}" FontSize="32" FontWeight="Bold"
+                                       Foreground="#FFFFFFFF" LineHeight="44" TextWrapping="Wrap"
+                                       MaxHeight="88" TextTrimming="CharacterEllipsis" TextAlignment="Left">
+                                <TextBlock.RenderTransform>
+                                    <TranslateTransform x:Name="CrimeLyricSlide" />
+                                </TextBlock.RenderTransform>
+                            </TextBlock>
+                            <TextBlock Text="{Binding LyricTranslation}" FontSize="{StaticResource Fs16}" Foreground="#B8FFFFFF"
+                                       TextTrimming="CharacterEllipsis" Margin="0,6,0,0"
+                                       Visibility="{Binding IsTranslationVisible, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 进度和频谱共用一套列宽，左边时间码、右边总时长，中间那列两边严格对齐 -->
+                <Grid HorizontalAlignment="Left" Margin="0,20,0,0"
+                      Visibility="{Binding IsProgressVisible, Converter={StaticResource BoolToVisibility}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="470" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding Progress.PositionText}"
+                               FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Fs11}" Foreground="#C8F5C800"
+                               VerticalAlignment="Center" />
+
+                    <Canvas x:Name="CrimeProgress" Grid.Row="0" Grid.Column="1" Height="14" Margin="12,0" />
+
+                    <TextBlock Grid.Row="0" Grid.Column="2" Text="{Binding Progress.DurationText}"
+                               FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Fs11}" Foreground="#70FFFFFF"
+                               VerticalAlignment="Center" />
+
+                    <!-- 频谱走插件面板，和唱片共用同一个工厂 -->
+                    <Border x:Name="CrimeSpectrumHost" Grid.Row="1" Grid.Column="1" Height="44"
+                            Margin="12,12,12,0" ClipToBounds="True" />
+                </Grid>
+            </StackPanel>
+        </Grid>
+
+        <!-- 波普：切角方图配错位色块，标题和歌词粗排。 -->
+        <Grid x:Name="PopContent" Visibility="Collapsed" Margin="86,60,86,72">
+            <Grid.LayoutTransform>
+                <ScaleTransform ScaleX="{Binding ContentScale}" ScaleY="{Binding ContentScale}" />
+            </Grid.LayoutTransform>
+
+            <Grid VerticalAlignment="Top">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding ShowName}" FontSize="{StaticResource Fs17}" FontWeight="SemiBold" Foreground="#F2FFFFFF" />
+                    <TextBlock Text="{Binding ShowEnglishName}" FontSize="{StaticResource Fs9_5}" FontWeight="Medium"
+                               Foreground="#80FFFFFF" Margin="12,2,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="PopStatusDot" Width="6" Height="6" Fill="#2563EB" Margin="0,0,8,0" />
+                    <TextBlock Text="{Binding PlaybackStateText}" FontSize="{StaticResource Fs9_5}" FontWeight="SemiBold" Foreground="#A8FFFFFF" />
+                </StackPanel>
+            </Grid>
+
+            <Grid VerticalAlignment="Center" Margin="0,24,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Grid x:Name="PopCoverGroup" Width="330" Height="330" VerticalAlignment="Center"
+                      RenderTransformOrigin="0.5,0.5"
+                      Visibility="{Binding IsCoverVisible, Converter={StaticResource BoolToVisibility}}">
+                    <Grid.RenderTransform>
+                        <ScaleTransform x:Name="PopCoverScale" ScaleX="1" ScaleY="1" />
+                    </Grid.RenderTransform>
+                    <Border x:Name="PopBlockPrimary" Background="#2563EB" Margin="16,16,-16,-16">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="PopBlockPrimaryShift" />
+                        </Border.RenderTransform>
+                    </Border>
+                    <Border x:Name="PopBlockSecondary" Background="#F5C800" Margin="-12,-12,12,12">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="PopBlockSecondaryShift" />
+                        </Border.RenderTransform>
+                    </Border>
+                    <Border Background="#10141F" BorderBrush="#0B0E16" BorderThickness="4">
+                        <Image Source="{Binding Cover}" Stretch="UniformToFill"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                    </Border>
+                </Grid>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="66,0,0,0">
+                    <TextBlock Text="{Binding Title}" FontSize="50" FontWeight="Bold" Foreground="#F8FFFFFF"
+                               TextWrapping="Wrap" LineHeight="58" MaxHeight="120"
+                               TextTrimming="CharacterEllipsis" TextAlignment="Left">
+                        <TextBlock.Effect>
+                            <DropShadowEffect BlurRadius="0" ShadowDepth="4" Direction="315"
+                                              Color="#CC000000" Opacity="0.9" RenderingBias="Performance" />
+                        </TextBlock.Effect>
+                    </TextBlock>
+
+                    <TextBlock Text="{Binding Artist}" FontSize="{StaticResource Fs20}" FontWeight="SemiBold" Foreground="#C8FFFFFF"
+                               TextTrimming="CharacterEllipsis" Margin="0,10,0,0" />
+
+                    <TextBlock x:Name="PopLyricText" Text="{Binding LyricText}" FontSize="38" FontWeight="Bold"
+                               Foreground="#FBFFFFFF" LineHeight="50" TextWrapping="Wrap"
+                               MaxHeight="100" TextTrimming="CharacterEllipsis" Margin="0,28,0,0"
+                               TextAlignment="Left"
+                               Visibility="{Binding IsLyricVisible, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock.RenderTransform>
+                            <TranslateTransform x:Name="PopLyricSlide" />
+                        </TextBlock.RenderTransform>
+                        <TextBlock.Effect>
+                            <DropShadowEffect BlurRadius="0" ShadowDepth="3" Direction="315"
+                                              Color="#B3000000" Opacity="0.9" RenderingBias="Performance" />
+                        </TextBlock.Effect>
+                    </TextBlock>
+
+                    <TextBlock Text="{Binding LyricTranslation}" FontSize="{StaticResource Fs17}" Foreground="#B4FFFFFF"
+                               TextTrimming="CharacterEllipsis" Margin="0,8,0,0"
+                               Visibility="{Binding IsTranslationVisible, Converter={StaticResource BoolToVisibility}}" />
+
+                    <Grid Width="560" HorizontalAlignment="Left" Margin="0,26,0,0"
+                          Visibility="{Binding IsProgressVisible, Converter={StaticResource BoolToVisibility}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0" Text="{Binding Progress.PositionText}"
+                                   FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Fs11}"
+                                   Foreground="#D8FFFFFF" VerticalAlignment="Center" />
+
+                        <Grid Grid.Column="1" Height="6" Margin="12,0" VerticalAlignment="Center">
+                            <Border Background="#33FFFFFF" BorderBrush="#66000000" BorderThickness="1" />
+                            <Rectangle x:Name="PopProgressFill" Margin="1" RenderTransformOrigin="0,0.5">
+                                <Rectangle.Fill>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                        <GradientStop Color="#2563EB" Offset="0" />
+                                        <GradientStop Color="#7DA8FF" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Rectangle.Fill>
+                                <Rectangle.RenderTransform>
+                                    <ScaleTransform ScaleX="{Binding Progress.Fraction}" />
+                                </Rectangle.RenderTransform>
+                            </Rectangle>
+                        </Grid>
+
+                        <TextBlock Grid.Column="2" Text="{Binding Progress.DurationText}"
+                                   FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Fs11}"
+                                   Foreground="#80FFFFFF" VerticalAlignment="Center" />
+                    </Grid>
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- 唱片：方形封面压住唱片左缘，右侧完整交给歌词面板插件。 -->
+        <Grid x:Name="VinylContent" Visibility="Collapsed" Margin="86,48,86,132">
+            <Grid.LayoutTransform>
+                <ScaleTransform ScaleX="{Binding ContentScale}" ScaleY="{Binding ContentScale}" />
+            </Grid.LayoutTransform>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" Height="30">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="5" Height="5" Fill="#E7C6FF" Margin="0,0,10,0" />
+                    <TextBlock Text="{Binding ShowEnglishName}" FontSize="{StaticResource Fs10}" FontWeight="SemiBold"
+                               Foreground="#A8FFFFFF" />
+                </StackPanel>
+                <TextBlock Text="{Binding PlaybackStateText}" HorizontalAlignment="Right"
+                           VerticalAlignment="Center" FontSize="{StaticResource Fs9_5}" FontWeight="SemiBold"
+                           Foreground="#8EFFFFFF" />
+            </Grid>
+
+            <Grid Grid.Row="1" Margin="0,18,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="620" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Canvas Grid.Column="0" Width="620" Height="510" HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding IsCoverVisible, Converter={StaticResource BoolToVisibility}}">
+                    <Ellipse Canvas.Left="195" Canvas.Top="50" Width="410" Height="410" Opacity="0.42">
+                        <Ellipse.Fill>
+                            <RadialGradientBrush>
+                                <GradientStop Color="#000000" Offset="0.45" />
+                                <GradientStop Color="#00000000" Offset="1" />
+                            </RadialGradientBrush>
+                        </Ellipse.Fill>
+                    </Ellipse>
+
+                    <!-- 白胶：沟槽、内圈和封面标签共用同一中心，播放时整体缓转。 -->
+                    <Grid Canvas.Left="230" Canvas.Top="85" Width="340" Height="340"
+                          RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <RotateTransform x:Name="VinylRecordRotation" />
+                        </Grid.RenderTransform>
+                        <Ellipse x:Name="VinylDiscFace">
+                            <Ellipse.Fill>
+                                <RadialGradientBrush Center="0.32,0.26" RadiusX="0.86" RadiusY="0.86">
+                                    <GradientStop Color="#FCFAFE" Offset="0" />
+                                    <GradientStop Color="#F1EDF6" Offset="0.46" />
+                                    <GradientStop Color="#DCD7E4" Offset="0.82" />
+                                    <GradientStop Color="#C3BCD0" Offset="0.97" />
+                                    <GradientStop Color="#ADA5BE" Offset="1" />
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+
+                        <!-- 沟槽按间距生成：细纹走一圈深一圈浅，隔几圈加一道分轨。 -->
+                        <Canvas x:Name="VinylGrooves" Width="340" Height="340" IsHitTestVisible="False" />
+
+                        <!-- 盘沿：外圈一道冷光，内圈压一点暗，让边缘有厚度。 -->
+                        <Ellipse Width="338" Height="338" Stroke="#59FFFFFF" StrokeThickness="1.6" />
+                        <Ellipse Width="333" Height="333" Stroke="#26000000" StrokeThickness="1" />
+                        <Ellipse Width="184" Height="184" Stroke="#1C000000" StrokeThickness="1" />
+
+                        <!-- 封面标签：白胶那张圆标就是专辑图。 -->
+                        <Ellipse Width="172" Height="172">
+                            <Ellipse.Fill>
+                                <ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" />
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <Ellipse Width="172" Height="172" Stroke="#40000000" StrokeThickness="1" />
+                        <Ellipse Width="178" Height="178" Stroke="#12FFFFFF" StrokeThickness="1" />
+                        <Ellipse Width="11" Height="11" Fill="#16161C" />
+
+                        <!-- 顶光斜掠，再补一小段逆光，白胶才有塑料感。 -->
+                        <Path Data="M 176,26 A 148,148 0 0 1 300,92" Stroke="#8AFFFFFF"
+                              StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        <Path Data="M 60,242 A 148,148 0 0 1 96,306" Stroke="#3DFFFFFF"
+                              StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                    </Grid>
+
+                    <!-- 新封面从唱片右缘滑入，最后停在左侧方形位置。 -->
+                    <Grid x:Name="VinylCoverArt" Canvas.Left="0" Canvas.Top="85" Width="340" Height="340">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="VinylCoverSlide" />
+                        </Grid.RenderTransform>
+                        <Border CornerRadius="4" Background="#25232B" BorderBrush="#2EFFFFFF"
+                                BorderThickness="1" ClipToBounds="True">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="26" ShadowDepth="7" Direction="270"
+                                                  Opacity="0.36" Color="#000000" RenderingBias="Performance" />
+                            </Border.Effect>
+                            <Image Source="{Binding Cover}" Stretch="UniformToFill"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Border>
+                        <!-- 印刷品的哑光面：内描边收边，左上压一层很浅的光。 -->
+                        <Border CornerRadius="4" BorderBrush="#1CFFFFFF" BorderThickness="1" />
+                        <Border CornerRadius="4" IsHitTestVisible="False">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0.72,1">
+                                    <GradientStop Color="#14FFFFFF" Offset="0" />
+                                    <GradientStop Color="#00FFFFFF" Offset="0.42" />
+                                    <GradientStop Color="#08000000" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+                    </Grid>
+                </Canvas>
+
+                <Grid Grid.Column="1" Margin="28,0,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Margin="0,22,0,0">
+                        <TextBlock Text="{Binding Title}" FontSize="36" FontWeight="SemiBold"
+                                   Foreground="#F7FFFFFF" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Artist}" FontSize="{StaticResource Fs16}" Foreground="#BFFFFFFF"
+                                   Margin="0,9,0,0" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+
+                    <Grid Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <Border x:Name="VinylLyricsHost" Width="780" Height="420"
+                                HorizontalAlignment="Left" ClipToBounds="True"
+                                Visibility="{Binding ShowLyrics, Converter={StaticResource BoolToVisibility}}" />
+                        <TextBlock x:Name="VinylLyricsMissing" Text="需要歌词面板插件"
+                                   Foreground="#80FFFFFF" FontSize="{StaticResource Fs14}"
+                                   HorizontalAlignment="Left" VerticalAlignment="Center"
+                                   Visibility="Collapsed" />
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- 频谱贴底铺满整块画布，左右不留边。 -->
+        <Grid x:Name="VinylSpectrumLayer" Height="96" VerticalAlignment="Bottom"
+              Visibility="{Binding IsVinylSpectrumVisible, Converter={StaticResource BoolToVisibility}}">
+            <Border x:Name="VinylSpectrumHost" ClipToBounds="True" />
+        </Grid>
+        </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

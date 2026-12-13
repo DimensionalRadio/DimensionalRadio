@@ -34,8 +34,8 @@ public static class OpenSourceCatalog
         new("OpenccNetLib", "1.7.0", "MIT",
             "https://github.com/laisuk/OpenccNet", "繁简转换，用于匹配键归一"),
 
-        new("System.Formats.Cbor", "11.0.0", "MIT",
-            "https://github.com/dotnet/runtime", "CBOR 编解码（抬版本避开安全公告）"),
+        new("System.Formats.Cbor", "11.0.1", "MIT",
+            "https://github.com/dotnet/runtime", "CBOR 编解码；11.0.1 修复高危 DoS 漏洞 CVE-2026-128145"),
 
         new("NAudio", "3.1.0", "MIT",
             "https://naudio.github.io/NAudio/", "系统输出设备的回环音频采集与共享频谱"),
@@ -50,6 +50,18 @@ public static class OpenSourceCatalog
             "https://github.com/Fervent-Tempo/AF-Media-Bar", "标题清洗规则；网易云 / 酷狗内存读取移植自该项目"),
 
         new("NetEase-Cloud-Music-DiscordRPC", "—", "MIT",
-            "https://github.com/Kxnrl/NetEase-Cloud-Music-DiscordRPC", "上述内存读取的上游实现")
+            "https://github.com/Kxnrl/NetEase-Cloud-Music-DiscordRPC", "上述内存读取的上游实现"),
+
+        new("NVIDIA Image Scaling (NVScaler.glsl)", "1.0", "MIT",
+            "https://github.com/NVIDIAGameWorks/NVIDIAImageScaling", "内置 NIS 锐化着色器"),
+
+        new("AMD FidelityFX Super Resolution (FSR.glsl)", "1.0", "MIT",
+            "https://github.com/GPUOpen-Effects/FidelityFX-FSR", "内置 AMD FSR 空间超分着色器"),
+
+        new("Anime4K", "4.0.1", "MIT",
+            "https://github.com/bloc97/Anime4K", "内置二次元动漫线条恢复与 2x 超分着色器"),
+
+        new("netdisk-fast-download", "—", "MIT",
+            "https://github.com/qaiu/netdisk-fast-download", "QQ 闪传与 QQ 邮箱分享链接解析移植参考")
     ];
 }

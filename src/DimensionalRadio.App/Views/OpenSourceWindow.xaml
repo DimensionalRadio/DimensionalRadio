@@ -19,7 +19,7 @@
 
     <Window.Resources>
         <DataTemplate x:Key="OssEntryTemplate">
-            <Border Background="{DynamicResource PanelAltBrush}" CornerRadius="10"
+            <Border Background="{DynamicResource PanelAltBrush}" CornerRadius="{StaticResource R10}"
                     Padding="16,13" Margin="0,0,0,8">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -29,21 +29,21 @@
 
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding Version}" FontSize="11" Margin="8,0,0,0"
+                            <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding Version}" FontSize="{StaticResource Fs11}" Margin="8,0,0,0"
                                        Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-                            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="7"
+                            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R7}"
                                     Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding License}" FontSize="10.5"
+                                <TextBlock Text="{Binding License}" FontSize="{StaticResource Fs10_5}"
                                            Foreground="{DynamicResource AccentBrush}" />
                             </Border>
                         </StackPanel>
-                        <TextBlock Text="{Binding Usage}" FontSize="11.5" TextWrapping="Wrap"
+                        <TextBlock Text="{Binding Usage}" FontSize="{StaticResource Fs11_5}" TextWrapping="Wrap"
                                    Foreground="{DynamicResource MutedBrush}" Margin="0,6,0,0" />
                     </StackPanel>
 
                     <Button Grid.Column="1" Content="GitHub" Style="{StaticResource GhostButton}"
-                            VerticalAlignment="Center" Padding="11,4" FontSize="12"
+                            VerticalAlignment="Center" Padding="11,4" FontSize="{StaticResource Fs12}"
                             Click="OpenEntryClicked" Tag="{Binding Url}" />
                 </Grid>
             </Border>
@@ -57,11 +57,11 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="24,0,12,0" Height="52">
-            <TextBlock Text="开源许可" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <TextBlock Text="开源许可" FontSize="{StaticResource Fs15}" FontWeight="SemiBold" VerticalAlignment="Center" />
             <Button HorizontalAlignment="Right" VerticalAlignment="Center"
                     Style="{StaticResource CloseCaptionButton}" Click="CloseClicked"
                     shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}" />
             </Button>
         </Grid>
 
@@ -84,9 +84,9 @@
                             <DataTemplate>
                                 <StackPanel Margin="0,0,0,12">
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <TextBlock Text="{Binding PluginName}" FontSize="12.5" FontWeight="SemiBold"
+                                        <TextBlock Text="{Binding PluginName}" FontSize="{StaticResource Fs12_5}" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource AccentBrush}" />
-                                        <TextBlock Text="{Binding Header}" FontSize="11" Margin="10,0,0,0"
+                                        <TextBlock Text="{Binding Header}" FontSize="{StaticResource Fs11}" Margin="10,0,0,0"
                                                    Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <ItemsControl ItemsSource="{Binding Entries}"

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Reflection;
-using DimensionalRadio.Plugins;
 
 [assembly: AssemblyMetadata("PluginFooter",
     "免责声明：本插件仅响应当前播放曲目在线检索歌词并用于本地实时展示，不提供音视频下载或再分发。\n歌词数据来源于对应第三方平台及公共歌词库（如 LRCLIB），版权归原权利人所有，仅限个人学习与桌面欣赏使用。")]
@@ -70,11 +69,6 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
         new("infoLines", "过滤制作信息", "过滤作词/作曲等署名行", PluginSettingType.Flag, "1", Group: "歌词清洗"),
         new("furigana", "隐藏假名注音", "", PluginSettingType.Flag, "1", Group: "歌词清洗"),
         new("placeholder", "隐藏无词提示", "过滤「纯音乐」「暂无歌词」占位行", PluginSettingType.Flag, "1", Group: "歌词清洗"),
-        new("desktop", "桌面显示歌词", "", PluginSettingType.Flag, "0", Group: "桌面歌词"),
-        new("desktop.translation", "显示翻译", "", PluginSettingType.Flag, "1", Group: "桌面歌词"),
-        new("desktop.romanization", "显示罗马音", "", PluginSettingType.Flag, "1", Group: "桌面歌词"),
-        new("desktop.scan", "逐字扫描", "", PluginSettingType.Flag, "1", Group: "桌面歌词"),
-        new("desktop.autoInverse", "自动反色", "按背景亮度切换深浅字色", PluginSettingType.Flag, "1", Group: "桌面歌词"),
         new("debug", "桌面歌词调试", "换词时将飞字坐标与位差写入日志",
             PluginSettingType.Flag, "0", Category: PluginSettingCategory.Developer),
         new("qq.rateLimit", "QQ 音乐限流", "开启时每首仅查 1 次，连续 3 首空手冷却 180 秒；关闭后放开重试且不冷却",

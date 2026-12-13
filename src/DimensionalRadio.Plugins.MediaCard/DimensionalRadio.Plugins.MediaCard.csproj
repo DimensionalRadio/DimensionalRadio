@@ -8,7 +8,7 @@
     <RootNamespace>DimensionalRadio.Plugins.MediaCard</RootNamespace>
     <Authors>Dimensional Radio</Authors>
     <!-- 版本号只写在这里，插件运行时读程序集 -->
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <!-- 官方插件随主程序协议走 -->
     <PluginLicense>Apache-2.0</PluginLicense>
   </PropertyGroup>

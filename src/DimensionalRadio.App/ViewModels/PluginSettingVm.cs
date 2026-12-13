@@ -16,21 +16,40 @@ namespace DimensionalRadio.App.ViewModels;
 public sealed partial class PluginSettingVm : ObservableObject
 {
     private readonly Action<string> _changed;
-    private readonly bool _loading = true;
+    private bool _loading = true;
 
-    public PluginSettingVm(PluginSetting setting, string value, Action<string> changed)
+    public PluginSettingVm(PluginSetting setting, string pluginId, string value, Action<string> changed)
     {
         Setting = setting;
+        PluginId = pluginId;
         _changed = changed;
 
         _text = value;
         _flag = value is "1" or "true" or "True";
         _choice = value;
+        _committed = value;
 
         _loading = false;
     }
 
+    /// <summary>最后一次写进去的值，被锁拦下时拿它把控件拨回去。</summary>
+    private string _committed;
+
+    /// <summary>宿主给的锁：返回 true 说明插件正被演出用着，这一项不让改。</summary>
+    private Func<bool>? _locked;
+
+    private string _pluginName = string.Empty;
+
+    /// <summary>交给宿主装配：什么时候锁、锁住了提示里报谁的名字。</summary>
+    public void SetLock(Func<bool> locked, string pluginName)
+    {
+        _locked = locked;
+        _pluginName = pluginName;
+    }
+
     public PluginSetting Setting { get; }
+
+    public string PluginId { get; }
 
     public string Label => Setting.Label;
 
@@ -55,6 +74,10 @@ public sealed partial class PluginSettingVm : ObservableObject
 
     public bool IsFolders => Setting.Type == PluginSettingType.Folders;
 
+    /// <summary>本地歌词插件的目录项旁边给一个「探测」按钮，扫 QQ 音乐和酷狗的现成缓存目录。</summary>
+    public bool ShowsLyricProbe => IsFolders &&
+        string.Equals(PluginId, "local-lyrics", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>目录列表项（英文分号分隔），供 Folders 控件逐条展示与单项移除。</summary>
     public IReadOnlyList<string> FolderList => string.IsNullOrWhiteSpace(Text)
         ? []
@@ -64,13 +87,15 @@ public sealed partial class PluginSettingVm : ObservableObject
 
     public bool NoFolders => !HasFolders;
 
-    public void AddFolder(string folder)
+    /// <summary>加一个目录，已经在列表里就跳过。</summary>
+    public bool AddFolder(string folder)
     {
-        if (string.IsNullOrWhiteSpace(folder)) return;
+        if (string.IsNullOrWhiteSpace(folder)) return false;
         var list = FolderList.ToList();
-        if (list.Any(item => string.Equals(item, folder.Trim(), StringComparison.OrdinalIgnoreCase))) return;
+        if (list.Any(item => string.Equals(item, folder.Trim(), StringComparison.OrdinalIgnoreCase))) return false;
         list.Add(folder.Trim());
         Text = string.Join(';', list);
+        return true;
     }
 
     public void RemoveFolder(string folder)
@@ -224,7 +249,29 @@ public sealed partial class PluginSettingVm : ObservableObject
         if (_loading) return;
 
         // 统一按字符串存，插件那边只认字符串。
-        _changed(IsText ? Text : IsFlag ? (Flag ? "1" : "0") : Choice);
+        // 开关走 Flag，下拉走 Choice，文本 / 颜色 / 多目录这些没有独立属性的都走 Text。
+        var value = IsFlag ? (Flag ? "1" : "0") : IsChoice ? Choice : Text;
+
+        // 演出正嵌着这个插件：不让改，控件拨回原值。
+        if (_locked?.Invoke() == true)
+        {
+            Restore();
+            (Application.Current.MainWindow as MainWindow)?.ShowToast($"演出正在使用「{_pluginName}」，请关闭演出后再试");
+            return;
+        }
+
+        _committed = value;
+        _changed(value);
+    }
+
+    /// <summary>控件拨回最后一次真正写进去的值，期间不再触发保存。</summary>
+    private void Restore()
+    {
+        _loading = true;
+        if (IsFlag) Flag = _committed is "1" or "true" or "True";
+        else if (IsChoice) Choice = _committed;
+        else Text = _committed;
+        _loading = false;
     }
 }
 

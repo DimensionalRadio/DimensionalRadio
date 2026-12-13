@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Reflection;
-using DimensionalRadio.Plugins;
 
 [assembly: AssemblyMetadata("PluginFooter",
     "免责声明：本插件仅作为第三方客户端辅助工具，仅响应用户主动发起的搜索与本地缓存操作，所有登录凭据与缓存内容均仅保存于用户本地设备。\n请遵守相关平台服务协议及著作权法律法规，仅限个人学习与桌面美化使用，因使用本插件产生的相关责任由使用者自行承担。")]

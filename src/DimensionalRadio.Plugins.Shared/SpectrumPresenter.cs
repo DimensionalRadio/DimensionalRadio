@@ -314,7 +314,7 @@ internal static class SpectrumVisualFactory
         RenderTransform = new TranslateTransform()
     };
 
-    internal static Border CreatePixel(int index, int dotIndex, double height, Brush foreground,
+    internal static Border CreatePixel(Brush foreground,
         double widthDip = SpectrumGeometry.BarWidthDip) => new()
     {
         Background = foreground,
@@ -634,7 +634,7 @@ internal sealed class SpectrumVisualSet
             var blocks = new List<Border>(dotCount);
             for (var dotIndex = 0; dotIndex < dotCount; dotIndex++)
             {
-                var block = SpectrumVisualFactory.CreatePixel(index, dotIndex, _height, _foreground, blockWidth);
+                var block = SpectrumVisualFactory.CreatePixel(_foreground, blockWidth);
                 _host.Children.Add(block);
                 Canvas.SetLeft(block, left);
                 Canvas.SetTop(block, SpectrumGeometry.ResolvePixelDotTopDip(dotIndex, _height));

@@ -13,8 +13,8 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="Pill" CornerRadius="8" Padding="14,6" Background="Transparent">
-                            <TextBlock x:Name="Label" Text="{Binding}" FontSize="13"
+                        <Border x:Name="Pill" CornerRadius="{StaticResource R8}" Padding="14,6" Background="Transparent">
+                            <TextBlock x:Name="Label" Text="{Binding}" FontSize="{StaticResource Fs13}"
                                        Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -40,7 +40,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="Row" CornerRadius="10" Padding="10,9" Background="Transparent"
+                        <Border x:Name="Row" CornerRadius="{StaticResource R10}" Padding="10,9" Background="Transparent"
                                 BorderBrush="Transparent" BorderThickness="1">
                             <ContentPresenter />
                         </Border>
@@ -77,7 +77,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" HorizontalAlignment="Left" CornerRadius="10" Padding="4"
+            <Border Grid.Column="0" HorizontalAlignment="Left" CornerRadius="{StaticResource R10}" Padding="4"
                     Background="{DynamicResource PanelBrush}"
                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
                 <ListBox ItemsSource="{Binding Kinds}" SelectedItem="{Binding KindFilter}"
@@ -96,15 +96,15 @@
             <Button Grid.Column="1" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
                     Padding="11,8" ToolTip="查看插件开发 SDK 与接口文档" Command="{Binding OpenPluginDevGuideCommand}">
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xE943;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                    <TextBlock Text="&#xE943;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}"
                                VerticalAlignment="Center" Margin="0,0,6,0"
                                Foreground="{DynamicResource AccentBrush}" />
-                    <TextBlock Text="我也想开发插件" FontSize="12.5" VerticalAlignment="Center" />
+                    <TextBlock Text="我也想开发插件" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
 
             <!-- 紧凑搜索框（与设置页搜索框同高同圆角） -->
-            <Border Grid.Column="2" Margin="8,0,0,0" Width="176" Height="38" CornerRadius="10" Padding="10,0"
+            <Border Grid.Column="2" Margin="8,0,0,0" Width="176" Height="38" CornerRadius="{StaticResource R10}" Padding="10,0"
                     Background="{DynamicResource PanelBrush}"
                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                     VerticalAlignment="Center">
@@ -113,14 +113,14 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                    <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}"
                                Foreground="{DynamicResource MutedBrush}"
                                VerticalAlignment="Center" Margin="0,0,8,0" />
                     <TextBox Grid.Column="1" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
                              Background="Transparent" BorderThickness="0"
                              Foreground="{DynamicResource TextBrush}" CaretBrush="{DynamicResource AccentBrush}"
-                             FontSize="12.5" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="1" Text="搜索插件…" FontSize="12.5"
+                             FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="搜索插件…" FontSize="{StaticResource Fs12_5}"
                                Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False"
                                VerticalAlignment="Center">
                         <TextBlock.Style>
@@ -140,10 +140,10 @@
             <Button Grid.Column="3" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
                     Padding="11,8" ToolTip="刷新插件仓库" Command="{Binding ReloadCommand}">
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                    <TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}"
                                VerticalAlignment="Center" Margin="0,0,6,0"
                                Foreground="{DynamicResource AccentBrush}" />
-                    <TextBlock Text="刷新" FontSize="12.5" VerticalAlignment="Center" />
+                    <TextBlock Text="刷新" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
         </Grid>
@@ -161,11 +161,11 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding HighlightBannerText}" FontSize="12.5" FontWeight="SemiBold"
+                <TextBlock Text="{Binding HighlightBannerText}" FontSize="{StaticResource Fs12_5}" FontWeight="SemiBold"
                            Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
                 <Button Grid.Column="1" Style="{StaticResource IconButton}" Width="24" Height="24"
                         ToolTip="关闭提示" Command="{Binding DismissHighlightCommand}">
-                    <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                    <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}" />
                 </Button>
             </Grid>
         </Border>
@@ -188,7 +188,7 @@
                     </Grid.RowDefinitions>
 
                     <DockPanel Grid.Row="0" Margin="8,2,8,10">
-                        <TextBlock Text="{Binding StatusText}" FontSize="11.5"
+                        <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource Fs11_5}"
                                    Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                     </DockPanel>
 
@@ -211,31 +211,31 @@
                                     </Grid.ColumnDefinitions>
 
                                     <!-- 36×36 分类图标徽章 -->
-                                    <Border Grid.Column="0" Width="36" Height="36" CornerRadius="10"
+                                    <Border Grid.Column="0" Width="36" Height="36" CornerRadius="{StaticResource R10}"
                                             Background="{DynamicResource PanelAltBrush}" Margin="0,0,10,0"
                                             VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding KindGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                                        <TextBlock Text="{Binding KindGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs15}"
                                                    Foreground="{DynamicResource AccentBrush}"
                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
 
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold"
+                                            <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
                                                        TextTrimming="CharacterEllipsis" MaxWidth="148"
                                                        VerticalAlignment="Center" />
-                                            <Border Background="#26F59E0B" CornerRadius="6" Padding="5,1"
+                                            <Border Background="#26F59E0B" CornerRadius="{StaticResource R6}" Padding="5,1"
                                                     Margin="6,0,0,0" VerticalAlignment="Center"
                                                     Visibility="{Binding IsRecommended, Converter={StaticResource BoolToVisibility}}">
-                                                <TextBlock Text="推荐" FontSize="10" FontWeight="SemiBold" Foreground="#FBBF24" />
+                                                <TextBlock Text="推荐" FontSize="{StaticResource Fs10}" FontWeight="SemiBold" Foreground="#FBBF24" />
                                             </Border>
                                         </StackPanel>
 
                                         <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                            <TextBlock Text="{Binding KindBadge}" FontSize="11"
+                                            <TextBlock Text="{Binding KindBadge}" FontSize="{StaticResource Fs11}"
                                                        Foreground="{DynamicResource MutedBrush}" />
-                                            <TextBlock Text=" · " FontSize="11" Foreground="{DynamicResource MutedBrush}" />
-                                            <TextBlock Text="{Binding StatusText}" FontSize="11">
+                                            <TextBlock Text=" · " FontSize="{StaticResource Fs11}" Foreground="{DynamicResource MutedBrush}" />
+                                            <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource Fs11}">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
@@ -301,23 +301,23 @@
                                     Background="{DynamicResource AccentSoftBrush}"
                                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                                     Margin="0,0,18,0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding KindGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="24"
+                                <TextBlock Text="{Binding KindGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs24}"
                                            Foreground="{DynamicResource AccentBrush}"
                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
 
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,14,0">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="{Binding Name}" FontSize="20" FontWeight="SemiBold"
+                                    <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs20}" FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                    <Border Background="#26F59E0B" CornerRadius="8" Padding="8,2"
+                                    <Border Background="#26F59E0B" CornerRadius="{StaticResource R8}" Padding="8,2"
                                             Margin="10,0,0,0" VerticalAlignment="Center"
                                             Visibility="{Binding IsRecommended, Converter={StaticResource BoolToVisibility}}">
-                                        <TextBlock Text="推荐" FontSize="11" FontWeight="SemiBold" Foreground="#FBBF24" />
+                                        <TextBlock Text="推荐" FontSize="{StaticResource Fs11}" FontWeight="SemiBold" Foreground="#FBBF24" />
                                     </Border>
-                                    <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="8" Padding="8,2"
+                                    <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R8}" Padding="8,2"
                                             Margin="6,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding KindBadge}" FontSize="11"
+                                        <TextBlock Text="{Binding KindBadge}" FontSize="{StaticResource Fs11}"
                                                    Foreground="{DynamicResource AccentBrush}" />
                                     </Border>
                                 </StackPanel>
@@ -334,14 +334,14 @@
                                         Command="{Binding DataContext.OpenSettingsCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                         CommandParameter="{Binding}">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="13"
+                                        <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
                                                    VerticalAlignment="Center" Margin="0,0,6,0"
                                                    Foreground="{DynamicResource AccentBrush}" />
-                                        <TextBlock Text="设置" FontSize="12.5" VerticalAlignment="Center" />
+                                        <TextBlock Text="设置" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
 
-                                <Button Content="{Binding ActionText}" Padding="18,8" FontSize="13"
+                                <Button Content="{Binding ActionText}" Padding="18,8" FontSize="{StaticResource Fs13}"
                                         IsEnabled="{Binding CanAct}"
                                         Visibility="{Binding ShowAction, Converter={StaticResource BoolToVisibility}}"
                                         Command="{Binding DataContext.ActCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -366,7 +366,7 @@
 
                         <!-- 功能简介 -->
                         <TextBlock Text="插件简介" Style="{StaticResource SectionTitle}" />
-                        <TextBlock Text="{Binding Description}" FontSize="13.5" LineHeight="22"
+                        <TextBlock Text="{Binding Description}" FontSize="{StaticResource Fs13_5}" LineHeight="22"
                                    TextWrapping="Wrap" Margin="0,8,0,0"
                                    Foreground="{DynamicResource TextBrush}" Opacity="0.92" />
 
@@ -375,34 +375,34 @@
                                 Background="{DynamicResource PanelAltBrush}"
                                 Visibility="{Binding HasNotes, Converter={StaticResource BoolToVisibility}}">
                             <StackPanel>
-                                <TextBlock Text="更新说明" FontSize="12" FontWeight="SemiBold"
+                                <TextBlock Text="更新说明" FontSize="{StaticResource Fs12}" FontWeight="SemiBold"
                                            Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,5" />
                                 <TextBlock Text="{Binding Notes}" Style="{StaticResource Caption}"
-                                           FontSize="12.5" LineHeight="20" TextWrapping="Wrap" />
+                                           FontSize="{StaticResource Fs12_5}" LineHeight="20" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
 
                         <!-- 协议、隐私与主页链接 -->
                         <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
-                            <Button Style="{StaticResource GhostButton}" Padding="12,6" FontSize="12"
+                            <Button Style="{StaticResource GhostButton}" Padding="12,6" FontSize="{StaticResource Fs12}"
                                     Margin="0,0,10,0"
                                     Visibility="{Binding HasLegalNotice, Converter={StaticResource BoolToVisibility}}"
                                     Command="{Binding DataContext.ViewLegalNoticeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                     CommandParameter="{Binding}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE72E;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                    <TextBlock Text="&#xE72E;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}"
                                                VerticalAlignment="Center" Margin="0,0,6,0"
                                                Foreground="{DynamicResource AccentBrush}" />
                                     <TextBlock Text="使用协议与隐私政策" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
 
-                            <Button Style="{StaticResource GhostButton}" Padding="12,6" FontSize="12"
+                            <Button Style="{StaticResource GhostButton}" Padding="12,6" FontSize="{StaticResource Fs12}"
                                     Visibility="{Binding HasHomepage, Converter={StaticResource BoolToVisibility}}"
                                     Command="{Binding DataContext.OpenHomepageCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                     CommandParameter="{Binding}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE8A7;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                    <TextBlock Text="&#xE8A7;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}"
                                                VerticalAlignment="Center" Margin="0,0,6,0"
                                                Foreground="{DynamicResource AccentBrush}" />
                                     <TextBlock Text="项目主页" VerticalAlignment="Center" />
@@ -440,11 +440,11 @@
 
             <Border Grid.Column="0" Style="{StaticResource Card}" Padding="14">
                 <StackPanel>
-                    <Border Height="46" CornerRadius="10" Background="{DynamicResource PanelAltBrush}" Margin="0,0,0,10" />
-                    <Border Height="46" CornerRadius="10" Background="{DynamicResource PanelAltBrush}" Margin="0,0,0,10" />
-                    <Border Height="46" CornerRadius="10" Background="{DynamicResource PanelAltBrush}" Margin="0,0,0,10" />
-                    <Border Height="46" CornerRadius="10" Background="{DynamicResource PanelAltBrush}" Margin="0,0,0,10" />
-                    <Border Height="46" CornerRadius="10" Background="{DynamicResource PanelAltBrush}" />
+                    <Border Height="46" CornerRadius="{StaticResource R10}" Background="{DynamicResource PanelAltBrush}" Margin="0,0,0,10" />
+                    <Border Height="46" CornerRadius="{StaticResource R10}" Background="{DynamicResource PanelAltBrush}" Margin="0,0,0,10" />
+                    <Border Height="46" CornerRadius="{StaticResource R10}" Background="{DynamicResource PanelAltBrush}" Margin="0,0,0,10" />
+                    <Border Height="46" CornerRadius="{StaticResource R10}" Background="{DynamicResource PanelAltBrush}" Margin="0,0,0,10" />
+                    <Border Height="46" CornerRadius="{StaticResource R10}" Background="{DynamicResource PanelAltBrush}" />
                 </StackPanel>
             </Border>
 
@@ -453,13 +453,13 @@
                     <StackPanel Orientation="Horizontal">
                         <Border Width="56" Height="56" CornerRadius="16" Background="{DynamicResource PanelAltBrush}" />
                         <StackPanel Margin="16,6,0,0">
-                            <Border Width="140" Height="18" CornerRadius="6" HorizontalAlignment="Left" Background="{DynamicResource PanelAltBrush}" />
-                            <Border Width="200" Height="12" CornerRadius="5" HorizontalAlignment="Left" Margin="0,10,0,0" Background="{DynamicResource PanelAltBrush}" />
+                            <Border Width="140" Height="18" CornerRadius="{StaticResource R6}" HorizontalAlignment="Left" Background="{DynamicResource PanelAltBrush}" />
+                            <Border Width="200" Height="12" CornerRadius="{StaticResource R5}" HorizontalAlignment="Left" Margin="0,10,0,0" Background="{DynamicResource PanelAltBrush}" />
                         </StackPanel>
                     </StackPanel>
-                    <Border Height="14" Margin="0,30,48,0" CornerRadius="5" Background="{DynamicResource PanelAltBrush}" />
-                    <Border Height="14" Margin="0,10,120,0" CornerRadius="5" Background="{DynamicResource PanelAltBrush}" />
-                    <Border Height="68" Margin="0,24,0,0" CornerRadius="10" Background="{DynamicResource PanelAltBrush}" />
+                    <Border Height="14" Margin="0,30,48,0" CornerRadius="{StaticResource R5}" Background="{DynamicResource PanelAltBrush}" />
+                    <Border Height="14" Margin="0,10,120,0" CornerRadius="{StaticResource R5}" Background="{DynamicResource PanelAltBrush}" />
+                    <Border Height="68" Margin="0,24,0,0" CornerRadius="{StaticResource R10}" Background="{DynamicResource PanelAltBrush}" />
                 </StackPanel>
             </Border>
         </Grid>
@@ -467,7 +467,7 @@
         <!-- 空态 / 加载出错占位 -->
         <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Visibility="{Binding ShowPlaceholder, Converter={StaticResource BoolToVisibility}}">
-            <TextBlock Text="{Binding StatusText}" FontSize="14" HorizontalAlignment="Center">
+            <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource Fs14}" HorizontalAlignment="Center">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
                         <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
@@ -485,7 +485,7 @@
         </StackPanel>
 
         <!-- 本地未通过校验的文件提醒 -->
-        <Border x:Name="RejectedBanner" Grid.Row="3" Margin="0,10,0,0" CornerRadius="10" Padding="14,10"
+        <Border x:Name="RejectedBanner" Grid.Row="3" Margin="0,10,0,0" CornerRadius="{StaticResource R10}" Padding="14,10"
                 BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1"
                 Background="{DynamicResource PanelBrush}"
                 ClipToBounds="True" Visibility="Collapsed">
@@ -500,18 +500,18 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <TextBlock Grid.Column="0" Text="{Binding RejectedSummary}" FontSize="12.5" FontWeight="SemiBold"
+                    <TextBlock Grid.Column="0" Text="{Binding RejectedSummary}" FontSize="{StaticResource Fs12_5}" FontWeight="SemiBold"
                                Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
 
                     <Button Grid.Column="1" Content="{Binding RejectedToggleText}" Style="{StaticResource GhostButton}"
-                            Padding="10,4" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center"
+                            Padding="10,4" FontSize="{StaticResource Fs11_5}" Margin="10,0,0,0" VerticalAlignment="Center"
                             Command="{Binding ToggleRejectedExpandedCommand}" />
 
                     <Button Grid.Column="2" Style="{StaticResource IconButton}" Width="26" Height="26"
                             Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="关闭提醒"
                             Command="{Binding DismissRejectedCommand}">
-                        <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                        <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}" />
                     </Button>
                 </Grid>
 
@@ -524,7 +524,7 @@
                     <ItemsControl ItemsSource="{Binding Rejected}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Background="{DynamicResource PanelAltBrush}" CornerRadius="8"
+                                <Border Background="{DynamicResource PanelAltBrush}" CornerRadius="{StaticResource R8}"
                                         Padding="10,7" Margin="0,0,0,6">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -533,12 +533,12 @@
                                         </Grid.ColumnDefinitions>
 
                                         <StackPanel>
-                                            <TextBlock Text="{Binding FileName}" FontSize="12" FontWeight="SemiBold" />
-                                            <TextBlock Text="{Binding Reason}" FontSize="11" TextWrapping="Wrap"
+                                            <TextBlock Text="{Binding FileName}" FontSize="{StaticResource Fs12}" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Reason}" FontSize="{StaticResource Fs11}" TextWrapping="Wrap"
                                                        Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0" />
                                         </StackPanel>
 
-                                        <TextBlock Grid.Column="1" Text="禁止载入" FontSize="11" VerticalAlignment="Center"
+                                        <TextBlock Grid.Column="1" Text="禁止载入" FontSize="{StaticResource Fs11}" VerticalAlignment="Center"
                                                    Foreground="{DynamicResource DangerBrush}" Margin="12,0,0,0" />
                                     </Grid>
                                 </Border>
@@ -551,7 +551,7 @@
 
         <!-- 开发者模式横幅 -->
         <Border x:Name="DeveloperBanner" Grid.Row="4" Margin="0,10,0,0"
-                BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1" CornerRadius="10"
+                BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1" CornerRadius="{StaticResource R10}"
                 Padding="14,10" Background="{DynamicResource PanelBrush}"
                 ClipToBounds="True" Visibility="Collapsed">
             <Border.RenderTransform>
@@ -563,10 +563,10 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="开发者模式" FontSize="12.5" FontWeight="SemiBold"
+                    <TextBlock Text="开发者模式" FontSize="{StaticResource Fs12_5}" FontWeight="SemiBold"
                                Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
                     <TextBlock Text="插件来源校验已关闭"
-                               FontSize="12" Foreground="{DynamicResource MutedBrush}"
+                               FontSize="{StaticResource Fs12}" Foreground="{DynamicResource MutedBrush}"
                                VerticalAlignment="Center" Margin="12,0,0,0" />
                 </StackPanel>
                 <Button Grid.Column="1" Content="打开插件目录" Style="{StaticResource GhostButton}"

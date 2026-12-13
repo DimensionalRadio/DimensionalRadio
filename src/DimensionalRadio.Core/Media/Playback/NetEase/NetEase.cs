@@ -5,7 +5,6 @@
 
 using System.ComponentModel;
 using System.Diagnostics;
-using System.IO;
 
 
 
@@ -327,12 +326,6 @@ public sealed class NetEase : IDisposable
     private PlayStatus? GetPlayerStatus()
         => _process.TryReadInt32(_audioPlayerPointer + 0x60, out var value) && Enum.IsDefined(typeof(PlayStatus), value)
             ? (PlayStatus)value : null;
-
-    private float GetPlayerVolume()
-        => _process.ReadFloat(_audioPlayerPointer, 0x64);
-
-    private float GetCurrentVolume()
-        => _process.ReadFloat(_audioPlayerPointer, 0x68);
 
     private double? GetSongDuration()
     {

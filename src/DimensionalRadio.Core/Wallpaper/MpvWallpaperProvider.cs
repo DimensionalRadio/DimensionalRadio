@@ -36,6 +36,8 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
     private string? _currentPath;
     private MpvQualityOptions _quality = new(false, false, true);
     private bool _qualityDirty;
+    private bool _audioEnabled;
+    private double _audioVolume = 70;
     private CancellationTokenSource? _eventLoop;
     private bool _disposed;
 
@@ -69,6 +71,20 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
         _qualityDirty = true;
     }
 
+    /// <summary>壁纸声音开关和音量，设了立即作用到当前 mpv，不用等下一次切场景。</summary>
+    public void UpdateAudio(bool enabled, double volume)
+    {
+        _audioEnabled = enabled;
+        _audioVolume = Math.Clamp(volume, 0, 100);
+
+        lock (_gate)
+        {
+            if (_mpv is null) return;
+            _mpv.SetProperty("mute", _audioEnabled ? "no" : "yes");
+            _mpv.SetProperty("volume", _audioVolume.ToString("0"));
+        }
+    }
+
     public async Task SetSceneAsync(string resourcePath, CancellationToken cancellationToken = default)
     {
         var job = Task.Run(() => SetSceneCore(resourcePath), CancellationToken.None);
@@ -97,6 +113,7 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
             {
                 _window.Show(true);
                 _mpv.Command("loadfile", resourcePath, "replace");
+                _mpv.SetProperty("pause", "no");
                 _currentPath = resourcePath;
                 RadioLog.Info($"libmpv：已切到 {resourcePath}");
                 return;
@@ -157,8 +174,11 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
         // 让 mpv 直接画到我们的桌面窗口，不建自己的窗口。
         SetOption(mpv, "wid", hwnd.ToInt64().ToString());
 
-        // 墙纸该有的行为：静音、循环、图片无限停留、无 OSD、无输入绑定、不弹终端。
-        SetOption(mpv, "audio", "no");
+        // 墙纸该有的行为：循环、图片无限停留、无 OSD、无输入绑定、不弹终端。
+        // 音频轨道保持启用，默认静音；设置里打开壁纸声音就现场取消静音。
+        SetOption(mpv, "audio", "yes");
+        SetOption(mpv, "mute", _audioEnabled ? "no" : "yes");
+        SetOption(mpv, "volume", _audioVolume.ToString("0"));
         SetOption(mpv, "loop-file", "inf");
         SetOption(mpv, "image-display-duration", "inf");
         SetOption(mpv, "osc", "no");

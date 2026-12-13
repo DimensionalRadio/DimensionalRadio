@@ -1,4 +1,3 @@
-using System.IO;
 using DimensionalRadio.Core.Models;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
@@ -157,6 +156,12 @@ public sealed class SmtcMediaMonitor : IDisposable
             // 位置超过时长说明播放器把时长报错了，按未知处理，别拿 0:19 去夹播放位置。
             duration = PlaybackClock.SanitizeDuration(duration, position);
 
+            // 跳转能力由播放器自己报：三项全 false 的（QQ 音乐）根本吃不下改位置的请求。
+            var capabilities = playback.Controls;
+            var canSeek = capabilities.IsPlaybackPositionEnabled || capabilities.IsFastForwardEnabled || capabilities.IsRewindEnabled;
+            var canSeekBackward = capabilities.IsPlaybackPositionEnabled || capabilities.IsRewindEnabled;
+            LogCapabilities(sourceId, capabilities, canSeek, canSeekBackward);
+
             return new PlaybackSnapshot
             {
                 HasSession = true,
@@ -169,6 +174,8 @@ public sealed class SmtcMediaMonitor : IDisposable
                 Artwork = await ReadArtworkAsync(sourceId, properties.Title, properties.Artist, properties.Thumbnail, cancellationToken),
                 PositionSeconds = duration > 0 ? Math.Min(position, duration) : position,
                 DurationSeconds = duration,
+                CanSeek = canSeek,
+                CanSeekBackward = canSeekBackward,
                 TimelineUpdatedAt = timeline.LastUpdatedTime
             };
         }
@@ -177,6 +184,19 @@ public sealed class SmtcMediaMonitor : IDisposable
             // 播放器刚好退出、或 COM 对象已失效：当作没有会话，下一轮事件会重新读。
             return PlaybackSnapshot.None;
         }
+    }
+
+    private string? _capabilityLoggedSource;
+
+    /// <summary>每个音源只记一次能力，排查"这条进度条为什么拖不动"直接看日志。</summary>
+    private void LogCapabilities(string sourceId,
+        GlobalSystemMediaTransportControlsSessionPlaybackControls capabilities, bool canSeek, bool canSeekBackward)
+    {
+        if (string.Equals(_capabilityLoggedSource, sourceId, StringComparison.OrdinalIgnoreCase)) return;
+
+        _capabilityLoggedSource = sourceId;
+        RadioLog.Info($"[音源能力] {sourceId} 位置={capabilities.IsPlaybackPositionEnabled} 前进={capabilities.IsFastForwardEnabled} " +
+            $"后退={capabilities.IsRewindEnabled} → 可跳转={canSeek} 可回跳={canSeekBackward}");
     }
 
     /// <summary>

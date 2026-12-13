@@ -15,36 +15,57 @@ public sealed record MonitorBounds(int Index, int Left, int Top, int Width, int 
 /// </summary>
 public static class Monitors
 {
-    private const int SmCxScreen = 0;
-    private const int SmCyScreen = 1;
+    private const uint MonitorInfoPrimary = 1;
 
-    /// <summary>按编号排好的显示器，第 0 项永远是主屏。</summary>
+    /// <summary>按真实坐标枚举，主屏用 MONITORINFOF_PRIMARY 认，不靠“左上角是不是 0,0”猜。</summary>
     public static IReadOnlyList<MonitorBounds> All()
     {
-        // 主屏左上角就落在虚拟桌面原点上，宽高直接问系统 —— 比在枚举列表里猜哪个是主屏靠谱。
-        var primary = new MonitorBounds(0, 0, 0, GetSystemMetrics(SmCxScreen), GetSystemMetrics(SmCyScreen));
+        var found = new List<(MonitorBounds Bounds, bool Primary)>();
 
-        var others = new List<NativeRect>();
-
-        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (_, _, rect, _) =>
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (monitor, _, rect, _) =>
         {
             if (rect == IntPtr.Zero) return true;
 
-            var bounds = Marshal.PtrToStructure<NativeRect>(rect);
+            var native = Marshal.PtrToStructure<NativeRect>(rect);
+            var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
 
-            // 原点那块就是主屏，剩下的才是 1、2……
-            if (bounds.Left != 0 || bounds.Top != 0) others.Add(bounds);
+            if (GetMonitorInfo(monitor, ref info))
+            {
+                native = info.rcMonitor;
+                found.Add((new MonitorBounds(0, native.Left, native.Top,
+                    native.Right - native.Left, native.Bottom - native.Top),
+                    (info.dwFlags & MonitorInfoPrimary) != 0));
+            }
+            else
+            {
+                found.Add((new MonitorBounds(0, native.Left, native.Top,
+                    native.Right - native.Left, native.Bottom - native.Top), false));
+            }
+
             return true;
         }, IntPtr.Zero);
 
-        var list = new List<MonitorBounds>(others.Count + 1) { primary };
+        if (found.Count == 0)
+            return Array.Empty<MonitorBounds>();
+
+        var primary = found.FirstOrDefault(item => item.Primary).Bounds;
+        if (primary.Width <= 0)
+            primary = found[0].Bounds;
+
+        var list = new List<MonitorBounds>(found.Count)
+        {
+            primary with { Index = 0 }
+        };
+
+        var others = found
+            .Where(item => item.Bounds.Left != primary.Left || item.Bounds.Top != primary.Top)
+            .Select(item => item.Bounds)
+            .OrderBy(bounds => bounds.Left)
+            .ThenBy(bounds => bounds.Top)
+            .ToList();
 
         for (var index = 0; index < others.Count; index++)
-        {
-            var bounds = others[index];
-            list.Add(new MonitorBounds(index + 1, bounds.Left, bounds.Top,
-                bounds.Right - bounds.Left, bounds.Bottom - bounds.Top));
-        }
+            list.Add(others[index] with { Index = index + 1 });
 
         return list;
     }
@@ -66,11 +87,20 @@ public static class Monitors
         public int Bottom;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int cbSize;
+        public NativeRect rcMonitor;
+        public NativeRect rcWork;
+        public uint dwFlags;
+    }
+
     private delegate bool EnumMonitorsDelegate(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr data);
 
     [DllImport("user32.dll")]
     private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, EnumMonitorsDelegate callback, IntPtr data);
 
     [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int index);
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
 }

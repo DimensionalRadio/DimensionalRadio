@@ -5,6 +5,9 @@ namespace DimensionalRadio.Core;
 /// </summary>
 public static class RadioLog
 {
+    // 每个线程都独占打开文件写，撞上就抛异常被吞，日志会悄悄少行。串起来写。
+    private static readonly Lock Gate = new();
+
     public static void Info(string message) => Write("INFO", message, null);
 
     public static void Warn(string message, Exception? exception = null) => Write("WARN", message, exception);
@@ -18,8 +21,12 @@ public static class RadioLog
 
         try
         {
-            AppPaths.EnsureCreated();
-            File.AppendAllText(Path.Combine(AppPaths.LogDirectory, $"radio-{DateTime.Now:yyyyMMdd}.log"), line + Environment.NewLine);
+            lock (Gate)
+            {
+                AppPaths.EnsureCreated();
+                File.AppendAllText(Path.Combine(AppPaths.LogDirectory, $"radio-{DateTime.Now:yyyyMMdd}.log"),
+                    line + Environment.NewLine);
+            }
         }
         catch
         {

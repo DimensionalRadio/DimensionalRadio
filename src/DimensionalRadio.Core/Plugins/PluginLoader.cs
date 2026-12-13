@@ -29,6 +29,10 @@ public static class PluginLoader
     private static readonly int CurrentContract =
         typeof(IRadioPlugin).Assembly.GetCustomAttribute<PluginContractAttribute>()!.Version;
 
+    /// <summary>宿主当前的 SDK 程序集版本。插件引用的契约程序集版本比它新，就说明用了宿主没有的 API。</summary>
+    private static readonly Version CurrentSdkVersion =
+        typeof(IRadioPlugin).Assembly.GetName().Version ?? new Version(0, 0, 0, 0);
+
     /// <summary>已经挂过依赖解析的目录，避免反复订阅。</summary>
     private static readonly HashSet<string> Probed = new(StringComparer.OrdinalIgnoreCase);
 
@@ -132,6 +136,20 @@ public static class PluginLoader
                     continue;
                 }
 
+                // 契约版本只管接口代数，管不了 SDK 有没有新 API：插件用了宿主这版还没有的类型时
+                // 契约版本照样对得上，但要等首次调用才炸。引用的契约程序集版本比宿主新就在这里拦掉。
+                var requiredSdk = assembly.GetReferencedAssemblies()
+                    .FirstOrDefault(item => string.Equals(item.Name, ContractAssemblyName, StringComparison.OrdinalIgnoreCase))
+                    ?.Version;
+
+                var sdkMismatch = DescribeSdkMismatch(requiredSdk, CurrentSdkVersion);
+                if (sdkMismatch is not null)
+                {
+                    rejected.Add(new RejectedPlugin(fileName, sdkMismatch));
+                    RadioLog.Warn($"插件 {fileName} {sdkMismatch}");
+                    continue;
+                }
+
                 foreach (var type in pluginTypes)
                 {
                     if (Activator.CreateInstance(type) is not IRadioPlugin plugin) continue;
@@ -165,6 +183,24 @@ public static class PluginLoader
 
         return new PluginLoadResult(plugins, rejected);
     }
+
+    /// <summary>
+    /// 插件编译时引用的 SDK 版本比宿主新，就说明它用了宿主这版还没有的 API。
+    ///
+    /// 契约版本只管接口代数：插件用了 1.5.0 才有的类型时契约版本照样对得上，
+    /// 但要等首次调用才炸出一堆用户看不懂的异常。返回给用户看的一句话，能跑就返回 null。
+    /// 插件要的比宿主旧不算问题 —— 契约程序集统一复用宿主那份。
+    /// </summary>
+    /// <param name="requiredSdk">插件引用的契约程序集版本，没有引用就是 null。</param>
+    /// <param name="hostSdk">宿主当前的 SDK 程序集版本。</param>
+    public static string? DescribeSdkMismatch(Version? requiredSdk, Version hostSdk) =>
+        requiredSdk is null || requiredSdk <= hostSdk
+            ? null
+            : $"插件需要 SDK v{Show(requiredSdk)}，当前主程序只有 v{Show(hostSdk)}，请先升级主程序";
+
+    /// <summary>版本号给人看时去掉多余的 .0 尾段，1.5.0.0 显示成 1.5.0。</summary>
+    private static string Show(Version version) =>
+        version.Revision is 0 or -1 ? version.ToString(3) : version.ToString();
 
     /// <summary>
     /// 挑一句能给用户看的报错。反射调用的异常外面套着壳（Message 是

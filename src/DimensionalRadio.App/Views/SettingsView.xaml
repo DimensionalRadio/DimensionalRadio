@@ -22,9 +22,9 @@
 
             <Border Grid.Column="0" HorizontalAlignment="Left" Background="{DynamicResource PanelBrush}"
                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                    CornerRadius="10" Padding="4">
+                    CornerRadius="{StaticResource R10}" Padding="4">
                 <StackPanel Orientation="Horizontal">
-                    <Button Content="常规" Command="{Binding SelectGeneralCommand}" Padding="16,6" FontSize="13">
+                    <Button Content="常规" Command="{Binding SelectGeneralCommand}" Padding="16,6" FontSize="{StaticResource Fs13}">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
                                 <Setter Property="BorderThickness" Value="0" />
@@ -38,7 +38,7 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <Button Content="壁纸" Command="{Binding SelectWallpaperCommand}" Padding="16,6" FontSize="13" Margin="4,0,0,0">
+                    <Button Content="壁纸" Command="{Binding SelectWallpaperCommand}" Padding="16,6" FontSize="{StaticResource Fs13}" Margin="4,0,0,0">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
                                 <Setter Property="BorderThickness" Value="0" />
@@ -52,7 +52,7 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <Button Content="外观" Command="{Binding SelectAppearanceCommand}" Padding="16,6" FontSize="13" Margin="4,0,0,0">
+                    <Button Content="外观" Command="{Binding SelectAppearanceCommand}" Padding="16,6" FontSize="{StaticResource Fs13}" Margin="4,0,0,0">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
                                 <Setter Property="BorderThickness" Value="0" />
@@ -66,7 +66,7 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <Button Content="通知" Command="{Binding SelectNotificationCommand}" Padding="16,6" FontSize="13" Margin="4,0,0,0">
+                    <Button Content="通知" Command="{Binding SelectNotificationCommand}" Padding="16,6" FontSize="{StaticResource Fs13}" Margin="4,0,0,0">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
                                 <Setter Property="BorderThickness" Value="0" />
@@ -80,7 +80,7 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <Button Content="插件" Command="{Binding SelectPluginsCommand}" Padding="16,6" FontSize="13" Margin="4,0,0,0">
+                    <Button Content="插件" Command="{Binding SelectPluginsCommand}" Padding="16,6" FontSize="{StaticResource Fs13}" Margin="4,0,0,0">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
                                 <Setter Property="BorderThickness" Value="0" />
@@ -94,7 +94,7 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <Button Content="快捷键" Command="{Binding SelectHotkeysCommand}" Padding="16,6" FontSize="13" Margin="4,0,0,0">
+                    <Button Content="快捷键" Command="{Binding SelectHotkeysCommand}" Padding="16,6" FontSize="{StaticResource Fs13}" Margin="4,0,0,0">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
                                 <Setter Property="BorderThickness" Value="0" />
@@ -108,7 +108,7 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <Button Content="空间" Command="{Binding SelectStorageCommand}" Padding="16,6" FontSize="13" Margin="4,0,0,0">
+                    <Button Content="空间" Command="{Binding SelectStorageCommand}" Padding="16,6" FontSize="{StaticResource Fs13}" Margin="4,0,0,0">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
                                 <Setter Property="BorderThickness" Value="0" />
@@ -122,7 +122,7 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <Button Command="{Binding SelectAboutCommand}" Padding="16,6" FontSize="13" Margin="4,0,0,0">
+                    <Button Command="{Binding SelectAboutCommand}" Padding="16,6" FontSize="{StaticResource Fs13}" Margin="4,0,0,0">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
                                 <Setter Property="BorderThickness" Value="0" />
@@ -147,7 +147,7 @@
             <!-- 右上角全局搜索框 -->
             <Border Grid.Column="2" Width="248" Height="38" VerticalAlignment="Center"
                     Background="{DynamicResource PanelBrush}"
-                    BorderThickness="1" CornerRadius="10" Padding="10,0,6,0">
+                    BorderThickness="1" CornerRadius="{StaticResource R10}" Padding="10,0,6,0">
                 <Border.Style>
                     <Style TargetType="Border">
                         <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -164,10 +164,10 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12.5"
+                    <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12_5}"
                                Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
                     <Grid Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="搜索设置或插件…" FontSize="12.5" Foreground="{DynamicResource MutedBrush}"
+                        <TextBlock Text="搜索设置或插件…" FontSize="{StaticResource Fs12_5}" Foreground="{DynamicResource MutedBrush}"
                                    Opacity="0.72" IsHitTestVisible="False" VerticalAlignment="Center">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
@@ -184,12 +184,12 @@
                                  Background="Transparent" BorderThickness="0"
                                  Foreground="{DynamicResource TextBrush}"
                                  CaretBrush="{DynamicResource AccentBrush}"
-                                 FontSize="12.5" VerticalContentAlignment="Center" Padding="0" />
+                                 FontSize="{StaticResource Fs12_5}" VerticalContentAlignment="Center" Padding="0" />
                     </Grid>
                     <Button Grid.Column="2" Style="{StaticResource IconButton}" Width="24" Height="24"
                             Command="{Binding ClearSettingsSearchCommand}" ToolTip="清空搜索"
                             Visibility="{Binding HasSearchQuery, Converter={StaticResource BoolToVisibility}}">
-                        <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="9.5" />
+                        <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs9_5}" />
                     </Button>
                 </Grid>
             </Border>
@@ -222,7 +222,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="开机自动启动" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="开机自动启动" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding LaunchOnStartup}" />
                                 </Grid>
 
@@ -233,7 +233,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="任务栏缩略图显示封面" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="任务栏缩略图显示封面" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding TaskbarCover}" />
                                 </Grid>
                             </StackPanel>
@@ -248,9 +248,9 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="启动时自动监听播放" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="启动时自动监听播放" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <Button Grid.Column="1" Content="立即开始" Style="{StaticResource GhostButton}" Margin="0,0,10,0"
-                                            Padding="10,4" FontSize="12" Command="{Binding StartMonitoringCommand}"
+                                            Padding="10,4" FontSize="{StaticResource Fs12}" Command="{Binding StartMonitoringCommand}"
                                             Visibility="{Binding CanStartMonitoring, Converter={StaticResource BoolToVisibility}}" />
                                     <CheckBox Grid.Column="2" Style="{StaticResource Check}" IsChecked="{Binding MonitorOnStartup}" />
                                 </Grid>
@@ -262,7 +262,10 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="读取网易云 / 酷狗精确进度" FontSize="13" VerticalAlignment="Center" />
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="精准进度" FontSize="{StaticResource Fs13}" />
+                                        <TextBlock Text="网易云、酷狗、Apple Music 直接读播放器内存取位置，关掉改用系统上报" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                    </StackPanel>
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding UsePlaybackSupplement}" />
                                 </Grid>
 
@@ -274,7 +277,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="高清封面增强" FontSize="13" />
+                                        <TextBlock Text="高清封面增强" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="自动拉取高清专辑封面替代模糊缩略图" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding EnhanceCoverArtwork}" />
@@ -285,9 +288,28 @@
                                 <Grid Margin="0,12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="150" />
+                                        <ColumnDefinition Width="52" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="进度补偿" FontSize="{StaticResource Fs13}" />
+                                        <TextBlock Text="播放器上报位置与实际出声的时差" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <Slider Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="-2000" Maximum="2000"
+                                            SmallChange="50" LargeChange="200" TickFrequency="50" IsSnapToTickEnabled="True"
+                                            Value="{Binding ProgressLeadMs}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="2" Text="{Binding ProgressLeadText}" HorizontalAlignment="Right"
+                                               Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="忽略浏览器媒体" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="忽略浏览器媒体" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding IgnoreBrowserSmtc}" />
                                 </Grid>
 
@@ -299,7 +321,7 @@
                                         <ColumnDefinition Width="150" />
                                         <ColumnDefinition Width="42" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="识别门槛" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="识别门槛" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <Slider Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0.5" Maximum="1"
                                             SmallChange="0.05" LargeChange="0.1" Value="{Binding Threshold}"
                                             VerticalAlignment="Center" />
@@ -310,9 +332,70 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- 右列：仓库与数据 -->
+                    <!-- 右列：桌面歌词 + 仓库与数据 -->
                     <StackPanel Grid.Column="2">
-                        <TextBlock Text="仓库与数据" Style="{StaticResource SectionTitle}" Margin="2,0,0,10" />
+                        <TextBlock Text="桌面歌词" Style="{StaticResource SectionTitle}" Margin="2,0,0,10" />
+                        <Border Style="{StaticResource Card}" Padding="20,4">
+                            <StackPanel>
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="显示桌面歌词" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                    <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding DesktopLyrics}" />
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="显示翻译" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                    <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding DesktopLyricsTranslation}" />
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="显示罗马音" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                    <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding DesktopLyricsRomanization}" />
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="逐字扫描" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                    <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding DesktopLyricsScan}" />
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="自动反色" FontSize="{StaticResource Fs13}" />
+                                        <TextBlock Text="按背景亮度切换深浅字色" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding DesktopLyricsAutoInverse}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="仓库与数据" Style="{StaticResource SectionTitle}" Margin="2,20,0,10" />
                         <Border Style="{StaticResource Card}" Padding="20,4">
                             <StackPanel>
                                 <Grid Margin="0,12">
@@ -322,13 +405,13 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                        <TextBlock Text="仓库线路" FontSize="13" />
+                                        <TextBlock Text="仓库线路" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="{Binding MirrorProbeStatus}" Style="{StaticResource Caption}"
                                                    Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
                                                    Visibility="{Binding HasMirrorProbeStatus, Converter={StaticResource BoolToVisibility}}" />
                                     </StackPanel>
                                     <Button Grid.Column="1" Content="{Binding ProbeMirrorsButtonText}"
-                                            Style="{StaticResource GhostButton}" Padding="10,5" FontSize="12"
+                                            Style="{StaticResource GhostButton}" Padding="10,5" FontSize="{StaticResource Fs12}"
                                             Margin="0,0,8,0" VerticalAlignment="Center"
                                             Command="{Binding ProbeMirrorsCommand}"
                                             IsEnabled="{Binding CanProbeMirrors}" />
@@ -351,7 +434,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                        <TextBlock Text="数据与日志" FontSize="13" />
+                                        <TextBlock Text="数据与日志" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="{Binding DataFolder}" Style="{StaticResource Caption}"
                                                    Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
@@ -371,7 +454,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                        <TextBlock Text="发送匿名使用统计" FontSize="13" />
+                                        <TextBlock Text="发送匿名使用统计" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="仅上报软件版本与系统语言" Style="{StaticResource Caption}"
                                                    Margin="0,2,0,0" TextWrapping="Wrap" />
                                     </StackPanel>
@@ -407,7 +490,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="匹配时自动切换壁纸" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="匹配时自动切换壁纸" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding AutoSwitch}" />
                                 </Grid>
 
@@ -418,7 +501,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="切换冷却" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="切换冷却" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal">
                                         <TextBox Width="80" Padding="8,6" HorizontalContentAlignment="Center"
                                                  Style="{StaticResource InputBox}"
@@ -435,7 +518,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="壁纸显示器" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="壁纸显示器" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <ComboBox Grid.Column="1" Style="{StaticResource Dropdown}" MinWidth="190"
                                               ItemsSource="{Binding WallpaperMonitors}"
                                               SelectedValuePath="Index" SelectedValue="{Binding WallpaperMonitor}"
@@ -455,9 +538,61 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="全屏应用时自动暂停壁纸" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="全屏应用时自动暂停壁纸" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding PauseOnFullscreen}" />
                                 </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="壁纸声音" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                    <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding WallpaperAudioEnabled}" />
+                                </Grid>
+
+                                <Grid Margin="0,12" IsEnabled="{Binding WallpaperAudioEnabled}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="150" />
+                                        <ColumnDefinition Width="42" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="音量" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                    <Slider Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="100"
+                                            SmallChange="1" LargeChange="10" Value="{Binding WallpaperVolume}"
+                                            VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="2" Text="{Binding WallpaperVolume, StringFormat={}{0:0}%}"
+                                               HorizontalAlignment="Right" Foreground="{DynamicResource AccentBrush}"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="桌面默认场景" FontSize="{StaticResource Fs13}" />
+                                        <TextBlock Text="{Binding DefaultSceneText}" Style="{StaticResource Caption}"
+                                                   Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding DefaultScenePath}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="{Binding DefaultSceneActionText}" Style="{StaticResource GhostButton}"
+                                                Command="{Binding BrowseDefaultSceneCommand}" />
+                                        <Button Content="清除" Style="{StaticResource GhostButton}" Margin="6,0,0,0"
+                                                Visibility="{Binding HasDefaultScene, Converter={StaticResource BoolToVisibility}}"
+                                                Command="{Binding ClearDefaultSceneCommand}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="{Binding DefaultSceneNotice}" Style="{StaticResource Caption}"
+                                           Margin="2,0,2,10" TextWrapping="Wrap"
+                                           Visibility="{Binding HasDefaultSceneNotice, Converter={StaticResource BoolToVisibility}}" />
 
                                 <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
 
@@ -468,7 +603,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="下载目录" FontSize="13" />
+                                        <TextBlock Text="下载目录" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="留空默认数据目录" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                     <TextBox Grid.Column="1" Style="{StaticResource InputBox}" Margin="12,0,0,0"
@@ -501,7 +636,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="RTX 视频超分" FontSize="13" />
+                                        <TextBlock Text="RTX 视频超分" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="依赖 RTX 显卡与驱动 VSR（需驱动 530+ 且视频低于 1080P）" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding EnableVsr}" />
@@ -524,7 +659,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Intel 视频超分" FontSize="13" />
+                                        <TextBlock Text="Intel 视频超分" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="依赖 Intel 10 代及以上核显或 Arc 独显与驱动 VSR" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding EnableIntelVsr}" />
@@ -538,7 +673,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="AMD FSR 超分" FontSize="13" />
+                                        <TextBlock Text="AMD FSR 超分" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="FidelityFX 1.0 空间超分，全显卡可用" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding EnableFsr}" />
@@ -552,7 +687,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Anime4K 动漫超分" FontSize="13" />
+                                        <TextBlock Text="Anime4K 动漫超分" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="二次元线条恢复与 2x 超分，全显卡可用" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding EnableAnime4K}" />
@@ -575,7 +710,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="SDR 转 HDR" FontSize="13" />
+                                        <TextBlock Text="SDR 转 HDR" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="依赖 RTX 显卡、驱动 551.23+ 与 HDR 显示器" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding EnableRtxHdr}" />
@@ -588,7 +723,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="NIS 锐化" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="NIS 锐化" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding EnableNis}" />
                                 </Grid>
 
@@ -600,7 +735,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="画面去色带" FontSize="13" />
+                                        <TextBlock Text="画面去色带" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="平滑暗部与渐变色块断层" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding EnableDeband}" />
@@ -614,11 +749,11 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="画质对比" FontSize="13" />
+                                        <TextBlock Text="画质对比" FontSize="{StaticResource Fs13}" />
                                         <TextBlock Text="用本地视频实时拉杆对比原画与增强效果" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                     <Button Grid.Column="1" Content="打开画质对比" Style="{StaticResource PrimaryButton}"
-                                            Padding="14,7" FontSize="12.5" VerticalAlignment="Center"
+                                            Padding="14,7" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center"
                                             Command="{Binding OpenQualityCompareCommand}" />
                                 </Grid>
                             </StackPanel>
@@ -644,7 +779,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="强调色跟随音乐封面主色" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock Text="强调色跟随音乐封面主色" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                 <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding FollowCoverAccent}" />
                             </Grid>
 
@@ -655,7 +790,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="正在播放页频谱颜色跟随封面主色" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock Text="正在播放页频谱颜色跟随封面主色" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                 <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding NowPlayingSpectrumFollowCover}" />
                             </Grid>
                         </StackPanel>
@@ -664,7 +799,7 @@
                     <!-- 区块 1：内置配色方案（含封面主色接管状态胶囊） -->
                     <StackPanel Orientation="Horizontal" Margin="2,0,0,10">
                         <TextBlock Text="配色方案" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
-                        <Border Margin="10,0,0,0" CornerRadius="8" Padding="8,2.5" VerticalAlignment="Center"
+                        <Border Margin="10,0,0,0" CornerRadius="{StaticResource R8}" Padding="8,2.5" VerticalAlignment="Center"
                                 Visibility="{Binding ShowCoverAccentStatus, Converter={StaticResource BoolToVisibility}}">
                             <Border.Style>
                                 <Style TargetType="Border">
@@ -680,7 +815,7 @@
                                 <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center"
                                          Fill="{Binding ActiveCoverAccentBrush}"
                                          Visibility="{Binding HasActiveCoverAccent, Converter={StaticResource BoolToVisibility}}" />
-                                <TextBlock Text="{Binding CoverAccentStatusText}" FontSize="11.5" FontWeight="Medium" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding CoverAccentStatusText}" FontSize="{StaticResource Fs11_5}" FontWeight="Medium" VerticalAlignment="Center">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
@@ -708,7 +843,7 @@
                                         CommandParameter="{Binding}">
                                     <Button.Template>
                                         <ControlTemplate TargetType="Button">
-                                            <Border x:Name="CardBorder" Width="188" CornerRadius="14" Padding="10"
+                                            <Border x:Name="CardBorder" Width="188" CornerRadius="{StaticResource R14}" Padding="10"
                                                     Background="{DynamicResource PanelBrush}"
                                                     BorderThickness="1.5">
                                                 <Border.Style>
@@ -735,18 +870,18 @@
                                                             <Border Grid.Column="0" Background="{Binding Panel}" Padding="8,10">
                                                                 <StackPanel>
                                                                     <Border Height="6" Width="26" CornerRadius="3" Background="{Binding Accent}" HorizontalAlignment="Left" />
-                                                                    <Border Height="4" Width="22" CornerRadius="2" Background="{Binding Text}" Opacity="0.28" Margin="0,7,0,0" HorizontalAlignment="Left" />
-                                                                    <Border Height="4" Width="18" CornerRadius="2" Background="{Binding Text}" Opacity="0.18" Margin="0,5,0,0" HorizontalAlignment="Left" />
-                                                                    <Border Height="4" Width="24" CornerRadius="2" Background="{Binding Text}" Opacity="0.18" Margin="0,5,0,0" HorizontalAlignment="Left" />
+                                                                    <Border Height="4" Width="22" CornerRadius="{StaticResource R2}" Background="{Binding Text}" Opacity="0.28" Margin="0,7,0,0" HorizontalAlignment="Left" />
+                                                                    <Border Height="4" Width="18" CornerRadius="{StaticResource R2}" Background="{Binding Text}" Opacity="0.18" Margin="0,5,0,0" HorizontalAlignment="Left" />
+                                                                    <Border Height="4" Width="24" CornerRadius="{StaticResource R2}" Background="{Binding Text}" Opacity="0.18" Margin="0,5,0,0" HorizontalAlignment="Left" />
                                                                 </StackPanel>
                                                             </Border>
                                                             <!-- 迷你内容卡片 -->
                                                             <Grid Grid.Column="1" Margin="8,10,8,8">
-                                                                <Border Background="{Binding Panel}" CornerRadius="6" Padding="8,7">
+                                                                <Border Background="{Binding Panel}" CornerRadius="{StaticResource R6}" Padding="8,7">
                                                                     <StackPanel>
-                                                                        <Border Height="5" Width="48" CornerRadius="2.5" Background="{Binding Text}" Opacity="0.72" HorizontalAlignment="Left" />
-                                                                        <Border Height="4" Width="70" CornerRadius="2" Background="{Binding Text}" Opacity="0.25" Margin="0,6,0,0" HorizontalAlignment="Left" />
-                                                                        <Border Height="12" Width="34" CornerRadius="6" Background="{Binding Accent}" Margin="0,12,0,0" HorizontalAlignment="Left" />
+                                                                        <Border Height="5" Width="48" CornerRadius="{StaticResource R2_5}" Background="{Binding Text}" Opacity="0.72" HorizontalAlignment="Left" />
+                                                                        <Border Height="4" Width="70" CornerRadius="{StaticResource R2}" Background="{Binding Text}" Opacity="0.25" Margin="0,6,0,0" HorizontalAlignment="Left" />
+                                                                        <Border Height="12" Width="34" CornerRadius="{StaticResource R6}" Background="{Binding Accent}" Margin="0,12,0,0" HorizontalAlignment="Left" />
                                                                     </StackPanel>
                                                                 </Border>
                                                             </Grid>
@@ -758,13 +893,13 @@
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="{Binding Label}" FontSize="13" FontWeight="SemiBold"
+                                                        <TextBlock Text="{Binding Label}" FontSize="{StaticResource Fs13}" FontWeight="SemiBold"
                                                                    Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"
                                                                    TextTrimming="CharacterEllipsis" />
                                                         <Border Grid.Column="1" Width="18" Height="18" CornerRadius="9"
                                                                 Background="{DynamicResource AccentBrush}"
                                                                 Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibility}}">
-                                                            <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="9.5"
+                                                            <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs9_5}"
                                                                        Foreground="{DynamicResource OnAccentBrush}"
                                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                         </Border>
@@ -792,7 +927,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="样式包" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
-                            <Border Margin="10,0,0,0" CornerRadius="8" Padding="8,2.5" VerticalAlignment="Center"
+                            <Border Margin="10,0,0,0" CornerRadius="{StaticResource R8}" Padding="8,2.5" VerticalAlignment="Center"
                                     Visibility="{Binding ShowCoverAccentStatus, Converter={StaticResource BoolToVisibility}}">
                                 <Border.Style>
                                     <Style TargetType="Border">
@@ -808,7 +943,7 @@
                                     <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center"
                                              Fill="{Binding ActiveCoverAccentBrush}"
                                              Visibility="{Binding HasActiveCoverAccent, Converter={StaticResource BoolToVisibility}}" />
-                                    <TextBlock Text="{Binding CoverAccentStatusText}" FontSize="11.5" FontWeight="Medium" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding CoverAccentStatusText}" FontSize="{StaticResource Fs11_5}" FontWeight="Medium" VerticalAlignment="Center">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
@@ -826,18 +961,18 @@
                                        Foreground="{DynamicResource AccentBrush}" Margin="12,0,0,0" VerticalAlignment="Center"
                                        Visibility="{Binding HasAppearanceNotice, Converter={StaticResource BoolToVisibility}}" />
                         </StackPanel>
-                        <Button Grid.Column="1" Style="{StaticResource GhostButton}" Padding="12,5" FontSize="12"
+                        <Button Grid.Column="1" Style="{StaticResource GhostButton}" Padding="12,5" FontSize="{StaticResource Fs12}"
                                 Margin="0,0,8,0" Command="{Binding OpenThemeGuideCommand}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE8A5;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                <TextBlock Text="&#xE8A5;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}"
                                            Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <TextBlock Text="我也想做样式包" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button Grid.Column="2" Style="{StaticResource GhostButton}" Padding="12,5" FontSize="12"
+                        <Button Grid.Column="2" Style="{StaticResource GhostButton}" Padding="12,5" FontSize="{StaticResource Fs12}"
                                 Command="{Binding OpenThemeStoreCommand}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE790;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                <TextBlock Text="&#xE790;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}"
                                            Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <TextBlock Text="获取更多样式包" VerticalAlignment="Center" />
                             </StackPanel>
@@ -861,7 +996,7 @@
                                             CommandParameter="{Binding}">
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
-                                                <Border x:Name="ThemeCard" Width="240" Height="176" CornerRadius="14" Padding="10"
+                                                <Border x:Name="ThemeCard" Width="240" Height="176" CornerRadius="{StaticResource R14}" Padding="10"
                                                         Background="{DynamicResource PanelBrush}"
                                                         BorderThickness="1.5">
                                                     <Border.Style>
@@ -880,7 +1015,7 @@
                                                             <RowDefinition Height="*" />
                                                         </Grid.RowDefinitions>
                                                         <!-- 预览画布：有背景图/preview 展示缩略图，无图展示色盘底 -->
-                                                        <Border Grid.Row="0" CornerRadius="10" ClipToBounds="True"
+                                                        <Border Grid.Row="0" CornerRadius="{StaticResource R10}" ClipToBounds="True"
                                                                 Background="{Binding Background}"
                                                                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
                                                             <Grid>
@@ -897,13 +1032,13 @@
                                                                 </Border>
                                                                 <Grid VerticalAlignment="Bottom" Margin="8,0,8,7">
                                                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                                                                        <Border Background="#99101116" CornerRadius="5" Padding="6,2" Margin="0,0,5,0"
+                                                                        <Border Background="#99101116" CornerRadius="{StaticResource R5}" Padding="6,2" Margin="0,0,5,0"
                                                                                 Visibility="{Binding HasBackground, Converter={StaticResource BoolToVisibility}}">
-                                                                            <TextBlock Text="背景图" FontSize="10" Foreground="#F1F1F5" />
+                                                                            <TextBlock Text="背景图" FontSize="{StaticResource Fs10}" Foreground="#F1F1F5" />
                                                                         </Border>
-                                                                        <Border Background="#99101116" CornerRadius="5" Padding="6,2"
+                                                                        <Border Background="#99101116" CornerRadius="{StaticResource R5}" Padding="6,2"
                                                                                 Visibility="{Binding HasCustomIcons, Converter={StaticResource BoolToVisibility}}">
-                                                                            <TextBlock Text="图标" FontSize="10" Foreground="#F1F1F5" />
+                                                                            <TextBlock Text="图标" FontSize="{StaticResource Fs10}" Foreground="#F1F1F5" />
                                                                         </Border>
                                                                     </StackPanel>
                                                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -920,18 +1055,18 @@
                                                                 <ColumnDefinition Width="Auto" />
                                                             </Grid.ColumnDefinitions>
                                                             <StackPanel VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding Label}" FontSize="13.5" FontWeight="SemiBold"
+                                                                <TextBlock Text="{Binding Label}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
                                                                            Foreground="{DynamicResource TextBrush}"
                                                                            TextTrimming="CharacterEllipsis" />
                                                                 <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Caption}"
-                                                                           FontSize="11.5" Margin="0,2,0,0"
+                                                                           FontSize="{StaticResource Fs11_5}" Margin="0,2,0,0"
                                                                            TextTrimming="CharacterEllipsis" />
                                                             </StackPanel>
-                                                            <Border Grid.Column="1" Width="20" Height="20" CornerRadius="10"
+                                                            <Border Grid.Column="1" Width="20" Height="20" CornerRadius="{StaticResource R10}"
                                                                     VerticalAlignment="Center"
                                                                     Background="{DynamicResource AccentBrush}"
                                                                     Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibility}}">
-                                                                <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="10"
+                                                                <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}"
                                                                            Foreground="{DynamicResource OnAccentBrush}"
                                                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                             </Border>
@@ -954,7 +1089,7 @@
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
                                                 <Grid Width="240" Height="176">
-                                                    <Border x:Name="AddBg" CornerRadius="14" Background="{DynamicResource PanelBrush}" />
+                                                    <Border x:Name="AddBg" CornerRadius="{StaticResource R14}" Background="{DynamicResource PanelBrush}" />
                                                     <Rectangle x:Name="DashedRect" RadiusX="14" RadiusY="14"
                                                                Stroke="{DynamicResource BorderBrush}" StrokeThickness="1.5"
                                                                StrokeDashArray="4,3" Fill="Transparent" />
@@ -962,15 +1097,15 @@
                                                         <Border Width="42" Height="42" CornerRadius="21"
                                                                 Background="{DynamicResource AccentSoftBrush}"
                                                                 HorizontalAlignment="Center">
-                                                            <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="18"
+                                                            <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs18}"
                                                                        Foreground="{DynamicResource AccentBrush}"
                                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                         </Border>
-                                                        <TextBlock Text="导入本地样式包" FontSize="13" FontWeight="SemiBold"
+                                                        <TextBlock Text="导入本地样式包" FontSize="{StaticResource Fs13}" FontWeight="SemiBold"
                                                                    Foreground="{DynamicResource TextBrush}"
                                                                    HorizontalAlignment="Center" Margin="0,10,0,0" />
                                                         <TextBlock Text="支持 .zip 样式包文件" Style="{StaticResource Caption}"
-                                                                   FontSize="11.5" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                                                                   FontSize="{StaticResource Fs11_5}" HorizontalAlignment="Center" Margin="0,3,0,0" />
                                                     </StackPanel>
                                                 </Grid>
                                                 <ControlTemplate.Triggers>
@@ -1006,11 +1141,11 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="切歌通知" FontSize="14" FontWeight="SemiBold" />
-                                <TextBlock Text="切歌时在屏幕边缘弹出歌曲与专辑信息" Style="{StaticResource Caption}" Margin="0,3,0,0" />
+                                <TextBlock Text="通知" FontSize="{StaticResource Fs14}" FontWeight="SemiBold" />
+                                <TextBlock Text="支持切歌弹窗与常驻歌词条" Style="{StaticResource Caption}" Margin="0,3,0,0" />
                             </StackPanel>
                             <Button Grid.Column="1" Content="预览通知" Style="{StaticResource GhostButton}"
-                                    Padding="14,6" FontSize="12.5" Margin="0,0,14,0" VerticalAlignment="Center"
+                                    Padding="14,6" FontSize="{StaticResource Fs12_5}" Margin="0,0,14,0" VerticalAlignment="Center"
                                     Command="{Binding PreviewTrackToastCommand}"
                                     IsEnabled="{Binding TrackToastEnabled}" />
                             <CheckBox Grid.Column="2" Style="{StaticResource Check}" VerticalAlignment="Center"
@@ -1031,8 +1166,8 @@
                                            Style="{StaticResource Caption}" Margin="0,4,0,0" />
                             </StackPanel>
                             <Border Grid.Column="1" VerticalAlignment="Bottom"
-                                    Background="{DynamicResource AccentSoftBrush}" CornerRadius="8" Padding="10,4">
-                                <TextBlock Text="{Binding TrackToastPositionLabel}" FontSize="12" FontWeight="SemiBold"
+                                    Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R8}" Padding="10,4">
+                                <TextBlock Text="{Binding TrackToastPositionLabel}" FontSize="{StaticResource Fs12}" FontWeight="SemiBold"
                                            Foreground="{DynamicResource AccentBrush}" />
                             </Border>
                         </Grid>
@@ -1041,7 +1176,7 @@
                             <Border Width="360" Height="200" HorizontalAlignment="Center"
                                     Background="{DynamicResource BgBrush}"
                                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                                    CornerRadius="10" ClipToBounds="True">
+                                    CornerRadius="{StaticResource R10}" ClipToBounds="True">
                                 <Canvas x:Name="ToastScreenCanvas" Width="360" Height="200" Background="Transparent">
                                     <Canvas.Resources>
                                         <Style x:Key="ToastAnchorButton" TargetType="Button">
@@ -1099,6 +1234,17 @@
                                             Command="{Binding SelectToastPositionCommand}"
                                             CommandParameter="{x:Static storage:TrackToastPosition.BottomRight}" />
 
+                                    <!-- 单独模式下提示当前在编哪块屏。Canvas 只认 Left/Top，居中得套一层定宽容器 -->
+                                    <Grid Canvas.Left="0" Canvas.Top="82" Width="360">
+                                        <Border HorizontalAlignment="Center" Padding="10,5" CornerRadius="{StaticResource R8}"
+                                                MaxWidth="300" Background="{DynamicResource PanelAltBrush}"
+                                                IsHitTestVisible="False"
+                                                Visibility="{Binding IsToastPerMonitorEditing, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Text="{Binding ToastEditingTargetLabel}" FontSize="{StaticResource Fs12}"
+                                                       Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" />
+                                        </Border>
+                                    </Grid>
+
                                     <!-- 可拖动迷你通知条 -->
                                     <Border x:Name="ToastPreviewPill" Width="80" Height="26" CornerRadius="13"
                                             Background="{DynamicResource PanelAltBrush}"
@@ -1116,14 +1262,14 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <Border Width="14" Height="14" CornerRadius="7"
+                                            <Border Width="14" Height="14" CornerRadius="{StaticResource R7}"
                                                     Background="{DynamicResource AccentBrush}">
                                                 <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="8"
                                                            Foreground="{DynamicResource OnAccentBrush}"
                                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="5,0,0,0">
-                                                <Border Height="3.5" CornerRadius="1.5" Background="{DynamicResource TextBrush}" Opacity="0.85" />
+                                                <Border Height="3.5" CornerRadius="{StaticResource R1_5}" Background="{DynamicResource TextBrush}" Opacity="0.85" />
                                                 <Border Height="2.5" Width="28" HorizontalAlignment="Left" Margin="0,3,0,0"
                                                         CornerRadius="1" Background="{DynamicResource MutedBrush}" Opacity="0.65" />
                                             </StackPanel>
@@ -1132,6 +1278,10 @@
                                 </Canvas>
                             </Border>
                         </Border>
+
+                        <TextBlock Style="{StaticResource Caption}" Margin="2,8,0,0"
+                                   Text="桌面歌词占着主显示器底边，这块屏的通知会改从顶部弹出"
+                                   Visibility="{Binding IsToastHijackedByDesktopLyrics, Converter={StaticResource BoolToVisibility}}" />
 
                         <!-- 行为与显示屏幕（双列） -->
                         <Grid Margin="0,20,0,0">
@@ -1151,7 +1301,38 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="通知停留时长" FontSize="13" VerticalAlignment="Center" />
+                                            <TextBlock Text="显示方式" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                            <ComboBox Grid.Column="1" Style="{StaticResource Dropdown}" MinWidth="150"
+                                                      ItemsSource="{Binding TrackToastDisplayModes}"
+                                                      SelectedItem="{Binding SelectedTrackToastDisplayMode}"
+                                                      DisplayMemberPath="Label" />
+                                        </Grid>
+
+                                        <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                        <Grid Margin="0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="点击通知" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                            <ComboBox Grid.Column="1" Style="{StaticResource Dropdown}" MinWidth="150"
+                                                      ItemsSource="{Binding TrackToastClickActions}"
+                                                      SelectedItem="{Binding SelectedTrackToastClickAction}"
+                                                      DisplayMemberPath="Label" />
+                                        </Grid>
+
+                                        <TextBlock Text="打开播放器会切到你正在用的那个播放器"
+                                                   Style="{StaticResource Caption}" Margin="0,7,0,1" />
+
+                                        <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                        <Grid Margin="0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding TrackToastDurationLabel}" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                             <ComboBox Grid.Column="1" Style="{StaticResource Dropdown}" MinWidth="136"
                                                       ItemsSource="{Binding TrackToastDurations}"
                                                       SelectedItem="{Binding TrackToastDurationSeconds}"
@@ -1165,7 +1346,7 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="鼠标悬停行为" FontSize="13" VerticalAlignment="Center" />
+                                            <TextBlock Text="鼠标悬停行为" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                             <ComboBox Grid.Column="1" Style="{StaticResource Dropdown}" MinWidth="136"
                                                       ItemsSource="{Binding TrackToastHoverModes}"
                                                       SelectedItem="{Binding SelectedTrackToastHoverMode}"
@@ -1179,33 +1360,97 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="全屏时显示切歌通知" FontSize="13" VerticalAlignment="Center" />
+                                            <TextBlock Text="进度条样式" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                            <ComboBox Grid.Column="1" Style="{StaticResource Dropdown}" MinWidth="136"
+                                                      ItemsSource="{Binding TrackToastSeekStyles}"
+                                                      SelectedItem="{Binding SelectedTrackToastSeekStyle}"
+                                                      DisplayMemberPath="Label" />
+                                        </Grid>
+
+                                        <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                        <Grid Margin="0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="全屏时显示通知" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                             <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding TrackToastShowInFullscreen}" />
                                         </Grid>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
 
-                            <!-- 右列：显示屏幕（支持多选） -->
+                            <!-- 右列：显示屏幕（支持多选；可逐屏设位置） -->
                             <StackPanel Grid.Column="2">
                                 <TextBlock Text="显示屏幕" Style="{StaticResource SectionTitle}" Margin="2,0,0,10" />
                                 <Border Style="{StaticResource Card}" Padding="20,4">
-                                    <ItemsControl ItemsSource="{Binding ToastMonitors}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Grid Margin="0,11">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="{Binding Label}" FontSize="13" VerticalAlignment="Center"
-                                                               TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
-                                                    <CheckBox Grid.Column="1" Style="{StaticResource Check}"
-                                                              IsChecked="{Binding IsSelected}" />
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
+                                    <StackPanel>
+                                        <Grid Margin="0,11">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="每块屏幕用不同位置" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                            <CheckBox Grid.Column="1" Style="{StaticResource Check}"
+                                                      IsChecked="{Binding TrackToastPerMonitorPosition}" />
+                                        </Grid>
+
+                                        <Rectangle Height="1" Fill="{DynamicResource BorderBrush}"
+                                                   Visibility="{Binding TrackToastPerMonitorPosition, Converter={StaticResource BoolToVisibility}}" />
+
+                                        <TextBlock Text="点击屏幕名称切换当前调整的屏幕" Style="{StaticResource Caption}"
+                                                   Margin="0,9,0,0"
+                                                   Visibility="{Binding TrackToastPerMonitorPosition, Converter={StaticResource BoolToVisibility}}" />
+
+                                        <ItemsControl ItemsSource="{Binding ToastMonitors}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,9">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <!-- 位置预览正在编这块屏 -->
+                                                        <Ellipse Width="6" Height="6" Margin="0,0,8,0" VerticalAlignment="Center"
+                                                                 Fill="{DynamicResource AccentBrush}"
+                                                                 Visibility="{Binding IsEditing, Converter={StaticResource BoolToVisibility}}" />
+                                                        <Button Grid.Column="1" Padding="0" BorderThickness="0"
+                                                                HorizontalContentAlignment="Left" VerticalAlignment="Center"
+                                                                IsEnabled="{Binding DataContext.TrackToastPerMonitorPosition, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                Command="{Binding DataContext.SelectToastEditingMonitorCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                CommandParameter="{Binding}">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button">
+                                                                    <Setter Property="Cursor" Value="Arrow" />
+                                                                    <Setter Property="Background" Value="Transparent" />
+                                                                    <!-- 自定义 Template 后不再继承应用默认按钮样式，前景色得自己给，否则文字是系统黑 -->
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <Trigger Property="IsEnabled" Value="True">
+                                                                            <Setter Property="Cursor" Value="Hand" />
+                                                                        </Trigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                            <Button.Template>
+                                                                <ControlTemplate TargetType="Button">
+                                                                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                                                                        <ContentPresenter VerticalAlignment="Center" />
+                                                                    </Border>
+                                                                </ControlTemplate>
+                                                            </Button.Template>
+                                                            <TextBlock Text="{Binding Label}" FontSize="{StaticResource Fs13}"
+                                                                       TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
+                                                        </Button>
+                                                        <CheckBox Grid.Column="2" Style="{StaticResource Check}" VerticalAlignment="Center"
+                                                                  IsChecked="{Binding IsSelected}" />
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
                                 </Border>
                             </StackPanel>
                         </Grid>
@@ -1244,7 +1489,7 @@
                             <ItemsControl ItemsSource="{Binding PluginGroups}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border CornerRadius="10" Margin="0,0,0,4" Padding="0">
+                                        <Border CornerRadius="{StaticResource R10}" Margin="0,0,0,4" Padding="0">
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Setter Property="Background" Value="Transparent" />
@@ -1266,7 +1511,7 @@
                                                 </Grid.ColumnDefinitions>
 
                                                 <!-- 选中指示条 -->
-                                                <Border Grid.Column="0" Width="3" Height="22" CornerRadius="1.5"
+                                                <Border Grid.Column="0" Width="3" Height="22" CornerRadius="{StaticResource R1_5}"
                                                         VerticalAlignment="Center" Background="{DynamicResource AccentBrush}"
                                                         Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibility}}" />
 
@@ -1285,11 +1530,11 @@
                                                         </ControlTemplate>
                                                     </Button.Template>
                                                     <StackPanel VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold"
+                                                        <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
                                                                    Foreground="{DynamicResource TextBrush}"
                                                                    TextTrimming="CharacterEllipsis" />
                                                         <TextBlock Text="{Binding Version, StringFormat=v{0}}"
-                                                                   Style="{StaticResource Caption}" FontSize="11" Margin="0,1,0,0" />
+                                                                   Style="{StaticResource Caption}" FontSize="{StaticResource Fs11}" Margin="0,1,0,0" />
                                                     </StackPanel>
                                                 </Button>
 
@@ -1324,11 +1569,11 @@
 
                                     <StackPanel VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Name}" FontSize="18" FontWeight="SemiBold"
+                                            <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs18}" FontWeight="SemiBold"
                                                        VerticalAlignment="Center" />
-                                            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="6"
+                                            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}"
                                                     Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Version, StringFormat=v{0}}" FontSize="11.5"
+                                                <TextBlock Text="{Binding Version, StringFormat=v{0}}" FontSize="{StaticResource Fs11_5}"
                                                            Foreground="{DynamicResource AccentBrush}" />
                                             </Border>
                                         </StackPanel>
@@ -1339,12 +1584,12 @@
 
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Content="主页" Style="{StaticResource GhostButton}"
-                                                Padding="10,5" FontSize="12" Margin="0,0,8,0"
+                                                Padding="10,5" FontSize="{StaticResource Fs12}" Margin="0,0,8,0"
                                                 Visibility="{Binding HasHomepage, Converter={StaticResource BoolToVisibility}}"
                                                 Command="{Binding DataContext.OpenPluginHomepageCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding Homepage}" />
                                         <Button Content="扫码登录" Style="{StaticResource GhostButton}"
-                                                Padding="12,5" FontSize="12"
+                                                Padding="12,5" FontSize="{StaticResource Fs12}"
                                                 Visibility="{Binding HasLogin, Converter={StaticResource BoolToVisibility}}"
                                                 Command="{Binding DataContext.BeginQrLoginCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding Login}" />
@@ -1410,7 +1655,7 @@
 
                                                                 <!-- 开关行：左名 + 轻副说明，右开关 -->
                                                                 <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                                                    <TextBlock Text="{Binding Label}" FontSize="13" />
+                                                                    <TextBlock Text="{Binding Label}" FontSize="{StaticResource Fs13}" />
                                                                     <TextBlock Text="{Binding Description}"
                                                                                Style="{StaticResource Caption}"
                                                                                Margin="0,2,0,0" TextWrapping="Wrap"
@@ -1427,7 +1672,7 @@
                                                                         <ColumnDefinition Width="Auto" />
                                                                     </Grid.ColumnDefinitions>
 
-                                                                    <TextBlock Text="凭据已保存" FontSize="12.5" VerticalAlignment="Center"
+                                                                    <TextBlock Text="凭据已保存" FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center"
                                                                                Foreground="{DynamicResource MutedBrush}" Margin="6,0,0,0"
                                                                                Visibility="{Binding ShowsCredentialSummary, Converter={StaticResource BoolToVisibility}}" />
                                                                     <TextBox Grid.Column="0" Style="{StaticResource InputBox}"
@@ -1438,11 +1683,11 @@
                                                                                 Visibility="{Binding IsCredential, Converter={StaticResource BoolToVisibility}}">
                                                                         <Button Style="{StaticResource GhostButton}" Padding="9,5"
                                                                                 Command="{Binding ToggleCredentialCommand}" ToolTip="{Binding EyeHint}">
-                                                                            <TextBlock Text="&#xE7B3;" FontFamily="Segoe MDL2 Assets" FontSize="13" />
+                                                                            <TextBlock Text="&#xE7B3;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}" />
                                                                         </Button>
                                                                         <Button Style="{StaticResource GhostButton}" Padding="9,5" Margin="6,0,0,0"
                                                                                 Command="{Binding ClipboardActionCommand}" ToolTip="{Binding ClipboardHint}">
-                                                                            <TextBlock Text="&#xE8C8;" FontFamily="Segoe MDL2 Assets" FontSize="13" />
+                                                                            <TextBlock Text="&#xE8C8;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}" />
                                                                         </Button>
                                                                     </StackPanel>
                                                                 </Grid>
@@ -1458,11 +1703,11 @@
                                                                         Visibility="{Binding IsColor, Converter={StaticResource BoolToVisibility}}"
                                                                         ToolTip="选择颜色">
                                                                     <StackPanel Orientation="Horizontal">
-                                                                        <Border Width="24" Height="24" CornerRadius="6" BorderThickness="1"
+                                                                        <Border Width="24" Height="24" CornerRadius="{StaticResource R6}" BorderThickness="1"
                                                                                 BorderBrush="{DynamicResource BorderBrush}"
                                                                                 Background="{Binding Swatch}" />
                                                                         <TextBlock Text="{Binding Text}" VerticalAlignment="Center"
-                                                                                   Margin="8,0,4,0" FontSize="12" />
+                                                                                   Margin="8,0,4,0" FontSize="{StaticResource Fs12}" />
                                                                     </StackPanel>
                                                                 </Button>
 
@@ -1475,14 +1720,14 @@
                                                                             <DataTemplate>
                                                                                 <Border Background="{DynamicResource SurfaceBrush}"
                                                                                         BorderBrush="{DynamicResource BorderBrush}"
-                                                                                        BorderThickness="1" CornerRadius="8"
+                                                                                        BorderThickness="1" CornerRadius="{StaticResource R8}"
                                                                                         Padding="10,6" Margin="0,0,0,6">
                                                                                     <Grid>
                                                                                         <Grid.ColumnDefinitions>
                                                                                             <ColumnDefinition Width="*" />
                                                                                             <ColumnDefinition Width="Auto" />
                                                                                         </Grid.ColumnDefinitions>
-                                                                                        <TextBlock Text="{Binding}" FontSize="12"
+                                                                                        <TextBlock Text="{Binding}" FontSize="{StaticResource Fs12}"
                                                                                                    TextTrimming="CharacterEllipsis"
                                                                                                    ToolTip="{Binding}"
                                                                                                    VerticalAlignment="Center" />
@@ -1491,7 +1736,7 @@
                                                                                                 ToolTip="移除目录"
                                                                                                 Tag="{Binding}"
                                                                                                 Click="OnRemovePluginFolder">
-                                                                                            <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="9" />
+                                                                                            <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs9}" />
                                                                                         </Button>
                                                                                     </Grid>
                                                                                 </Border>
@@ -1500,8 +1745,12 @@
                                                                     </ItemsControl>
                                                                     <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
                                                                         <Button Content="添加目录" Style="{StaticResource GhostButton}"
-                                                                                Padding="12,5" FontSize="12"
+                                                                                Padding="12,5" FontSize="{StaticResource Fs12}"
                                                                                 Click="OnAddPluginFolder" />
+                                                                        <Button Content="探测目录" Style="{StaticResource GhostButton}"
+                                                                                Padding="12,5" FontSize="{StaticResource Fs12}" Margin="8,0,0,0"
+                                                                                Visibility="{Binding ShowsLyricProbe, Converter={StaticResource BoolToVisibility}}"
+                                                                                Click="OnProbeLyricFolders" />
                                                                         <TextBlock Text="未选择目录" Style="{StaticResource Caption}"
                                                                                    VerticalAlignment="Center" Margin="10,0,0,0"
                                                                                    Visibility="{Binding NoFolders, Converter={StaticResource BoolToVisibility}}" />
@@ -1532,12 +1781,12 @@
                                     <StackPanel Orientation="Horizontal"
                                                 Visibility="{Binding HasLegalLinks, Converter={StaticResource BoolToVisibility}}">
                                         <Button Content="使用协议" Style="{StaticResource GhostButton}"
-                                                Padding="10,4" FontSize="12" Margin="0,0,8,0"
+                                                Padding="10,4" FontSize="{StaticResource Fs12}" Margin="0,0,8,0"
                                                 Command="{Binding DataContext.OpenPluginTermsCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding}"
                                                 Visibility="{Binding HasTermsOfUse, Converter={StaticResource BoolToVisibility}}" />
                                         <Button Content="隐私政策" Style="{StaticResource GhostButton}"
-                                                Padding="10,4" FontSize="12"
+                                                Padding="10,4" FontSize="{StaticResource Fs12}"
                                                 Command="{Binding DataContext.OpenPluginPrivacyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding}"
                                                 Visibility="{Binding HasPrivacyPolicy, Converter={StaticResource BoolToVisibility}}" />
@@ -1565,7 +1814,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="启用全局快捷键" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="启用全局快捷键" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding HotkeysEnabled}" />
                             </Grid>
 
@@ -1593,16 +1842,16 @@
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
 
-                                                <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="13.5"
+                                                <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="{StaticResource Fs13_5}"
                                                            VerticalAlignment="Center" Margin="0,0,16,0" />
 
-                                                <Border Grid.Column="1" HorizontalAlignment="Right" Background="#28E0787D" CornerRadius="6"
+                                                <Border Grid.Column="1" HorizontalAlignment="Right" Background="#28E0787D" CornerRadius="{StaticResource R6}"
                                                         Padding="8,2" Margin="0,0,10,0" VerticalAlignment="Center"
                                                         Visibility="{Binding IsConflict, Converter={StaticResource BoolToVisibility}}">
-                                                    <TextBlock Text="已被占用" FontSize="11" Foreground="{DynamicResource DangerBrush}" />
+                                                    <TextBlock Text="已被占用" FontSize="{StaticResource Fs11}" Foreground="{DynamicResource DangerBrush}" />
                                                 </Border>
 
-                                                <Button Grid.Column="2" Padding="14,7" FontSize="12.5"
+                                                <Button Grid.Column="2" Padding="14,7" FontSize="{StaticResource Fs12_5}"
                                                         Content="{Binding ButtonText}"
                                                         Click="OnHotkeyRecordClick"
                                                         PreviewKeyDown="OnHotkeyPreviewKeyDown"
@@ -1620,7 +1869,7 @@
                                                 </Button>
 
                                                 <Button Grid.Column="3" Content="清除" Style="{StaticResource GhostButton}"
-                                                        Padding="10,7" FontSize="12" Margin="8,0,0,0"
+                                                        Padding="10,7" FontSize="{StaticResource Fs12}" Margin="8,0,0,0"
                                                         IsEnabled="{Binding HasGesture}"
                                                         Command="{Binding DataContext.ClearHotkeyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         CommandParameter="{Binding}" />
@@ -1664,9 +1913,9 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="存储总览" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="存储总览" FontSize="{StaticResource Fs14}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <Button Grid.Column="1" Content="刷新" Style="{StaticResource GhostButton}"
-                                        Padding="10,4" FontSize="12"
+                                        Padding="10,4" FontSize="{StaticResource Fs12}"
                                         Command="{Binding RefreshStorageCommand}" />
                             </Grid>
 
@@ -1704,7 +1953,7 @@
 
                                 <!-- 圆环中心总占用读数 -->
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding StorageTotalText}" FontSize="24" FontWeight="SemiBold"
+                                    <TextBlock Text="{Binding StorageTotalText}" FontSize="{StaticResource Fs24}" FontWeight="SemiBold"
                                                HorizontalAlignment="Center" />
                                     <TextBlock Text="总占用空间" Style="{StaticResource Caption}"
                                                HorizontalAlignment="Center" Margin="0,3,0,0" />
@@ -1728,17 +1977,17 @@
                                             </Grid.ColumnDefinitions>
                                             <Ellipse Width="8" Height="8" Fill="{Binding ColorBrush}"
                                                      VerticalAlignment="Center" Margin="0,0,7,0" />
-                                            <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12"
+                                            <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="{StaticResource Fs12}"
                                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="2" Text="{Binding PercentText}" Style="{StaticResource Caption}"
-                                                       FontSize="11.5" Margin="6,0,0,0" VerticalAlignment="Center" />
+                                                       FontSize="{StaticResource Fs11_5}" Margin="6,0,0,0" VerticalAlignment="Center" />
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
 
                             <Button Content="打开数据目录" Style="{StaticResource GhostButton}"
-                                    HorizontalAlignment="Stretch" Padding="0,7" FontSize="12.5"
+                                    HorizontalAlignment="Stretch" Padding="0,7" FontSize="{StaticResource Fs12_5}"
                                     Command="{Binding OpenDataFolderCommand}" />
                         </StackPanel>
                     </Border>
@@ -1753,15 +2002,15 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="&#xEA80;" FontFamily="Segoe MDL2 Assets" FontSize="12.5"
+                                        <TextBlock Text="&#xEA80;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12_5}"
                                                    Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                        <TextBlock Text="小贴士" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <TextBlock Text="小贴士" FontSize="{StaticResource Fs12_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <StackPanel x:Name="StorageTipDots" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Border x:Name="TipDot0" Width="14" Height="5" CornerRadius="2.5" Background="{DynamicResource AccentBrush}" />
-                                        <Border x:Name="TipDot1" Width="5" Height="5" CornerRadius="2.5" Margin="4,0,0,0" Background="{DynamicResource BorderBrush}" />
-                                        <Border x:Name="TipDot2" Width="5" Height="5" CornerRadius="2.5" Margin="4,0,0,0" Background="{DynamicResource BorderBrush}" />
-                                        <Border x:Name="TipDot3" Width="5" Height="5" CornerRadius="2.5" Margin="4,0,0,0" Background="{DynamicResource BorderBrush}" />
+                                        <Border x:Name="TipDot0" Width="14" Height="5" CornerRadius="{StaticResource R2_5}" Background="{DynamicResource AccentBrush}" />
+                                        <Border x:Name="TipDot1" Width="5" Height="5" CornerRadius="{StaticResource R2_5}" Margin="4,0,0,0" Background="{DynamicResource BorderBrush}" />
+                                        <Border x:Name="TipDot2" Width="5" Height="5" CornerRadius="{StaticResource R2_5}" Margin="4,0,0,0" Background="{DynamicResource BorderBrush}" />
+                                        <Border x:Name="TipDot3" Width="5" Height="5" CornerRadius="{StaticResource R2_5}" Margin="4,0,0,0" Background="{DynamicResource BorderBrush}" />
                                     </StackPanel>
                                 </Grid>
 
@@ -1796,16 +2045,16 @@
                                                              VerticalAlignment="Center" Margin="0,0,12,0" />
 
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                                                        <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="Medium" />
+                                                        <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs13_5}" FontWeight="Medium" />
                                                         <TextBlock Text="{Binding Description}" Style="{StaticResource Caption}"
                                                                    Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
 
-                                                    <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="13" FontWeight="SemiBold"
+                                                    <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="{StaticResource Fs13}" FontWeight="SemiBold"
                                                                VerticalAlignment="Center" Margin="0,0,12,0" />
 
                                                     <Button Grid.Column="3" Content="{Binding ActionLabel}" Style="{StaticResource GhostButton}"
-                                                            Padding="10,4" FontSize="12" VerticalAlignment="Center"
+                                                            Padding="10,4" FontSize="{StaticResource Fs12}" VerticalAlignment="Center"
                                                             Visibility="{Binding HasAction, Converter={StaticResource BoolToVisibility}}"
                                                             Command="{Binding DataContext.StorageCategoryActionCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                             CommandParameter="{Binding}" />
@@ -1822,13 +2071,13 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding StorageCleanableText}" FontSize="12.5" FontWeight="Medium" />
+                                        <TextBlock Text="{Binding StorageCleanableText}" FontSize="{StaticResource Fs12_5}" FontWeight="Medium" />
                                         <TextBlock Text="{Binding StorageActionNotice}" Style="{StaticResource Caption}"
                                                    Margin="0,2,0,0"
                                                    Visibility="{Binding HasStorageActionNotice, Converter={StaticResource BoolToVisibility}}" />
                                     </StackPanel>
                                     <Button Grid.Column="1" Content="清理全部可清理项" Style="{StaticResource PrimaryButton}"
-                                            Padding="14,6" FontSize="12.5"
+                                            Padding="14,6" FontSize="{StaticResource Fs12_5}"
                                             IsEnabled="{Binding HasCleanableStorage}"
                                             Command="{Binding CleanAllStorageCommand}" />
                                 </Grid>
@@ -1843,7 +2092,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="自动清理 3 天未使用的下载视频" FontSize="13" />
+                                    <TextBlock Text="自动清理 3 天未使用的下载视频" FontSize="{StaticResource Fs13}" />
                                     <TextBlock Text="仅清理未绑定场景的视频" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                 </StackPanel>
                                 <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding CleanUnusedVideos}" />
@@ -2066,9 +2315,9 @@
                         </Grid>
 
                         <!-- 品牌主副标题 -->
-                        <TextBlock Text="次元电台" FontSize="30" FontWeight="Bold"
+                        <TextBlock Text="次元电台" FontSize="{StaticResource Fs30}" FontWeight="Bold"
                                    HorizontalAlignment="Center" Margin="0,4,0,0" />
-                        <TextBlock Text="D I M E N S I O N A L   R A D I O" FontSize="11.5" FontWeight="SemiBold"
+                        <TextBlock Text="D I M E N S I O N A L   R A D I O" FontSize="{StaticResource Fs11_5}" FontWeight="SemiBold"
                                    Foreground="{DynamicResource AccentBrush}" Opacity="0.9"
                                    HorizontalAlignment="Center" Margin="0,6,0,0" />
 
@@ -2082,7 +2331,7 @@
                                             <Border x:Name="VersionPill" Background="{DynamicResource AccentSoftBrush}"
                                                     CornerRadius="11" Padding="11,4">
                                                 <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding AppVersionText}" FontSize="12" FontWeight="SemiBold"
+                                                    <TextBlock Text="{Binding AppVersionText}" FontSize="{StaticResource Fs12}" FontWeight="SemiBold"
                                                                Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
                                                     <Ellipse Width="7" Height="7" Fill="#FF4D4F" Margin="6,0,0,0" VerticalAlignment="Center"
                                                              Visibility="{Binding HasAvailableUpdate, Converter={StaticResource BoolToVisibility}}" />
@@ -2099,15 +2348,15 @@
                             </Button>
                             <TextBlock Text="·" Margin="12,0" VerticalAlignment="Center"
                                        Foreground="{DynamicResource MutedBrush}" />
-                            <TextBlock Text=".NET 10" FontSize="12" VerticalAlignment="Center"
+                            <TextBlock Text=".NET 10" FontSize="{StaticResource Fs12}" VerticalAlignment="Center"
                                        Foreground="{DynamicResource MutedBrush}" />
                             <TextBlock Text="·" Margin="12,0" VerticalAlignment="Center"
                                        Foreground="{DynamicResource MutedBrush}" />
-                            <TextBlock Text="{Binding LoadedPluginCountText}" FontSize="12" VerticalAlignment="Center"
+                            <TextBlock Text="{Binding LoadedPluginCountText}" FontSize="{StaticResource Fs12}" VerticalAlignment="Center"
                                        Foreground="{DynamicResource MutedBrush}" />
                             <TextBlock Text="·" Margin="12,0" VerticalAlignment="Center"
                                        Foreground="{DynamicResource MutedBrush}" />
-                            <TextBlock Text="Apache-2.0" FontSize="12" VerticalAlignment="Center"
+                            <TextBlock Text="Apache-2.0" FontSize="{StaticResource Fs12}" VerticalAlignment="Center"
                                        Foreground="{DynamicResource MutedBrush}" />
                         </StackPanel>
 
@@ -2127,7 +2376,7 @@
                             <Button Style="{StaticResource PrimaryButton}" Padding="18,9"
                                     Command="{Binding OpenSponsorCommand}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xEB51;" FontFamily="Segoe MDL2 Assets" FontSize="13"
+                                    <TextBlock Text="&#xEB51;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
                                                VerticalAlignment="Center" Margin="0,1,7,0" />
                                     <TextBlock Text="赞助我们" VerticalAlignment="Center" />
                                 </StackPanel>
@@ -2135,7 +2384,7 @@
                             <Button Style="{StaticResource GhostButton}" Padding="18,9" Margin="12,0,0,0"
                                     Command="{Binding CheckForUpdateCommand}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="13"
+                                    <TextBlock Text="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
                                                VerticalAlignment="Center" Margin="0,0,7,0"
                                                Foreground="{DynamicResource AccentBrush}" />
                                     <TextBlock Text="{Binding CheckUpdateButtonText}" VerticalAlignment="Center" />
@@ -2144,7 +2393,7 @@
                             <Button Style="{StaticResource GhostButton}" Padding="18,9" Margin="12,0,0,0"
                                     Command="{Binding OpenOnboardingCommand}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE82F;" FontFamily="Segoe MDL2 Assets" FontSize="13"
+                                    <TextBlock Text="&#xE82F;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
                                                VerticalAlignment="Center" Margin="0,0,7,0"
                                                Foreground="{DynamicResource AccentBrush}" />
                                     <TextBlock Text="欢迎引导" VerticalAlignment="Center" />
@@ -2159,7 +2408,7 @@
                                     <Setter Property="Background" Value="Transparent" />
                                     <Setter Property="BorderThickness" Value="0" />
                                     <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-                                    <Setter Property="FontSize" Value="12.5" />
+                                    <Setter Property="FontSize" Value="{StaticResource Fs12_5}" />
                                     <Setter Property="Padding" Value="4,2" />
                                     <Setter Property="Cursor" Value="Hand" />
                                     <Setter Property="Template">
@@ -2215,7 +2464,7 @@
                         <Border Style="{StaticResource Card}" Padding="20,24"
                                 Visibility="{Binding NoSearchResults, Converter={StaticResource BoolToVisibility}}">
                             <TextBlock Text="没有匹配的设置项" Style="{StaticResource Caption}"
-                                       HorizontalAlignment="Left" FontSize="13" />
+                                       HorizontalAlignment="Left" FontSize="{StaticResource Fs13}" />
                         </Border>
 
                         <Border Style="{StaticResource Card}" Padding="10,8"
@@ -2230,7 +2479,7 @@
                                                 Loaded="OnSearchItemLoaded">
                                             <Button.Template>
                                                 <ControlTemplate TargetType="Button">
-                                                    <Border x:Name="RowBg" Background="Transparent" CornerRadius="10"
+                                                    <Border x:Name="RowBg" Background="Transparent" CornerRadius="{StaticResource R10}"
                                                             Padding="14,11">
                                                         <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
                                                     </Border>
@@ -2251,11 +2500,11 @@
                                                 </Grid.ColumnDefinitions>
                                                 <StackPanel HorizontalAlignment="Left">
                                                     <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold"
+                                                        <TextBlock Text="{Binding Title}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
                                                                    VerticalAlignment="Center" />
-                                                        <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="6"
+                                                        <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}"
                                                                 Padding="7,1.5" Margin="10,0,0,0" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding Category}" FontSize="11"
+                                                            <TextBlock Text="{Binding Category}" FontSize="{StaticResource Fs11}"
                                                                        Foreground="{DynamicResource AccentBrush}" />
                                                         </Border>
                                                     </StackPanel>
@@ -2265,10 +2514,10 @@
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal"
                                                             HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,0,0,0">
-                                                    <TextBlock Text="前往" FontSize="11.5" Foreground="{DynamicResource MutedBrush}"
+                                                    <TextBlock Text="前往" FontSize="{StaticResource Fs11_5}" Foreground="{DynamicResource MutedBrush}"
                                                                VerticalAlignment="Center" Margin="0,0,5,0" />
                                                     <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets"
-                                                               FontSize="10.5" Foreground="{DynamicResource MutedBrush}"
+                                                               FontSize="{StaticResource Fs10_5}" Foreground="{DynamicResource MutedBrush}"
                                                                VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Grid>

@@ -947,14 +947,6 @@ public partial class QualityCompareWindow : Window
         }
     }
 
-    private void DisposePlayers()
-    {
-        _leftPlayer?.Dispose();
-        _leftPlayer = null;
-        _rightPlayer?.Dispose();
-        _rightPlayer = null;
-    }
-
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
         _timer.Stop();

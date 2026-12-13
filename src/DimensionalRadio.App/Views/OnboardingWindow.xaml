@@ -26,12 +26,12 @@
 
         <!-- 顶栏：左侧步骤标签 + 右侧关闭按钮 -->
         <Grid Grid.Row="0" Margin="28,0,12,0">
-            <TextBlock x:Name="StepCaption" Text="1 / 4 · 欢迎" FontSize="12"
+            <TextBlock x:Name="StepCaption" Text="1 / 4 · 欢迎" FontSize="{StaticResource Fs12}"
                        Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
             <Button HorizontalAlignment="Right" VerticalAlignment="Center"
                     Style="{StaticResource CloseCaptionButton}" Click="DeclineClicked"
                     shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}" />
             </Button>
         </Grid>
 
@@ -81,7 +81,7 @@
                             </Border.Effect>
 
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <Border Width="5" Height="18" CornerRadius="2.5" Background="#CCFFFFFF" VerticalAlignment="Center" Margin="2.8,0" RenderTransformOrigin="0.5,0.5">
+                                <Border Width="5" Height="18" CornerRadius="{StaticResource R2_5}" Background="#CCFFFFFF" VerticalAlignment="Center" Margin="2.8,0" RenderTransformOrigin="0.5,0.5">
                                     <Border.RenderTransform><ScaleTransform ScaleY="1" /></Border.RenderTransform>
                                     <Border.Triggers>
                                         <EventTrigger RoutedEvent="Loaded">
@@ -96,7 +96,7 @@
                                         </EventTrigger>
                                     </Border.Triggers>
                                 </Border>
-                                <Border Width="5" Height="32" CornerRadius="2.5" Background="#E6FFFFFF" VerticalAlignment="Center" Margin="2.8,0" RenderTransformOrigin="0.5,0.5">
+                                <Border Width="5" Height="32" CornerRadius="{StaticResource R2_5}" Background="#E6FFFFFF" VerticalAlignment="Center" Margin="2.8,0" RenderTransformOrigin="0.5,0.5">
                                     <Border.RenderTransform><ScaleTransform ScaleY="1" /></Border.RenderTransform>
                                     <Border.Triggers>
                                         <EventTrigger RoutedEvent="Loaded">
@@ -111,7 +111,7 @@
                                         </EventTrigger>
                                     </Border.Triggers>
                                 </Border>
-                                <Border Width="5" Height="42" CornerRadius="2.5" Background="#FFFFFF" VerticalAlignment="Center" Margin="2.8,0" RenderTransformOrigin="0.5,0.5">
+                                <Border Width="5" Height="42" CornerRadius="{StaticResource R2_5}" Background="#FFFFFF" VerticalAlignment="Center" Margin="2.8,0" RenderTransformOrigin="0.5,0.5">
                                     <Border.RenderTransform><ScaleTransform ScaleY="1" /></Border.RenderTransform>
                                     <Border.Triggers>
                                         <EventTrigger RoutedEvent="Loaded">
@@ -126,7 +126,7 @@
                                         </EventTrigger>
                                     </Border.Triggers>
                                 </Border>
-                                <Border Width="5" Height="28" CornerRadius="2.5" Background="#E6FFFFFF" VerticalAlignment="Center" Margin="2.8,0" RenderTransformOrigin="0.5,0.5">
+                                <Border Width="5" Height="28" CornerRadius="{StaticResource R2_5}" Background="#E6FFFFFF" VerticalAlignment="Center" Margin="2.8,0" RenderTransformOrigin="0.5,0.5">
                                     <Border.RenderTransform><ScaleTransform ScaleY="1" /></Border.RenderTransform>
                                     <Border.Triggers>
                                         <EventTrigger RoutedEvent="Loaded">
@@ -141,7 +141,7 @@
                                         </EventTrigger>
                                     </Border.Triggers>
                                 </Border>
-                                <Border Width="5" Height="16" CornerRadius="2.5" Background="#CCFFFFFF" VerticalAlignment="Center" Margin="2.8,0" RenderTransformOrigin="0.5,0.5">
+                                <Border Width="5" Height="16" CornerRadius="{StaticResource R2_5}" Background="#CCFFFFFF" VerticalAlignment="Center" Margin="2.8,0" RenderTransformOrigin="0.5,0.5">
                                     <Border.RenderTransform><ScaleTransform ScaleY="1" /></Border.RenderTransform>
                                     <Border.Triggers>
                                         <EventTrigger RoutedEvent="Loaded">
@@ -160,9 +160,9 @@
                         </Border>
                     </Grid>
 
-                    <TextBlock Text="欢迎使用次元电台" FontSize="26" FontWeight="SemiBold"
+                    <TextBlock Text="欢迎使用次元电台" FontSize="{StaticResource Fs26}" FontWeight="SemiBold"
                                HorizontalAlignment="Center" />
-                    <TextBlock Text="DIMENSIONAL RADIO" FontSize="11.5" FontWeight="SemiBold"
+                    <TextBlock Text="DIMENSIONAL RADIO" FontSize="{StaticResource Fs11_5}" FontWeight="SemiBold"
                                Foreground="{DynamicResource AccentBrush}" Opacity="0.85"
                                HorizontalAlignment="Center" Margin="0,4,0,22" />
 
@@ -170,9 +170,9 @@
                     <UniformGrid Columns="3" Margin="0,0,0,4">
                         <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,6,0">
                             <StackPanel>
-                                <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="18"
+                                <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs18}"
                                            Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
-                                <TextBlock Text="随曲切换动态壁纸" FontSize="13.5" FontWeight="SemiBold" />
+                                <TextBlock Text="随曲切换动态壁纸" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
                                 <TextBlock Text="读取系统播放状态，自动匹配对应作品与视频场景" Style="{StaticResource Caption}"
                                            TextWrapping="Wrap" Margin="0,4,0,0" />
                             </StackPanel>
@@ -180,9 +180,9 @@
 
                         <Border Style="{StaticResource Card}" Padding="16,14" Margin="3,0,3,0">
                             <StackPanel>
-                                <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="18"
+                                <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs18}"
                                            Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
-                                <TextBlock Text="桌面歌词与挂件" FontSize="13.5" FontWeight="SemiBold" />
+                                <TextBlock Text="桌面歌词与挂件" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
                                 <TextBlock Text="支持多源逐字歌词、切歌通知、媒体卡片、天气与监控" Style="{StaticResource Caption}"
                                            TextWrapping="Wrap" Margin="0,4,0,0" />
                             </StackPanel>
@@ -190,9 +190,9 @@
 
                         <Border Style="{StaticResource Card}" Padding="16,14" Margin="6,0,0,0">
                             <StackPanel>
-                                <TextBlock Text="&#xEA86;" FontFamily="Segoe MDL2 Assets" FontSize="18"
+                                <TextBlock Text="&#xEA86;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs18}"
                                            Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
-                                <TextBlock Text="本地运行 · 按需扩展" FontSize="13.5" FontWeight="SemiBold" />
+                                <TextBlock Text="本地运行 · 按需扩展" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
                                 <TextBlock Text="数据仅存于本机，所有联网能力由你按需安装插件开启" Style="{StaticResource Caption}"
                                            TextWrapping="Wrap" Margin="0,4,0,0" />
                             </StackPanel>
@@ -212,7 +212,7 @@
                 </Grid.RowDefinitions>
 
                 <StackPanel Grid.Row="0" Margin="0,0,0,14">
-                    <TextBlock Text="隐私政策" FontSize="22" FontWeight="SemiBold" />
+                    <TextBlock Text="隐私政策" FontSize="{StaticResource Fs22}" FontWeight="SemiBold" />
                     <TextBlock Text="继续使用前，请阅读次元电台本体的本地存储与联网说明" Style="{StaticResource Caption}"
                                Margin="0,4,0,0" />
                 </StackPanel>
@@ -233,8 +233,8 @@
                 </Grid.RowDefinitions>
 
                 <StackPanel Grid.Row="0" Margin="0,0,0,14">
-                    <TextBlock Text="基础偏好设置" FontSize="22" FontWeight="SemiBold" />
-                    <TextBlock Text="进入主界面后可随时在「设置」与「插件中心」调整" Style="{StaticResource Caption}"
+                    <TextBlock Text="基础偏好设置" FontSize="{StaticResource Fs22}" FontWeight="SemiBold" />
+                    <TextBlock Text="进入主界面后可随时在「设置」与「扩展中心」调整" Style="{StaticResource Caption}"
                                Margin="0,4,0,0" />
                 </StackPanel>
 
@@ -249,13 +249,13 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                    <TextBlock Text="仓库线路" FontSize="13.5" FontWeight="SemiBold" />
+                                    <TextBlock Text="仓库线路" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
                                     <TextBlock x:Name="MirrorStatusText" Text="正在测速仓库线路…"
                                                Style="{StaticResource Caption}" Margin="0,2,0,0"
                                                TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <Button x:Name="RetestMirrorButton" Grid.Column="1" Content="测速"
-                                        Style="{StaticResource GhostButton}" Padding="10,5" FontSize="12"
+                                        Style="{StaticResource GhostButton}" Padding="10,5" FontSize="{StaticResource Fs12}"
                                         Margin="0,0,8,0" VerticalAlignment="Center"
                                         Click="RetestMirrorClicked" />
                                 <ComboBox x:Name="MirrorCombo" Grid.Column="2" Style="{StaticResource Dropdown}"
@@ -273,7 +273,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="视频壁纸下载路径" FontSize="13.5" FontWeight="SemiBold" />
+                                    <TextBlock Text="视频壁纸下载路径" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
                                     <TextBlock Text="留空默认数据目录" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                 </StackPanel>
                                 <TextBox x:Name="DownloadDirectoryBox" Grid.Column="1" Style="{StaticResource InputBox}"
@@ -291,7 +291,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="外观配色" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="外观配色" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <RadioButton x:Name="DarkSchemeRadio" Content="深色" GroupName="OnboardingScheme"
                                                  Margin="0,0,14,0" Foreground="{DynamicResource TextBrush}"
@@ -310,7 +310,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="忽略浏览器媒体" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="忽略浏览器媒体" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <CheckBox x:Name="IgnoreBrowserCheck" Grid.Column="1" Style="{StaticResource Check}" VerticalAlignment="Center" />
                             </Grid>
 
@@ -322,7 +322,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="切歌通知" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="通知" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <CheckBox x:Name="TrackToastCheck" Grid.Column="1" Style="{StaticResource Check}" VerticalAlignment="Center" />
                             </Grid>
 
@@ -335,7 +335,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="RTX 视频超分（VSR）" FontSize="13.5" FontWeight="SemiBold" />
+                                    <TextBlock Text="RTX 视频超分（VSR）" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
                                     <TextBlock Text="需 RTX 显卡与驱动 VSR" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                 </StackPanel>
                                 <CheckBox x:Name="VsrCheck" Grid.Column="1" Style="{StaticResource Check}" VerticalAlignment="Center" />
@@ -350,7 +350,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="发送匿名使用统计" FontSize="13.5" FontWeight="SemiBold" />
+                                    <TextBlock Text="发送匿名使用统计" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
                                     <TextBlock Text="仅上报软件版本与系统语言" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                 </StackPanel>
                                 <CheckBox x:Name="TelemetryCheck" Grid.Column="1" Style="{StaticResource Check}" VerticalAlignment="Center" />
@@ -371,13 +371,13 @@
                 </Grid.RowDefinitions>
 
                 <StackPanel Grid.Row="0" Margin="0,0,0,14">
-                    <TextBlock Text="快速上手" FontSize="22" FontWeight="SemiBold" />
+                    <TextBlock Text="快速上手" FontSize="{StaticResource Fs22}" FontWeight="SemiBold" />
                     <TextBlock Text="四步完成核心配置，其余功能按需开启即可" Style="{StaticResource Caption}"
                                Margin="0,4,0,0" />
                 </StackPanel>
 
                 <UniformGrid Grid.Row="1" Columns="2" Rows="2">
-                    <!-- 01 插件中心 -->
+                    <!-- 01 扩展中心 -->
                     <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,7,7">
                         <Grid>
                             <Grid.RowDefinitions>
@@ -385,8 +385,8 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            <!-- 微缩示意图：插件中心卡片墙 -->
-                            <Border Grid.Row="0" Height="46" CornerRadius="8" Background="{DynamicResource BgBrush}"
+                            <!-- 微缩示意图：扩展中心卡片墙 -->
+                            <Border Grid.Row="0" Height="46" CornerRadius="{StaticResource R8}" Background="{DynamicResource BgBrush}"
                                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="8,6" Margin="0,0,0,10">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -394,33 +394,33 @@
                                         <ColumnDefinition Width="6" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <Border Grid.Column="0" CornerRadius="5" Background="{DynamicResource PanelBrush}" Padding="6,4">
+                                    <Border Grid.Column="0" CornerRadius="{StaticResource R5}" Background="{DynamicResource PanelBrush}" Padding="6,4">
                                         <DockPanel>
-                                            <Border DockPanel.Dock="Right" Width="28" Height="12" CornerRadius="6"
+                                            <Border DockPanel.Dock="Right" Width="28" Height="12" CornerRadius="{StaticResource R6}"
                                                     Background="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
                                             <StackPanel VerticalAlignment="Center">
-                                                <Border Width="42" Height="5" CornerRadius="2.5" Background="{DynamicResource TextBrush}" Opacity="0.7" HorizontalAlignment="Left" />
-                                                <Border Width="58" Height="4" CornerRadius="2" Background="{DynamicResource MutedBrush}" Opacity="0.45" HorizontalAlignment="Left" Margin="0,4,0,0" />
+                                                <Border Width="42" Height="5" CornerRadius="{StaticResource R2_5}" Background="{DynamicResource TextBrush}" Opacity="0.7" HorizontalAlignment="Left" />
+                                                <Border Width="58" Height="4" CornerRadius="{StaticResource R2}" Background="{DynamicResource MutedBrush}" Opacity="0.45" HorizontalAlignment="Left" Margin="0,4,0,0" />
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
-                                    <Border Grid.Column="2" CornerRadius="5" Background="{DynamicResource PanelBrush}" Padding="6,4">
+                                    <Border Grid.Column="2" CornerRadius="{StaticResource R5}" Background="{DynamicResource PanelBrush}" Padding="6,4">
                                         <DockPanel>
-                                            <Border DockPanel.Dock="Right" Width="28" Height="12" CornerRadius="6"
+                                            <Border DockPanel.Dock="Right" Width="28" Height="12" CornerRadius="{StaticResource R6}"
                                                     Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Center" />
                                             <StackPanel VerticalAlignment="Center">
-                                                <Border Width="38" Height="5" CornerRadius="2.5" Background="{DynamicResource TextBrush}" Opacity="0.7" HorizontalAlignment="Left" />
-                                                <Border Width="52" Height="4" CornerRadius="2" Background="{DynamicResource MutedBrush}" Opacity="0.45" HorizontalAlignment="Left" Margin="0,4,0,0" />
+                                                <Border Width="38" Height="5" CornerRadius="{StaticResource R2_5}" Background="{DynamicResource TextBrush}" Opacity="0.7" HorizontalAlignment="Left" />
+                                                <Border Width="52" Height="4" CornerRadius="{StaticResource R2}" Background="{DynamicResource MutedBrush}" Opacity="0.45" HorizontalAlignment="Left" Margin="0,4,0,0" />
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
                                 </Grid>
                             </Border>
                             <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,5">
-                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="6" Padding="7,2" Margin="0,0,8,0">
-                                    <TextBlock Text="01" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}" Padding="7,2" Margin="0,0,8,0">
+                                    <TextBlock Text="01" FontSize="{StaticResource Fs11}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                                 </Border>
-                                <TextBlock Text="在「插件中心」按需装功能" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="在「扩展中心」按需装功能" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
                             <TextBlock Grid.Row="2" Text="安装 libmpv（视频壁纸引擎）、在线歌词、哔哩哔哩视频源，以及歌词面板、媒体卡片、动态天气等桌面挂件。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
@@ -436,7 +436,7 @@
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
                             <!-- 微缩示意图：场景库双栏 -->
-                            <Border Grid.Row="0" Height="46" CornerRadius="8" Background="{DynamicResource BgBrush}"
+                            <Border Grid.Row="0" Height="46" CornerRadius="{StaticResource R8}" Background="{DynamicResource BgBrush}"
                                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="8,6" Margin="0,0,0,10">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -448,22 +448,22 @@
                                         <Border Height="11" CornerRadius="4" Background="{DynamicResource AccentSoftBrush}" Margin="0,0,0,4" />
                                         <Border Height="11" CornerRadius="4" Background="{DynamicResource PanelBrush}" />
                                     </StackPanel>
-                                    <Border Grid.Column="2" CornerRadius="5" Background="{DynamicResource PanelBrush}" Padding="8,5">
+                                    <Border Grid.Column="2" CornerRadius="{StaticResource R5}" Background="{DynamicResource PanelBrush}" Padding="8,5">
                                         <DockPanel>
                                             <Border DockPanel.Dock="Left" Width="26" Height="20" CornerRadius="4" Background="{DynamicResource AccentBrush}" Opacity="0.65" />
                                             <StackPanel VerticalAlignment="Center" Margin="8,0,0,0">
-                                                <Border Width="64" Height="5" CornerRadius="2.5" Background="{DynamicResource TextBrush}" Opacity="0.7" HorizontalAlignment="Left" />
-                                                <Border Width="92" Height="4" CornerRadius="2" Background="{DynamicResource MutedBrush}" Opacity="0.45" HorizontalAlignment="Left" Margin="0,4,0,0" />
+                                                <Border Width="64" Height="5" CornerRadius="{StaticResource R2_5}" Background="{DynamicResource TextBrush}" Opacity="0.7" HorizontalAlignment="Left" />
+                                                <Border Width="92" Height="4" CornerRadius="{StaticResource R2}" Background="{DynamicResource MutedBrush}" Opacity="0.45" HorizontalAlignment="Left" Margin="0,4,0,0" />
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
                                 </Grid>
                             </Border>
                             <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,5">
-                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="6" Padding="7,2" Margin="0,0,8,0">
-                                    <TextBlock Text="02" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}" Padding="7,2" Margin="0,0,8,0">
+                                    <TextBlock Text="02" FontSize="{StaticResource Fs11}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                                 </Border>
-                                <TextBlock Text="在「场景库」配置视频壁纸" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="在「场景库」配置视频壁纸" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
                             <TextBlock Grid.Row="2" Text="新建或选中作品，添加场景并选择本地视频（也可把视频直接拖进主窗口设为当前歌曲的壁纸），切歌命中时自动切换。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
@@ -479,22 +479,22 @@
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
                             <!-- 微缩示意图：正在播放封面与绑定 -->
-                            <Border Grid.Row="0" Height="46" CornerRadius="8" Background="{DynamicResource BgBrush}"
+                            <Border Grid.Row="0" Height="46" CornerRadius="{StaticResource R8}" Background="{DynamicResource BgBrush}"
                                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="8,6" Margin="0,0,0,10">
                                 <DockPanel VerticalAlignment="Center">
-                                    <Border DockPanel.Dock="Left" Width="28" Height="28" CornerRadius="6" Background="{DynamicResource AccentBrush}" Opacity="0.75" />
+                                    <Border DockPanel.Dock="Left" Width="28" Height="28" CornerRadius="{StaticResource R6}" Background="{DynamicResource AccentBrush}" Opacity="0.75" />
                                     <Border DockPanel.Dock="Right" Width="46" Height="18" CornerRadius="9" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Center" />
                                     <StackPanel VerticalAlignment="Center" Margin="10,0">
                                         <Border Width="76" Height="5.5" CornerRadius="2.75" Background="{DynamicResource TextBrush}" Opacity="0.75" HorizontalAlignment="Left" />
-                                        <Border Width="48" Height="4" CornerRadius="2" Background="{DynamicResource MutedBrush}" Opacity="0.45" HorizontalAlignment="Left" Margin="0,5,0,0" />
+                                        <Border Width="48" Height="4" CornerRadius="{StaticResource R2}" Background="{DynamicResource MutedBrush}" Opacity="0.45" HorizontalAlignment="Left" Margin="0,5,0,0" />
                                     </StackPanel>
                                 </DockPanel>
                             </Border>
                             <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,5">
-                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="6" Padding="7,2" Margin="0,0,8,0">
-                                    <TextBlock Text="03" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}" Padding="7,2" Margin="0,0,8,0">
+                                    <TextBlock Text="03" FontSize="{StaticResource Fs11}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                                 </Border>
-                                <TextBlock Text="在「正在播放」关联曲目" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="在「正在播放」关联曲目" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
                             <TextBlock Grid.Row="2" Text="用任意播放器放歌，在「正在播放」查看当前识别与歌词来源；未命中时可直接绑定到指定作品，或导入本地字幕。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
@@ -510,22 +510,22 @@
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
                             <!-- 微缩示意图：壁纸胶囊 + 桌面挂件 -->
-                            <Border Grid.Row="0" Height="46" CornerRadius="8" Background="{DynamicResource BgBrush}"
+                            <Border Grid.Row="0" Height="46" CornerRadius="{StaticResource R8}" Background="{DynamicResource BgBrush}"
                                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="8,5" Margin="0,0,0,10">
                                 <Grid>
                                     <Border Width="40" Height="6" CornerRadius="3" Background="{DynamicResource AccentBrush}"
                                             HorizontalAlignment="Center" VerticalAlignment="Top" Opacity="0.85" />
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2">
-                                        <Border Width="54" Height="18" CornerRadius="6" Background="{DynamicResource PanelBrush}" Margin="0,0,8,0" />
-                                        <Border Width="72" Height="18" CornerRadius="6" Background="{DynamicResource PanelBrush}" />
+                                        <Border Width="54" Height="18" CornerRadius="{StaticResource R6}" Background="{DynamicResource PanelBrush}" Margin="0,0,8,0" />
+                                        <Border Width="72" Height="18" CornerRadius="{StaticResource R6}" Background="{DynamicResource PanelBrush}" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
                             <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,5">
-                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="6" Padding="7,2" Margin="0,0,8,0">
-                                    <TextBlock Text="04" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}" Padding="7,2" Margin="0,0,8,0">
+                                    <TextBlock Text="04" FontSize="{StaticResource Fs11}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                                 </Border>
-                                <TextBlock Text="「设置 → 插件」与壁纸进度" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="「设置 → 插件」与壁纸进度" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
                             <TextBlock Grid.Row="2" Text="桌面挂件统一在「设置 → 插件」调节配色、穿透与固定桌面；播放视频壁纸时，悬停屏幕边缘胶囊条可微调画面进度。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />

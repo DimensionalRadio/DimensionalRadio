@@ -41,6 +41,57 @@ public static class SongTitleNormalizer
         return ChineseText.ToSimplified(Compact(primary));
     }
 
+    /// <summary>
+    /// 拿去搜索的标题：末尾所有括号后缀一律剥掉，只留主干。
+    /// 和 Key 的区别是这里保留空格和标点——搜索接口吃的是人话，不是紧凑键；
+    /// 带译名和 Live 标注的长标题直接丢给接口，一条都搜不出来。
+    /// </summary>
+    public static string SearchTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return string.Empty;
+
+        var text = StripTrailingFeaturing(ToHalfWidth(title).Trim());
+
+        while (text.Length > 0)
+        {
+            var match = TrailingBracketSuffix.Match(text);
+            if (!match.Success) break;
+
+            var prefix = text[..match.Index].TrimEnd();
+            if (prefix.Length == 0) break;
+
+            text = StripTrailingFeaturing(prefix);
+        }
+
+        return text.Length == 0 ? title.Trim() : text;
+    }
+
+    /// <summary>封面比对专用的完整键：主干 + 版本标注。
+    ///
+    /// 和 Key 的差别在这里：Key 碰到版本括号就停手，把前头的译名括号留在键里；
+    /// 这个函数会一路剥到底，非版本的括号全丢掉，版本括号的内容挪到键尾。
+    /// 结果是「灼け落ちない翼 (How-Low-Hello Ver.)」和「灼け落ちない翼」拿到两个不同的键，
+    /// 搜封面时不会互相顶掉。
+    /// </summary>
+    public static string VersionKey(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return string.Empty;
+
+        var (stem, version) = SplitVersion(title);
+        return ChineseText.ToSimplified(Compact(stem) + Compact(version));
+    }
+
+    /// <summary>
+    /// 只要主干，版本标注一并丢掉。
+    /// QQ 音乐的版本曲常常把版本写进专辑名，歌名只留主干，拿这个去和候选的歌名对齐。
+    /// </summary>
+    public static string StemKey(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return string.Empty;
+
+        return ChineseText.ToSimplified(Compact(SplitVersion(title).Stem));
+    }
+
     /// <summary>启动时调一次，把繁简词典读进内存。</summary>
     public static void WarmUp() => ChineseText.WarmUp();
 
@@ -50,6 +101,10 @@ public static class SongTitleNormalizer
         if (string.IsNullOrWhiteSpace(artist)) return [];
 
         var text = ToHalfWidth(artist);
+        // Apple Music SMTC 的歌手字段会附带 "歌手 — 专辑" 尾巴，先截掉专辑部分避免污染歌手匹配键。
+        var emDash = text.IndexOf(" — ", StringComparison.Ordinal);
+        if (emDash > 0) text = text[..emDash];
+
         var parts = new List<string>();
         var start = 0;
 
@@ -149,6 +204,35 @@ public static class SongTitleNormalizer
     {
         var match = TrailingFeaturing.Match(text);
         return match.Success ? text[..match.Index].TrimEnd() : text;
+    }
+
+    /// <summary>
+    /// 把标题拆成主干和版本标注。末尾括号一层层剥，版本括号的内容收进 version，其余括号直接扔。
+    /// </summary>
+    private static (string Stem, string Version) SplitVersion(string text)
+    {
+        var current = StripTrailingFeaturing(ToHalfWidth(text).Trim());
+        List<string>? versions = null;
+
+        while (current.Length > 0)
+        {
+            var match = TrailingBracketSuffix.Match(current);
+            if (!match.Success) break;
+
+            var prefix = current[..match.Index].TrimEnd();
+            if (prefix.Length == 0) break;
+
+            var inner = match.Groups["inner"].Value.Trim();
+            if (!BracketFeaturing.IsMatch(inner) && VersionWord.IsMatch(inner))
+            {
+                versions ??= [];
+                versions.Insert(0, inner);
+            }
+
+            current = StripTrailingFeaturing(prefix);
+        }
+
+        return (current, versions is null ? string.Empty : string.Join(' ', versions));
     }
 
     // 末尾括号片段：支持 () / （） / [] / 【】，匹配非嵌套括号。

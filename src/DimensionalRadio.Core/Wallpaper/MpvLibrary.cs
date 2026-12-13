@@ -1,7 +1,7 @@
 namespace DimensionalRadio.Core.Wallpaper;
 
 /// <summary>
-/// libmpv DLL 在哪。它是运行时插件，插件中心装到数据根下的 mpv 目录；
+/// libmpv DLL 在哪。它是运行时插件，扩展中心装到数据根下的 mpv 目录；
 /// 开发时没装运行时，就退回程序目录自带的那份。
 /// </summary>
 public static class MpvLibrary
