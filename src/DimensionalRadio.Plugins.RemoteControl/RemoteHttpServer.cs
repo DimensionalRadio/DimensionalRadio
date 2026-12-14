@@ -30,6 +30,7 @@ internal sealed class RemoteHttpServer : IDisposable
     private readonly ConcurrentDictionary<Guid, TcpClient> _wsClients = new();
     private readonly ConcurrentDictionary<string, AuthFailureState> _authFailures = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly SemaphoreSlim _connectionLimit = new(32, 32);
 
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
@@ -97,6 +98,7 @@ internal sealed class RemoteHttpServer : IDisposable
     {
         Stop();
         _sendLock.Dispose();
+        _connectionLimit.Dispose();
     }
 
     private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)
@@ -107,6 +109,11 @@ internal sealed class RemoteHttpServer : IDisposable
             try
             {
                 client = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+                if (!_connectionLimit.Wait(0))
+                {
+                    client.Close();
+                    continue;
+                }
                 _ = Task.Run(() => HandleClientAsync(client, ct), ct);
             }
             catch (OperationCanceledException) { break; }
@@ -124,7 +131,9 @@ internal sealed class RemoteHttpServer : IDisposable
         {
             client.NoDelay = true;
             var stream = client.GetStream();
-            var (method, rawTarget, headers, body) = await ReadHttpRequestAsync(stream, ct).ConfigureAwait(false);
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            readCts.CancelAfter(TimeSpan.FromSeconds(5));
+            var (method, rawTarget, headers, body) = await ReadHttpRequestAsync(stream, readCts.Token).ConfigureAwait(false);
             if (method.Length == 0) { client.Close(); return; }
 
             var (path, queryToken) = SplitPathAndToken(rawTarget);
@@ -213,6 +222,10 @@ internal sealed class RemoteHttpServer : IDisposable
         catch
         {
             try { client.Close(); } catch { }
+        }
+        finally
+        {
+            try { _connectionLimit.Release(); } catch { }
         }
     }
 

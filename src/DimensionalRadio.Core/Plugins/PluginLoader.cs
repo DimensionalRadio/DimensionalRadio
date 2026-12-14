@@ -35,6 +35,7 @@ public static class PluginLoader
 
     /// <summary>已经挂过依赖解析的目录，避免反复订阅。</summary>
     private static readonly HashSet<string> Probed = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, (IReadOnlyDictionary<string, string> Trusted, bool SkipVerification)> ProbePolicies = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// 插件跑在可回收的加载上下文里，这样卸载/更新前能先把它整个卸掉、放开文件句柄。
@@ -58,6 +59,7 @@ public static class PluginLoader
         _context.Unload();
         _context = null;
         Probed.Clear();
+        ProbePolicies.Clear();
 
         // 可回收上下文要等 GC 才真正释放文件句柄，收两轮把存活对象和终结队列都排干净。
         GC.Collect();
@@ -73,7 +75,7 @@ public static class PluginLoader
         if (!Directory.Exists(directory)) return new PluginLoadResult([], []);
 
         directory = Path.GetFullPath(directory);
-        EnsureDependencyProbe(directory);
+        EnsureDependencyProbe(directory, trusted, skipVerification);
 
         var plugins = new List<IRadioPlugin>();
         var rejected = new List<RejectedPlugin>();
@@ -220,8 +222,9 @@ public static class PluginLoader
     /// 依赖的 MD5 照样在 LoadAll 里按 trust 表核验 —— 这里说的"不校验"是指不核契约：
     /// 第三方库身上没有插件契约声明，加载进上下文供解析用就行。
     /// </summary>
-    private static void EnsureDependencyProbe(string directory)
+    private static void EnsureDependencyProbe(string directory, IReadOnlyDictionary<string, string> trusted, bool skipVerification)
     {
+        ProbePolicies[directory] = (trusted, skipVerification);
         if (!Probed.Add(directory)) return;
 
         Context.Resolving += (context, name) =>
@@ -230,9 +233,28 @@ public static class PluginLoader
             if (string.Equals(name.Name, ContractAssemblyName, StringComparison.OrdinalIgnoreCase))
                 return typeof(IRadioPlugin).Assembly;
 
-            var candidate = Path.Combine(directory, name.Name + ".dll");
+            if (string.IsNullOrWhiteSpace(name.Name)) return null;
 
-            if (!File.Exists(candidate)) return null;
+            var depFileName = name.Name + ".dll";
+            var candidate = Path.GetFullPath(Path.Combine(directory, depFileName));
+            if (!AppPaths.IsInside(directory, candidate) || !File.Exists(candidate)) return null;
+
+            if (ProbePolicies.TryGetValue(directory, out var policy) && !policy.SkipVerification)
+            {
+                if (!policy.Trusted.TryGetValue(depFileName, out var expected))
+                {
+                    RadioLog.Warn($"[插件依赖] {depFileName} 未在信任清单登记，拒绝加载");
+                    return null;
+                }
+
+                using var hashStream = File.OpenRead(candidate);
+                var actual = Convert.ToHexString(MD5.HashData(hashStream)).ToLowerInvariant();
+                if (!string.Equals(actual, expected.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    RadioLog.Warn($"[插件依赖] {depFileName} 的 MD5 和仓库登记的对不上（登记 {expected}，实际 {actual}），拒绝加载");
+                    return null;
+                }
+            }
 
             using var stream = File.OpenRead(candidate);
             return context.LoadFromStream(stream);

@@ -307,14 +307,17 @@ public static class AppUpdateChecker
                     }
                 }
 
-                if (expected is not null)
+                if (string.IsNullOrWhiteSpace(expected))
                 {
-                    var actual = await ComputeFileSha256Async(tempPath, cancellationToken);
-                    if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (File.Exists(tempPath)) File.Delete(tempPath);
-                        throw new InvalidDataException($"安装包 SHA-256 校验未通过，已拦截（期望 {expected[..12]}…，实际 {actual[..12]}…）");
-                    }
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                    throw new InvalidDataException("无法获取安装包 SHA-256 校验值，已取消安装");
+                }
+
+                var actual = await ComputeFileSha256Async(tempPath, cancellationToken);
+                if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                    throw new InvalidDataException($"安装包 SHA-256 校验未通过，已拦截（期望 {expected[..12]}…，实际 {actual[..12]}…）");
                 }
 
                 File.Move(tempPath, targetPath, overwrite: true);

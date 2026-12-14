@@ -40,12 +40,11 @@ public static class PluginIndexCache
 
             var content = File.ReadAllText(FilePath);
 
-            // 旧版本是明文 JSON：读到就顺手转成混淆格式，之后只认新格式。
+            // 只认带校验头的混淆格式；旧明文或损坏文件直接回退为空，由宿主从仓库重新拉取。
             if (!content.StartsWith(Magic, StringComparison.Ordinal))
             {
-                var legacy = ParseJson(content);
-                if (legacy is not null) WriteFiles(legacy);
-                return legacy ?? Empty();
+                RadioLog.Warn("插件索引缓存格式无效，已忽略");
+                return Empty();
             }
 
             return Decode(content) ?? Empty();
@@ -59,14 +58,6 @@ public static class PluginIndexCache
 
     private static IReadOnlyDictionary<string, string> Empty() =>
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-    private static Dictionary<string, string>? ParseJson(string content)
-    {
-        var cache = JsonSerializer.Deserialize<CacheFile>(content, ReadOptions);
-        return cache?.Files is null
-            ? null
-            : new Dictionary<string, string>(cache.Files, StringComparer.OrdinalIgnoreCase);
-    }
 
     /// <summary>清单里登记的文件名和 MD5。首次运行还没有缓存时，拿它当初始信任表。</summary>
     public static Dictionary<string, string> FromEntries(IEnumerable<PluginEntry> plugins)

@@ -200,7 +200,7 @@ public static partial class WorkPackService
             Directory.CreateDirectory(tempDirectory);
             var target = Path.Combine(tempDirectory, fileName);
             if (!File.Exists(target))
-                entry.ExtractToFile(target, overwrite: true);
+                ExtractEntryWithLimit(entry, target, overwrite: true, MaxPackAssetBytes);
             return target;
         }
         catch
@@ -293,8 +293,7 @@ public static partial class WorkPackService
             var compressed = FromBase64Url(payload);
             using var input = new MemoryStream(compressed);
             using var deflate = new DeflateStream(input, CompressionMode.Decompress);
-            using var reader = new StreamReader(deflate, Encoding.UTF8);
-            var json = reader.ReadToEnd();
+            var json = ReadUtf8WithLimit(deflate, MaxShareCodeExpandedBytes);
             manifest = JsonSerializer.Deserialize<WorkPackManifest>(json, CompactJsonOptions);
             if (manifest is null || manifest.Works.Count == 0)
             {
@@ -325,6 +324,53 @@ public static partial class WorkPackService
 
     private static string ToBase64Url(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private const int MaxShareCodeExpandedBytes = 1 * 1024 * 1024;
+    private const long MaxPackAssetBytes = 1024L * 1024 * 1024;
+
+    private static string ReadUtf8WithLimit(Stream source, int maxBytes)
+    {
+        using var ms = new MemoryStream();
+        var buffer = new byte[8192];
+        var total = 0;
+        int read;
+        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+                throw new InvalidDataException("分享口令内容超过安全大小上限");
+            ms.Write(buffer, 0, read);
+        }
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    private static void ExtractEntryWithLimit(ZipArchiveEntry entry, string targetPath, bool overwrite, long maxBytes)
+    {
+        if (entry.Length > maxBytes)
+            throw new InvalidDataException($"素材「{entry.Name}」超过安全大小上限");
+
+        var mode = overwrite ? FileMode.Create : FileMode.CreateNew;
+        try
+        {
+            using var source = entry.Open();
+            using var dest = new FileStream(targetPath, mode, FileAccess.Write, FileShare.None);
+            var buffer = new byte[81920];
+            long total = 0;
+            int read;
+            while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                total += read;
+                if (total > maxBytes)
+                    throw new InvalidDataException($"素材「{entry.Name}」解压后超过安全大小上限");
+                dest.Write(buffer, 0, read);
+            }
+        }
+        catch (InvalidDataException)
+        {
+            if (File.Exists(targetPath)) try { File.Delete(targetPath); } catch { }
+            throw;
+        }
+    }
 
     private static byte[] FromBase64Url(string value)
     {
@@ -593,14 +639,14 @@ public static partial class WorkPackService
                 var targetPath = Path.Combine(videoDirectory, fileName);
                 if (!File.Exists(targetPath))
                 {
-                    entry.ExtractToFile(targetPath, overwrite: false);
+                    ExtractEntryWithLimit(entry, targetPath, overwrite: false, MaxPackAssetBytes);
                     extractedCount++;
                 }
                 else if (overwriteConflicts)
                 {
                     try
                     {
-                        entry.ExtractToFile(targetPath, overwrite: true);
+                        ExtractEntryWithLimit(entry, targetPath, overwrite: true, MaxPackAssetBytes);
                         extractedCount++;
                     }
                     catch (IOException)
@@ -609,7 +655,7 @@ public static partial class WorkPackService
                         var stem = Path.GetFileNameWithoutExtension(fileName);
                         var fileExt = Path.GetExtension(fileName);
                         targetPath = Path.Combine(videoDirectory, $"{stem}-{DateTimeOffset.Now:HHmmss}{fileExt}");
-                        entry.ExtractToFile(targetPath, overwrite: true);
+                        ExtractEntryWithLimit(entry, targetPath, overwrite: true, MaxPackAssetBytes);
                         extractedCount++;
                     }
                 }
