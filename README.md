@@ -13,7 +13,7 @@
 [![.NET](https://img.shields.io/badge/.NET-10-8B5CF6?style=flat-square)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-34D399?style=flat-square)](LICENSE)
 
-[更新日志](CHANGELOG.md) · [插件仓库与制作指南](https://github.com/Gorden-86/DimensionalRadio-Plugins) · [隐私政策](PRIVACY.md) · [开源许可](THIRD-PARTY-NOTICES.md)
+[更新日志](CHANGELOG.md) · [插件仓库与制作指南](https://github.com/Gorden-86/DimensionalRadio-Plugins) · [壁纸仓库与投稿](https://github.com/Gorden-86/Dimensional-Radio-wallpaper) · [隐私政策](PRIVACY.md) · [开源许可](THIRD-PARTY-NOTICES.md)
 
 <br />
 
@@ -90,13 +90,13 @@
   自动监听 QQ 音乐、网易云音乐、Apple Music、Spotify、酷狗等主流播放器（基于 Windows SMTC），识别正在播放的曲目所属作品，由内置 **libmpv** 流畅渲染视频 / 图片动态壁纸，支持多显示器、全屏应用自动暂停、自适应超分画质增强（RTX VSR / Intel VSR / AMD FSR / Anime4K / SDR 转 HDR）与进度同步。
 - **桌面演出与 D3D11 实时特效**
   内置黑胶唱片、全息舞台等多套演出预设，结合 D3D11 + DirectComposition 粒子/烟花/飘雪/星尘/词爆等实时特效层，可独立调节亮度、频谱、歌词与特效强度。
-- **沉浸式「正在播放」与切歌灵动岛**
-  整窗封面高斯模糊氛围底、底部实时音频频谱、逐字/逐行歌词与手动关联作品/场景；切歌时弹出灵动岛通知，支持常驻歌词条、悬停展开波浪进度条与完整播控面板，点击播放器图标可直接唤起对应播放器。
+- **沉浸式「正在播放」、切歌灵动岛与任务栏控制器**
+  整窗封面高斯模糊氛围底、底部实时音频频谱、逐字/逐行歌词与手动关联作品/场景；切歌时弹出灵动岛通知，支持常驻歌词条、悬停展开波浪进度条与完整播控面板，点击播放器图标可直接唤起对应播放器；同步支持任务栏常驻迷你控制器（随歌词行时长滚动、Win10/Win11 智能避让与位置锁定）。
 - **壁纸中心与丰富扩展生态**
-  内置「壁纸中心」提供在线动态壁纸浏览下载与本地壁纸管理；内置「扩展中心」一键发现、安装与更新扩展，所有插件均经过 MD5 与契约校验。官方现已提供：
+  内置「壁纸中心」提供在线动态壁纸浏览下载、本地壁纸管理与社区投稿；内置「扩展中心」一键发现、安装与更新扩展，所有插件均经过 MD5 与契约校验。官方现已提供：
   - **歌词生态**：在线歌词（Apple 逐字 / 网易云 / QQ 音乐 / 酷狗 / LRCLIB）、本地歌词（LRC / ASS / SRT）、多行歌词面板、歌词时间轴偏移
-  - **桌面美学**：桌面音频频谱（6 种样式）、媒体卡片、动态天气（实时天气粒子 + 音乐节拍联动）、性能监视器、辉光管时钟
-  - **视频壁纸源**：哔哩哔哩视频搜索、分 P 预览下载与清晰度重下
+  - **桌面美学**：桌面音频频谱（6 种样式）、媒体卡片、动态天气（实时天气粒子 + 音乐节拍联动）、性能监视器、辉光管时钟（含《命运石之门》世界线联动）
+  - **远程与视频源**：远程遥控（局域网扫码直连控播、系统音量、壁纸演出与滚动歌词）、哔哩哔哩视频搜索、分 P 预览下载与清晰度重下
 - **统一外观与封面动态配色**
   支持内置配色方案、可导入 `.zip` 样式包（含自定义配色、窗口背景图与左侧导航图标），以及**强调色跟随当前歌曲封面主色**——主程序与开启「跟随程序主题」的桌面挂件实时同步换装。
 - **作品库与分享口令**
@@ -119,6 +119,7 @@
 
 - **开发自己的插件**：查看 [插件开发 SDK 指南](https://github.com/Gorden-86/DimensionalRadio-Plugins/blob/main/sdk/README.md) 与 [API 接口参考](https://github.com/Gorden-86/DimensionalRadio-Plugins/blob/main/sdk/API.md)
 - **制作自己的样式包**：无需写代码，配好 `theme.json` 打成 `.zip` 即可导入，查看 [样式包制作指南](https://github.com/Gorden-86/DimensionalRadio-Plugins/blob/main/themes/README.md)
+- **在线壁纸仓库与投稿**：独立维护在 **[Dimensional-Radio-wallpaper](https://github.com/Gorden-86/Dimensional-Radio-wallpaper)**，可在客户端「壁纸中心 → 投稿壁纸」或仓库 [Issue 表单](https://github.com/Gorden-86/Dimensional-Radio-wallpaper/issues/new?template=submit-wallpaper.yml) 分享壁纸
 
 ---
 
