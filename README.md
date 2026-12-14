@@ -6,27 +6,90 @@
 
 **音乐不只是被播放，它也可以是一个空间。**
 
-一款面向 Windows 10 / 11 的桌面音乐联动工具——当你用喜爱的播放器听歌时，桌面壁纸自动切换至对应作品场景，桌面歌词、音频频谱与多款挂件随之同步律动。
+一款面向 Windows 10 / 11 的桌面音乐联动工具——当你用喜爱的播放器听歌时，桌面壁纸自动切换至对应作品场景，桌面演出、桌面歌词、音频频谱与多款挂件随之同步律动。
 
-[![Release](https://img.shields.io/badge/version-v1.0.0-6E78FF?style=flat-square)](https://github.com/Gorden-86/DimensionalRadio/releases)
+[![Release](https://img.shields.io/badge/version-v1.1.0-6E78FF?style=flat-square)](https://github.com/Gorden-86/DimensionalRadio/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-5AB8FF?style=flat-square)](https://github.com/Gorden-86/DimensionalRadio)
 [![.NET](https://img.shields.io/badge/.NET-10-8B5CF6?style=flat-square)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-34D399?style=flat-square)](LICENSE)
 
 [更新日志](CHANGELOG.md) · [插件仓库与制作指南](https://github.com/Gorden-86/DimensionalRadio-Plugins) · [隐私政策](PRIVACY.md) · [开源许可](THIRD-PARTY-NOTICES.md)
 
+<br />
+
+<img src="docs/screenshots/show-vinyl.jpg" width="920" alt="桌面演出：黑胶唱片舞台与实时频谱、桌面歌词联动" />
+
 </div>
+
+---
+
+## 🖼️ 界面与效果预览
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/show-holo.jpg" alt="全息桌面演出与动态壁纸" />
+      <br />
+      <sub><b>桌面演出 × 动态壁纸</b>（全息舞台 + 实时特效层）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/home.jpg" alt="主程序首页与快捷控制台" />
+      <br />
+      <sub><b>主程序首页</b>（当前场景、快捷控制台与电台概览）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/now-playing.jpg" alt="沉浸式正在播放页" />
+      <br />
+      <sub><b>正在播放</b>（封面氛围底、逐字歌词与底部频谱）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/wallpaper-center.jpg" alt="壁纸中心" />
+      <br />
+      <sub><b>壁纸中心</b>（在线瀑布流壁纸库与本地壁纸管理）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/wallpaper-quality.png" alt="壁纸画质增强设置" />
+      <br />
+      <sub><b>画质增强</b>（RTX VSR / Intel VSR / AMD FSR / Anime4K / SDR 转 HDR）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/extensions.png" alt="扩展中心" />
+      <br />
+      <sub><b>扩展中心</b>（一键安装、更新与管理桌面挂件与数据源）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/widget-media-card.png" alt="桌面媒体卡片挂件" />
+      <br />
+      <sub><b>桌面挂件</b>（媒体卡片等可自由摆放的桌面组件）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/island-lyric.png" alt="切歌灵动岛常驻歌词条" />
+      <br /><br />
+      <img src="docs/screenshots/island-full.png" alt="切歌灵动岛完整播控面板" />
+      <br />
+      <sub><b>切歌灵动岛</b>（常驻歌词条与悬停展开完整面板）</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## ✨ 核心特性
 
 - **听歌自动换桌面场景**
-  自动监听 QQ 音乐、网易云音乐、Apple Music、Spotify、酷狗等主流播放器（基于 Windows SMTC），识别正在播放的曲目所属作品，由内置 **libmpv** 流畅渲染视频 / 图片动态壁纸，支持多显示器、全屏游戏自动暂停、画质增强与进度同步。
+  自动监听 QQ 音乐、网易云音乐、Apple Music、Spotify、酷狗等主流播放器（基于 Windows SMTC），识别正在播放的曲目所属作品，由内置 **libmpv** 流畅渲染视频 / 图片动态壁纸，支持多显示器、全屏应用自动暂停、自适应超分画质增强（RTX VSR / Intel VSR / AMD FSR / Anime4K / SDR 转 HDR）与进度同步。
+- **桌面演出与 D3D11 实时特效**
+  内置黑胶唱片、全息舞台等多套演出预设，结合 D3D11 + DirectComposition 粒子/烟花/飘雪/星尘/词爆等实时特效层，可独立调节亮度、频谱、歌词与特效强度。
 - **沉浸式「正在播放」与切歌灵动岛**
-  整窗封面高斯模糊氛围底、底部实时音频频谱、逐字/逐行歌词与手动关联作品/场景；切歌时屏幕顶部弹出灵动岛气泡，鼠标悬停即可丝滑切换上一首 / 播放暂停 / 下一首。
-- **丰富的桌面挂件与插件生态**
-  内置「插件中心」一键发现、安装与更新扩展，所有插件均经过 MD5 与契约校验。官方现已提供：
+  整窗封面高斯模糊氛围底、底部实时音频频谱、逐字/逐行歌词与手动关联作品/场景；切歌时弹出灵动岛通知，支持常驻歌词条、悬停展开波浪进度条与完整播控面板，点击播放器图标可直接唤起对应播放器。
+- **壁纸中心与丰富扩展生态**
+  内置「壁纸中心」提供在线动态壁纸浏览下载与本地壁纸管理；内置「扩展中心」一键发现、安装与更新扩展，所有插件均经过 MD5 与契约校验。官方现已提供：
   - **歌词生态**：在线歌词（Apple 逐字 / 网易云 / QQ 音乐 / 酷狗 / LRCLIB）、本地歌词（LRC / ASS / SRT）、多行歌词面板、歌词时间轴偏移
   - **桌面美学**：桌面音频频谱（6 种样式）、媒体卡片、动态天气（实时天气粒子 + 音乐节拍联动）、性能监视器、辉光管时钟
   - **视频壁纸源**：哔哩哔哩视频搜索、分 P 预览下载与清晰度重下
@@ -40,9 +103,9 @@
 ## 🚀 快速上手
 
 1. 前往 [Releases](https://github.com/Gorden-86/DimensionalRadio/releases) 下载最新安装包并运行（需 Windows 10 2004 及以上）。
-2. 首次启动会经过 4 步欢迎引导，可即时预览深浅配色、选择插件仓库镜像并了解各页面入口。
-3. 打开 **「插件中心」**，安装 **libmpv 运行时**（用于视频动态壁纸）以及你喜欢的歌词、频谱或桌面挂件插件。
-4. 打开你平时用的音乐播放器放一首歌——次元电台会自动识别曲目并切换桌面场景，也可以把任意本地视频/图片直接拖进主窗口，立即设为当前作品壁纸。
+2. 首次启动会经过 4 步欢迎引导，可即时预览深浅配色、选择扩展仓库镜像并了解各页面入口。
+3. 打开 **「扩展中心」**，安装 **libmpv 运行时**（用于视频动态壁纸）以及你喜欢的歌词、频谱或桌面挂件插件。
+4. 打开你平时用的音乐播放器放一首歌——次元电台会自动识别曲目并切换桌面场景，也可以在「壁纸中心」挑选壁纸，或把任意本地视频/图片直接拖进主窗口，立即设为当前作品壁纸。
 
 ---
 
