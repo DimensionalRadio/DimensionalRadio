@@ -17,7 +17,7 @@
 
 <br />
 
-<img src="docs/screenshots/show-vinyl.jpg" width="920" alt="桌面演出：黑胶唱片舞台与实时频谱、桌面歌词联动" />
+<img src="docs/screenshots/hero-banner.jpg" width="960" alt="次元电台：3D 叠层预览" />
 
 </div>
 
@@ -33,28 +33,28 @@
       <sub><b>桌面演出 × 动态壁纸</b>（全息舞台 + 实时特效层）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/home.jpg" alt="主程序首页与快捷控制台" />
-      <br />
-      <sub><b>主程序首页</b>（当前场景、快捷控制台与电台概览）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
       <img src="docs/screenshots/now-playing.jpg" alt="沉浸式正在播放页" />
       <br />
       <sub><b>正在播放</b>（封面氛围底、逐字歌词与底部频谱）</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/wallpaper-center.jpg" alt="壁纸中心" />
       <br />
       <sub><b>壁纸中心</b>（在线瀑布流壁纸库与本地壁纸管理）</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/wallpaper-quality.png" alt="壁纸画质增强设置" />
       <br />
       <sub><b>画质增强</b>（RTX VSR / Intel VSR / AMD FSR / Anime4K / SDR 转 HDR）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/home.jpg" alt="主程序首页与快捷控制台" />
+      <br />
+      <sub><b>主程序首页</b>（当前场景、快捷控制台与电台概览）</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/extensions.png" alt="扩展中心" />
@@ -62,21 +62,11 @@
       <sub><b>扩展中心</b>（一键安装、更新与管理桌面挂件与数据源）</sub>
     </td>
   </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/widget-media-card.png" alt="桌面媒体卡片挂件" />
-      <br />
-      <sub><b>桌面挂件</b>（媒体卡片等可自由摆放的桌面组件）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/island-lyric.png" alt="切歌灵动岛常驻歌词条" />
-      <br /><br />
-      <img src="docs/screenshots/island-full.png" alt="切歌灵动岛完整播控面板" />
-      <br />
-      <sub><b>切歌灵动岛</b>（常驻歌词条与悬停展开完整面板）</sub>
-    </td>
-  </tr>
 </table>
+
+<p align="center">
+  <img src="docs/screenshots/widgets-showcase.jpg" width="960" alt="灵动岛与桌面挂件" />
+</p>
 
 ---
 
