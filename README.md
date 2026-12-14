@@ -25,48 +25,62 @@
 
 ## 🖼️ 界面与效果预览
 
+<p align="center">
+  <img src="docs/screenshots/bento-overview.jpg" width="960" alt="次元电台 v1.1.1 全功能一览" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/show-showcase.jpg" width="960" alt="桌面演出 · 全息与黑胶双景" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/wallpaper-showcase.jpg" width="960" alt="壁纸中心 × 实时画质超分对比" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/widgets-showcase.jpg" width="960" alt="灵动岛与桌面挂件" />
+</p>
+
+<details>
+<summary>展开查看单页高清界面截图</summary>
+
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/show-holo.jpg" alt="全息桌面演出与动态壁纸" />
+      <img src="docs/screenshots/now-playing.jpg" alt="正在播放 · 无框逐字歌词墙" />
       <br />
-      <sub><b>桌面演出 × 动态壁纸</b>（全息舞台 + 实时特效层）</sub>
+      <sub><b>正在播放 · 歌词墙</b>（无框逐字歌词、封面氛围底与面积频谱）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/now-playing.jpg" alt="沉浸式正在播放页" />
+      <img src="docs/screenshots/now-playing-workbench.jpg" alt="正在播放 · 工作台" />
       <br />
-      <sub><b>正在播放</b>（封面氛围底、逐字歌词与底部频谱）</sub>
+      <sub><b>正在播放 · 工作台</b>（曲目识别、作品与场景手动关联）</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
+      <img src="docs/screenshots/quality-compare.jpg" alt="双路实时画质超分对比" />
+      <br />
+      <sub><b>画质对比</b>（原画 vs RTX VSR / 画面去色带 / AMD FSR / Anime4K）</sub>
+    </td>
+    <td width="50%" align="center">
       <img src="docs/screenshots/wallpaper-center.jpg" alt="壁纸中心" />
       <br />
       <sub><b>壁纸中心</b>（在线瀑布流壁纸库与本地壁纸管理）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/wallpaper-quality.png" alt="壁纸画质增强设置" />
-      <br />
-      <sub><b>画质增强</b>（RTX VSR / Intel VSR / AMD FSR / Anime4K / SDR 转 HDR）</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/home.jpg" alt="主程序首页与快捷控制台" />
       <br />
-      <sub><b>主程序首页</b>（当前场景、快捷控制台与电台概览）</sub>
+      <sub><b>主程序首页</b>（当前场景、快捷控制台、桌面挂件总控与概览）</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/extensions.png" alt="扩展中心" />
       <br />
-      <sub><b>扩展中心</b>（一键安装、更新与管理桌面挂件与数据源）</sub>
+      <sub><b>扩展中心</b>（紧凑卡片网格、侧滑详情与设置抽屉）</sub>
     </td>
   </tr>
 </table>
 
-<p align="center">
-  <img src="docs/screenshots/widgets-showcase.jpg" width="960" alt="灵动岛与桌面挂件" />
-</p>
+</details>
 
 ---
 
