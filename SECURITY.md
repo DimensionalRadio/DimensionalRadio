@@ -2,12 +2,12 @@
 
 ## Supported Versions · 受支持的版本
 
-当前仅对最新正式版本提供安全更新与漏洞修复：
+当前仅对最新正式版本提供安全更新与漏洞修复（当前最新：[![Latest Release](https://img.shields.io/github/v/release/Gorden-86/DimensionalRadio?style=flat-square&label=Latest)](https://github.com/Gorden-86/DimensionalRadio/releases/latest)）：
 
 | Version / 版本 | Supported / 是否支持 |
 | :--- | :--- |
-| `1.2.x` | :white_check_mark: Supported（提供安全更新） |
-| `< 1.2.0` | :x: Unsupported（不再维护） |
+| [最新正式版（Latest Release）](https://github.com/Gorden-86/DimensionalRadio/releases/latest) | :white_check_mark: Supported（提供安全更新） |
+| 历史旧版本 | :x: Unsupported（不再维护） |
 
 ---
 
