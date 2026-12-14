@@ -283,11 +283,21 @@
                          ScrollViewer.VerticalScrollBarVisibility="Disabled"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
 
-                <StackPanel Grid.Row="2" Margin="26,0,26,22">
-                    <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,0,0,14" />
-                    <TextBlock Text="壁纸" Style="{StaticResource SectionTitle}" />
-                    <TextBlock Text="{Binding BackendText}" Style="{StaticResource Caption}" Margin="0,5,0,0" />
-                </StackPanel>
+                <Border Grid.Row="2" Margin="18,0,18,18" Padding="12,9" CornerRadius="{StaticResource R10}"
+                        Background="{DynamicResource PanelAltBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse Grid.Column="0" Width="7" Height="7" Fill="{DynamicResource OkBrush}"
+                                 VerticalAlignment="Center" Margin="0,0,9,0" />
+                        <TextBlock Grid.Column="1" Text="{Binding BackendText}" FontSize="{StaticResource Fs11_5}"
+                                   Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </Border>
             </Grid>
         </Grid>
 
@@ -394,6 +404,7 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
                 <Button Grid.Column="0" Style="{StaticResource CoverEntryButton}" Command="{Binding ToggleNowPlayingCommand}"
@@ -437,13 +448,71 @@
                     </Grid>
                 </Button>
 
-                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+                <StackPanel Grid.Column="1" Margin="16,0,16,0" VerticalAlignment="Center">
                     <TextBlock Text="{Binding NowTitle}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{Binding NowSubtitle}" Style="{StaticResource Caption}" Margin="0,3,0,0"
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- 底栏居中极简播控：仅浏览其他页时显示，展开「正在播放」页时自动让位避免重复 -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding Progress.IsVisible}" Value="True" />
+                                        <Condition Binding="{Binding IsNowPlayingOpen}" Value="False" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <Button Style="{StaticResource IconButton}" Width="32" Height="32" ToolTip="上一曲"
+                            Command="{Binding NowPlaying.PreviousTrackCommand}">
+                        <Path Data="{StaticResource IconPreviousGeometry}" Width="12" Height="12" Stretch="Uniform"
+                              Fill="{DynamicResource TextBrush}" />
+                    </Button>
+                    <Button Width="36" Height="36" Margin="10,0" Cursor="Hand" ToolTip="播放 / 暂停"
+                            Command="{Binding NowPlaying.PlayPauseCommand}">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Bg" CornerRadius="18" Background="{DynamicResource AccentBrush}">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Bg" Property="Opacity" Value="0.88" />
+                                    </Trigger>
+                                    <Trigger Property="IsPressed" Value="True">
+                                        <Setter TargetName="Bg" Property="Opacity" Value="0.72" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                        <Path Width="13" Height="13" Stretch="Uniform" Fill="{DynamicResource OnAccentBrush}">
+                            <Path.Style>
+                                <Style TargetType="Path">
+                                    <Setter Property="Data" Value="{StaticResource IconPlayGeometry}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                            <Setter Property="Data" Value="{StaticResource IconPauseGeometry}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Path.Style>
+                        </Path>
+                    </Button>
+                    <Button Style="{StaticResource IconButton}" Width="32" Height="32" ToolTip="下一曲"
+                            Command="{Binding NowPlaying.NextTrackCommand}">
+                        <Path Data="{StaticResource IconNextGeometry}" Width="12" Height="12" Stretch="Uniform"
+                              Fill="{DynamicResource TextBrush}" />
+                    </Button>
+                </StackPanel>
+
+                <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                                 Visibility="{Binding Progress.IsVisible, Converter={StaticResource BoolToVisibility}}">
                         <TextBlock Text="{Binding Progress.PositionText}" FontSize="{StaticResource Fs12}" Foreground="{DynamicResource MutedBrush}" />

@@ -110,11 +110,16 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     private static readonly HttpClient DownloadHttp = CreateDownloadClient();
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    private sealed record DownloadedWallpaperRecord(string Path, string? Md5);
+
+    private static string DownloadIndexPath => Path.Combine(AppPaths.Root, "wallpaper-downloads.json");
+
     private readonly RadioRuntime _runtime;
     private readonly DownloadCenter _downloads;
     private readonly PluginHost _plugins;
     private readonly QqShareClient _qq = new();
     private readonly List<WallpaperCard> _allWallpapers = [];
+    private readonly Dictionary<string, DownloadedWallpaperRecord> _downloadIndex = LoadDownloadIndex();
     private CancellationTokenSource _localCts = new();
 
     public WallpaperCenterViewModel(RadioRuntime runtime, DownloadCenter downloads, PluginHost plugins)
@@ -230,6 +235,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 _allWallpapers.Add(new WallpaperCard(item));
             }
 
+            RestoreDownloadedStates();
             ApplyFilter();
             RefreshDesktopFlags();
             StatusText = OnlineSummary;
@@ -297,6 +303,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
             LocalVideos.Clear();
             foreach (var item in list) LocalVideos.Add(item);
+            RestoreDownloadedStates();
             RefreshDesktopFlags();
 
             LocalSummary = list.Count == 0
@@ -582,6 +589,13 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
             card.LocalPath = path;
             card.IsDownloaded = true;
+            var key = IndexKey(entry);
+            if (!string.IsNullOrEmpty(key))
+            {
+                _downloadIndex[key] = new DownloadedWallpaperRecord(path, NormalizeMd5(entry.Md5 ?? string.Empty));
+                SaveDownloadIndex();
+            }
+            RefreshDesktopFlags();
             _downloads.Finish(task, "完成");
         }
         catch (QqShareException exception)
@@ -809,6 +823,155 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         {
             path = Path.Combine(folder, $"{stem} ({index}){extension}");
             if (!File.Exists(path)) return path;
+        }
+    }
+
+    private static string IndexKey(WallpaperEntry entry) =>
+        !string.IsNullOrWhiteSpace(entry.Id) ? entry.Id.Trim() : entry.Title.Trim();
+
+    /// <summary>从持久化索引和本地视频目录还原在线壁纸的「已下载」状态，同时认领历史版本留下的老文件。</summary>
+    private void RestoreDownloadedStates()
+    {
+        if (_allWallpapers.Count == 0) return;
+
+        var existingFiles = EnumerateVideoFiles();
+        var dirty = false;
+
+        foreach (var card in _allWallpapers)
+        {
+            var entry = card.Entry;
+            var key = IndexKey(entry);
+            var expectedMd5 = NormalizeMd5(entry.Md5 ?? string.Empty);
+
+            if (!string.IsNullOrEmpty(key) && _downloadIndex.TryGetValue(key, out var rec))
+            {
+                if (File.Exists(rec.Path))
+                {
+                    var md5Matches = expectedMd5 is null || string.IsNullOrEmpty(rec.Md5) ||
+                                     string.Equals(expectedMd5, rec.Md5, StringComparison.OrdinalIgnoreCase);
+                    if (md5Matches)
+                    {
+                        card.LocalPath = rec.Path;
+                        card.IsDownloaded = true;
+                        continue;
+                    }
+                }
+                else
+                {
+                    _downloadIndex.Remove(key);
+                    dirty = true;
+                }
+            }
+
+            var matched = FindExistingMatch(entry, existingFiles);
+            if (matched is not null)
+            {
+                card.LocalPath = matched;
+                card.IsDownloaded = true;
+                if (!string.IsNullOrEmpty(key))
+                {
+                    _downloadIndex[key] = new DownloadedWallpaperRecord(matched, expectedMd5);
+                    dirty = true;
+                }
+            }
+            else
+            {
+                card.LocalPath = null;
+                card.IsDownloaded = false;
+            }
+        }
+
+        if (dirty) SaveDownloadIndex();
+    }
+
+    private List<(string FullPath, string Stem, long Size)> EnumerateVideoFiles()
+    {
+        var folder = _runtime.Settings.VideoDirectory;
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return [];
+
+        try
+        {
+            return Directory.EnumerateFiles(folder)
+                .Select(path =>
+                {
+                    try
+                    {
+                        var info = new FileInfo(path);
+                        return (path, Path.GetFileNameWithoutExtension(path), info.Length);
+                    }
+                    catch
+                    {
+                        return (string.Empty, string.Empty, 0L);
+                    }
+                })
+                .Where(item => !string.IsNullOrEmpty(item.Item1))
+                .ToList();
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private static string? FindExistingMatch(WallpaperEntry entry, List<(string FullPath, string Stem, long Size)> files)
+    {
+        if (files.Count == 0) return null;
+
+        var fallback = string.IsNullOrWhiteSpace(entry.Id) ? "wallpaper" : entry.Id;
+        var titleStem = !string.IsNullOrWhiteSpace(entry.Title)
+            ? AppPaths.SanitizeName(entry.Title, fallback)
+            : fallback;
+        var idStem = !string.IsNullOrWhiteSpace(entry.Id)
+            ? AppPaths.SanitizeName(entry.Id, fallback)
+            : string.Empty;
+
+        foreach (var file in files)
+        {
+            if (entry.SizeBytes > 0 && file.Size != entry.SizeBytes) continue;
+            if (MatchesStem(file.Stem, titleStem) || (!string.IsNullOrEmpty(idStem) && MatchesStem(file.Stem, idStem)))
+                return file.FullPath;
+        }
+
+        return null;
+    }
+
+    private static bool MatchesStem(string actualStem, string expectedStem)
+    {
+        if (string.Equals(actualStem, expectedStem, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!actualStem.StartsWith(expectedStem + " (", StringComparison.OrdinalIgnoreCase) || !actualStem.EndsWith(')'))
+            return false;
+        var inside = actualStem.AsSpan(expectedStem.Length + 2, actualStem.Length - expectedStem.Length - 3);
+        return inside.Length > 0 && int.TryParse(inside, out _);
+    }
+
+    private static Dictionary<string, DownloadedWallpaperRecord> LoadDownloadIndex()
+    {
+        try
+        {
+            if (!File.Exists(DownloadIndexPath)) return new(StringComparer.OrdinalIgnoreCase);
+            var json = File.ReadAllText(DownloadIndexPath);
+            var loaded = JsonSerializer.Deserialize<Dictionary<string, DownloadedWallpaperRecord>>(json, JsonOptions);
+            return loaded is null
+                ? new(StringComparer.OrdinalIgnoreCase)
+                : new(loaded, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("读取壁纸下载索引失败，按空索引处理", exception);
+            return new(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private void SaveDownloadIndex()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppPaths.Root);
+            File.WriteAllText(DownloadIndexPath, JsonSerializer.Serialize(_downloadIndex, JsonOptions));
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("保存壁纸下载索引失败", exception);
         }
     }
 

@@ -1,12 +1,14 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core;
 
@@ -42,6 +44,8 @@ internal sealed class TrayIcon : IDisposable
     private Window? _activeMenu;
     private Border? _activeCard;
     private TranslateTransform? _activeSlide;
+    private Popup? _activeSubmenu;
+    private DispatcherTimer? _submenuCloseTimer;
     private bool _closingMenu;
 
     public TrayIcon()
@@ -128,34 +132,12 @@ internal sealed class TrayIcon : IDisposable
 
         void AddItem(string glyph, string label, Action action, bool accentIcon = true)
         {
-            var row = new Border
+            var row = CreateMenuRow(glyph, label, accentIcon);
+            row.MouseEnter += (_, _) =>
             {
-                CornerRadius = new CornerRadius(7),
-                Padding = new Thickness(12, 8, 16, 8),
-                Background = Brushes.Transparent,
-                Cursor = Cursors.Hand
+                CloseActiveSubmenu();
+                row.Background = (Brush)Application.Current.FindResource("HoverBrush");
             };
-
-            var content = new StackPanel { Orientation = Orientation.Horizontal };
-            content.Children.Add(new TextBlock
-            {
-                Text = glyph,
-                FontFamily = new FontFamily("Segoe MDL2 Assets"),
-                FontSize = 12.5,
-                Width = 20,
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = (Brush)Application.Current.FindResource(accentIcon ? "AccentBrush" : "MutedBrush")
-            });
-            content.Children.Add(new TextBlock
-            {
-                Text = label,
-                FontSize = 13,
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = (Brush)Application.Current.FindResource("TextBrush")
-            });
-            row.Child = content;
-
-            row.MouseEnter += (_, _) => row.Background = (Brush)Application.Current.FindResource("HoverBrush");
             row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
             row.MouseLeftButtonUp += (_, _) =>
             {
@@ -209,10 +191,164 @@ internal sealed class TrayIcon : IDisposable
             AddItem("\uE711", "退出演出", () => mainVm.Show.ExitShow(), accentIcon: false);
         }
 
+        if (Application.Current.MainWindow is MainWindow { DataContext: MainViewModel trayMainVm } &&
+            App.Host is { LyricsPlugins.Count: > 0 })
+        {
+            var board = trayMainVm.LyricsBoard;
+            AddSeparator();
+
+            var subRow = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(12, 8, 12, 8),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand
+            };
+
+            var subGrid = new Grid();
+            subGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            subGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            subGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var subIcon = new TextBlock
+            {
+                Text = "\uE8AB",
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 12.5,
+                Width = 20,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = (Brush)Application.Current.FindResource("AccentBrush")
+            };
+            var subTitle = new TextBlock
+            {
+                Text = "歌词源",
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = (Brush)Application.Current.FindResource("TextBrush")
+            };
+            var subArrow = new TextBlock
+            {
+                Text = "\uE76C",
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 10,
+                Margin = new Thickness(16, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = (Brush)Application.Current.FindResource("MutedBrush")
+            };
+            Grid.SetColumn(subIcon, 0);
+            Grid.SetColumn(subTitle, 1);
+            Grid.SetColumn(subArrow, 2);
+            subGrid.Children.Add(subIcon);
+            subGrid.Children.Add(subTitle);
+            subGrid.Children.Add(subArrow);
+            subRow.Child = subGrid;
+
+            var subItems = new StackPanel();
+            void AddSubItem(string glyph, string label, Action action)
+            {
+                var row = CreateMenuRow(glyph, label, accentIcon: true);
+                row.MouseEnter += (_, _) => row.Background = (Brush)Application.Current.FindResource("HoverBrush");
+                row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+                row.MouseLeftButtonUp += (_, _) =>
+                {
+                    CloseActiveSubmenu();
+                    CloseActiveMenu();
+                    action();
+                };
+                subItems.Children.Add(row);
+            }
+
+            var autoLabel = board.ActiveSource is null && board.CurrentSource is { } currentSource
+                ? $"自动（{currentSource}）"
+                : "自动（本地优先）";
+            AddSubItem(board.ActiveSource is null ? "\uE73E" : string.Empty, autoLabel, () => board.SetSource(null));
+
+            foreach (var source in board.Sources)
+            {
+                var locked = string.Equals(board.ActiveSource, source, StringComparison.Ordinal);
+                AddSubItem(locked ? "\uE73E" : string.Empty, source, () => board.SetSource(source));
+            }
+
+            subItems.Children.Add(new Rectangle
+            {
+                Height = 1,
+                Margin = new Thickness(8, 4, 8, 4),
+                Fill = (Brush)Application.Current.FindResource("BorderBrush"),
+                Opacity = 0.7
+            });
+            AddSubItem("\uE72C", "重新搜索歌词", () => board.RescanLyrics());
+
+            var subCard = new Border
+            {
+                MinWidth = 160,
+                Margin = new Thickness(12),
+                Padding = new Thickness(6),
+                CornerRadius = new CornerRadius(12),
+                Background = (Brush)Application.Current.FindResource("PanelBrush"),
+                BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
+                BorderThickness = new Thickness(1),
+                Effect = new DropShadowEffect
+                {
+                    BlurRadius = 18,
+                    ShadowDepth = 4,
+                    Opacity = 0.32,
+                    Color = Colors.Black
+                },
+                Child = subItems
+            };
+
+            var subPopup = new Popup
+            {
+                AllowsTransparency = true,
+                StaysOpen = true,
+                PlacementTarget = subRow,
+                Placement = PlacementMode.Left,
+                HorizontalOffset = -4,
+                VerticalOffset = -6,
+                Child = subCard
+            };
+
+            void OpenSubmenu()
+            {
+                _submenuCloseTimer?.Stop();
+                if (_activeSubmenu is not null && !ReferenceEquals(_activeSubmenu, subPopup))
+                    _activeSubmenu.IsOpen = false;
+                _activeSubmenu = subPopup;
+                subPopup.IsOpen = true;
+                subRow.Background = (Brush)Application.Current.FindResource("HoverBrush");
+            }
+
+            void ScheduleCloseSubmenu()
+            {
+                _submenuCloseTimer?.Stop();
+                _submenuCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+                _submenuCloseTimer.Tick += (_, _) =>
+                {
+                    _submenuCloseTimer.Stop();
+                    if (!subRow.IsMouseOver && !subCard.IsMouseOver)
+                    {
+                        if (ReferenceEquals(_activeSubmenu, subPopup))
+                            CloseActiveSubmenu();
+                        subRow.Background = Brushes.Transparent;
+                    }
+                };
+                _submenuCloseTimer.Start();
+            }
+
+            subRow.MouseEnter += (_, _) => OpenSubmenu();
+            subRow.MouseLeave += (_, _) => ScheduleCloseSubmenu();
+            subRow.MouseLeftButtonUp += (_, _) => OpenSubmenu();
+            subCard.MouseEnter += (_, _) => _submenuCloseTimer?.Stop();
+            subCard.MouseLeave += (_, _) => ScheduleCloseSubmenu();
+
+            items.Children.Add(subRow);
+        }
+
         // 纳入统一管理的桌面挂件在这里一键隐藏或锁定，指令逐窗下发到插件。
         if (App.Host is { } host)
         {
-            var hasPanels = host.PanelWindowSnapshots().Count > 0 || host.DesktopPanels.Count > 0 || host.PanelsTemporarilyHidden;
+            var snapshots = host.PanelWindowSnapshots();
+            var hasPanels = snapshots.Count > 0 || host.DesktopPanels.Count > 0 || host.PanelsTemporarilyHidden;
             if (hasPanels)
             {
                 AddSeparator();
@@ -221,11 +357,11 @@ internal sealed class TrayIcon : IDisposable
                     host.PanelsTemporarilyHidden ? "显示全部挂件" : "隐藏全部挂件",
                     () => host.ToggleAllPanelsHidden());
 
-                if (host.PanelWindowSnapshots().Count > 0)
-                {
+                if (snapshots.Any(s => !s.Locked))
                     AddItem("\uE72E", "锁定全部挂件", () => host.SetAllPanelsLocked(true));
+
+                if (snapshots.Any(s => s.Locked))
                     AddItem("\uE785", "解锁全部挂件", () => host.SetAllPanelsLocked(false));
-                }
             }
         }
 
@@ -297,8 +433,50 @@ internal sealed class TrayIcon : IDisposable
         popup.Show();
     }
 
+    private static Border CreateMenuRow(string glyph, string label, bool accentIcon)
+    {
+        var row = new Border
+        {
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(12, 8, 16, 8),
+            Background = Brushes.Transparent,
+            Cursor = Cursors.Hand
+        };
+
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        content.Children.Add(new TextBlock
+        {
+            Text = glyph,
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 12.5,
+            Width = 20,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = (Brush)Application.Current.FindResource(accentIcon ? "AccentBrush" : "MutedBrush")
+        });
+        content.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = (Brush)Application.Current.FindResource("TextBrush")
+        });
+        row.Child = content;
+        return row;
+    }
+
+    private void CloseActiveSubmenu()
+    {
+        _submenuCloseTimer?.Stop();
+        if (_activeSubmenu is not null)
+        {
+            _activeSubmenu.IsOpen = false;
+            _activeSubmenu = null;
+        }
+    }
+
     private void CloseActiveMenu(bool immediate = false)
     {
+        CloseActiveSubmenu();
         if (_activeMenu is null || _closingMenu) return;
 
         var menu = _activeMenu;

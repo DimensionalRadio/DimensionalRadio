@@ -1055,26 +1055,8 @@ public partial class DesktopLyricsWindow : Window
     private void BuildSourceMenu(object sender, ContextMenuEventArgs e)
     {
         var menu = new ContextMenu();
-
-        menu.Items.Add(SourceItem("自动（本地优先）", null, _board.ActiveSource is null));
-
-        foreach (var source in _board.Sources)
-        {
-            menu.Items.Add(SourceItem(source, source,
-                string.Equals(_board.ActiveSource, source, StringComparison.Ordinal)));
-        }
-
+        _board.PopulateSourceMenu(menu.Items);
         ContextMenu = menu;
-    }
-
-    /// <summary>一个来源档位，勾号标当前锁定，点击即锁；source 是 null 就是自动。</summary>
-    private MenuItem SourceItem(string header, string? source, bool locked)
-    {
-        var item = new MenuItem { Header = header, IsChecked = locked };
-
-        item.Click += (_, _) => _board.SetSource(source);
-
-        return item;
     }
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]

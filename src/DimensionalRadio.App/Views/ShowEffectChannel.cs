@@ -14,6 +14,9 @@ internal sealed class ShowEffectChannel : IDisposable
 {
     private const int ConstantBufferSize = 112;
     private const int SpectrumBandCount = 16;
+    private const int MaxRenderWidth = 1600;
+    private const int MaxRenderHeight = 900;
+    private const int MinFrameMs = 32;
 
     private readonly IntPtr _device;
     private readonly IntPtr _context;
@@ -71,6 +74,8 @@ internal sealed class ShowEffectChannel : IDisposable
     private string _presetTitle = string.Empty;
     private float _visibility;
     private uint _syncInterval = 1;
+    private int _targetWidth;
+    private int _targetHeight;
     private int _width;
     private int _height;
     private float _lastSeconds;
@@ -107,8 +112,9 @@ internal sealed class ShowEffectChannel : IDisposable
     /// <summary>建交换链、常量和 visual 树。哪一步塌了都把自己拆干净，别连累 GDI 兜底。</summary>
     public bool Create(int width, int height)
     {
-        _width = Math.Max(1, width);
-        _height = Math.Max(1, height);
+        _targetWidth = Math.Max(1, width);
+        _targetHeight = Math.Max(1, height);
+        (_width, _height) = ComputeRenderSize(_targetWidth, _targetHeight);
 
         _swapChain = D3D11.CreateCompositionSwapChain(_dxgiDevice, _device, _width, _height);
         if (_swapChain == IntPtr.Zero) return Fail("交换链");
@@ -125,8 +131,8 @@ internal sealed class ShowEffectChannel : IDisposable
         if (_premultipliedBlend == IntPtr.Zero || _additiveBlend == IntPtr.Zero ||
             _cullNone == IntPtr.Zero) return Fail("混合状态");
 
-        // 按显示器刷新率取整数分频，Present 自己去等垂直同步，不再靠 Sleep 拍节拍
-        _syncInterval = (uint)Math.Clamp((int)Math.Round(QueryRefreshRate() / 60.0), 1, 4);
+        // 按显示器刷新率取整数分频，把帧率控制在 ~30fps
+        _syncInterval = (uint)Math.Clamp((int)Math.Round(QueryRefreshRate() / 30.0), 1, 4);
         RadioLog.Info($"演出特效层：刷新率 {QueryRefreshRate()}Hz，Present 间隔 {_syncInterval}");
 
         // 图集只有 sprite 验证页用得上，正式特效全走 SDF，别白烤一张贴图占显存
@@ -301,7 +307,7 @@ internal sealed class ShowEffectChannel : IDisposable
         _running = true;
         _renderThread.Start();
 
-        RadioLog.Info($"演出特效层已就绪：{_width}×{_height}");
+        RadioLog.Info($"演出特效层已就绪：{_width}×{_height}（缩放至 {_targetWidth}×{_targetHeight}）");
         return true;
     }
 
@@ -310,45 +316,64 @@ internal sealed class ShowEffectChannel : IDisposable
     {
         if (_disposed || !IsReady || _swapChain == IntPtr.Zero) return;
 
-        width = Math.Max(1, width);
-        height = Math.Max(1, height);
+        var targetW = Math.Max(1, width);
+        var targetH = Math.Max(1, height);
+        var (renderW, renderH) = ComputeRenderSize(targetW, targetH);
 
         lock (_pipeLock)
         {
-            if (width == _width && height == _height) return;
+            if (targetW == _targetWidth && targetH == _targetHeight) return;
 
-            ReleaseRenderTarget();
+            _targetWidth = targetW;
+            _targetHeight = targetH;
 
-            // BufferCount 传 0 表示沿用原来的双缓冲
-            var result = D3D11.ResizeBuffers(_swapChain, 0, (uint)width, (uint)height);
-            if (result != 0)
+            if (renderW != _width || renderH != _height)
             {
-                RadioLog.Warn($"演出特效层：调整缓冲尺寸失败 0x{result:X8}");
-                return;
+                ReleaseRenderTarget();
+
+                // BufferCount 传 0 表示沿用原来的双缓冲
+                var result = D3D11.ResizeBuffers(_swapChain, 0, (uint)renderW, (uint)renderH);
+                if (result != 0)
+                {
+                    RadioLog.Warn($"演出特效层：调整缓冲尺寸失败 0x{result:X8}");
+                    return;
+                }
+
+                _width = renderW;
+                _height = renderH;
+
+                _renderTarget = D3D11.CreateRenderTargetView(_device, D3D11.GetBackBuffer(_swapChain));
+                if (_renderTarget == IntPtr.Zero)
+                {
+                    RadioLog.Warn("演出特效层：换尺寸后重建渲染目标失败");
+                    return;
+                }
+
+                _stage!.Width = renderW;
+                _stage.Height = renderH;
+                _draw!.Width = renderW;
+                _draw.Height = renderH;
+
+                foreach (var effect in _effects) effect.OnResize(renderW, renderH);
             }
 
-            _width = width;
-            _height = height;
-
-            _renderTarget = D3D11.CreateRenderTargetView(_device, D3D11.GetBackBuffer(_swapChain));
-            if (_renderTarget == IntPtr.Zero)
-            {
-                RadioLog.Warn("演出特效层：换尺寸后重建渲染目标失败");
-                return;
-            }
-
-            _stage!.Width = width;
-            _stage.Height = height;
-            _draw!.Width = width;
-            _draw.Height = height;
-
-            foreach (var effect in _effects) effect.OnResize(width, height);
-
+            ApplyVisualScale();
             Render();
             Commit();
         }
 
-        RadioLog.Info($"演出特效层已换尺寸：{width}×{height}");
+        RadioLog.Info($"演出特效层已换尺寸：{_width}×{_height}（缩放至 {_targetWidth}×{_targetHeight}）");
+    }
+
+    private static (int Width, int Height) ComputeRenderSize(int targetW, int targetH)
+    {
+        if (targetW <= MaxRenderWidth && targetH <= MaxRenderHeight)
+            return (targetW, targetH);
+
+        var scale = Math.Min((double)MaxRenderWidth / targetW, (double)MaxRenderHeight / targetH);
+        var w = Math.Max(2, ((int)Math.Round(targetW * scale)) & ~1);
+        var h = Math.Max(2, ((int)Math.Round(targetH * scale)) & ~1);
+        return (w, h);
     }
 
     /// <summary>演出层收起来时停绘，别在看不见的时候还 30 帧空转。</summary>
@@ -445,7 +470,10 @@ internal sealed class ShowEffectChannel : IDisposable
 
             try
             {
+                var frameStart = _clock.ElapsedMilliseconds;
                 lock (_pipeLock) Render();
+                var elapsed = _clock.ElapsedMilliseconds - frameStart;
+                if (elapsed < MinFrameMs) Thread.Sleep((int)(MinFrameMs - elapsed));
             }
             catch (Exception exception)
             {
@@ -482,7 +510,20 @@ internal sealed class ShowEffectChannel : IDisposable
         hr = Vt<AddVisualDelegate>(_groupVisual, 16)(_groupVisual, _wpfVisual, 0, IntPtr.Zero);
         if (hr != 0) return false;
 
+        ApplyVisualScale();
         return Vt<AddVisualDelegate>(_groupVisual, 16)(_groupVisual, _visual, 0, _wpfVisual) == 0;
+    }
+
+    private void ApplyVisualScale()
+    {
+        if (_visual == IntPtr.Zero || _width <= 0 || _height <= 0) return;
+
+        var hrMode = Vt<SetBitmapInterpolationModeDelegate>(_visual, 11)(_visual, 1);
+        var matrix = Matrix3x2.CreateScale((float)_targetWidth / _width, (float)_targetHeight / _height);
+        // MSVC COM 虚表中同组重载逆序排布：7 是 IDCompositionTransform*，8 才是 const D2D_MATRIX_3X2_F&
+        var hrTx = Vt<SetTransformMatrixDelegate>(_visual, 8)(_visual, ref matrix);
+        if (hrMode != 0 || hrTx != 0)
+            RadioLog.Warn($"演出特效层：Visual 缩放设置失败 mode=0x{hrMode:X8} tx=0x{hrTx:X8}");
     }
 
     private void Render()
@@ -904,4 +945,10 @@ internal sealed class ShowEffectChannel : IDisposable
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int CommitDelegate(IntPtr device);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int SetTransformMatrixDelegate(IntPtr visual, ref Matrix3x2 matrix);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int SetBitmapInterpolationModeDelegate(IntPtr visual, int mode);
 }

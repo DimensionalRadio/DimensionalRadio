@@ -105,13 +105,12 @@ public partial class ShowStageView : UserControl
             BuildCrimeBand();
             BuildCrimeProgress();
             BuildMeteors();
-            StartHoloArcs();
-            SyncHoloSpectrumTimer();
             ApplyWorkAreaInset();
             UpdatePresetLayout();
             UpdateRecordRotation();
-            if (IsPreview) return;
-            ((Storyboard)Resources["StagePulse"]).Begin(this, true);
+            SyncHoloArcs();
+            SyncHoloSpectrumTimer();
+            SyncStagePulse();
         };
         Unloaded += (_, _) =>
         {
@@ -189,7 +188,11 @@ public partial class ShowStageView : UserControl
             ApplySpectrumStyle();
 
         if (e.PropertyName is "ShowName" or "IsVinyl" or "Layout")
+        {
             UpdatePresetLayout();
+            SyncHoloArcs();
+            SyncStagePulse();
+        }
 
         if (e.PropertyName == "Title")
             AnimateTrackChange();
@@ -203,7 +206,12 @@ public partial class ShowStageView : UserControl
         }
 
         if (e.PropertyName == "IsPlaying")
+        {
             UpdateRecordRotation();
+            SyncHoloArcs();
+            SyncHoloSpectrumTimer();
+            SyncStagePulse();
+        }
 
         if (e.PropertyName == "LyricsPanel")
             RenderVinylLyrics();
@@ -954,10 +962,15 @@ public partial class ShowStageView : UserControl
 
     private void SyncHoloSpectrumTimer()
     {
-        var active = !IsPreview && IsLoaded && !IsVinyl && CurrentLayout == StageLayout.Holo;
+        var active = !IsPreview && IsLoaded && !IsVinyl && CurrentLayout == StageLayout.Holo && CurrentPlaying;
         if (!active)
         {
             _spectrumTimer?.Stop();
+            if (_holoBarScales[0] is not null)
+            {
+                for (var index = 0; index < HoloSpectrumBars; index++)
+                    _holoBarScales[index].ScaleY = 0.14;
+            }
             return;
         }
 
@@ -1013,19 +1026,48 @@ public partial class ShowStageView : UserControl
         }
     }
 
-    /// <summary>两圈断续弧反向慢转，只在上半圈露面。</summary>
-    private void StartHoloArcs()
-    {
-        if (IsPreview) return;
+    private bool _holoArcsRunning;
 
-        HoloArcOuter.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(96))
+    /// <summary>两圈断续弧反向慢转，只在上半圈露面；仅全息版式播放时运行。</summary>
+    private void SyncHoloArcs()
+    {
+        var active = !IsPreview && IsLoaded && !IsVinyl && CurrentLayout == StageLayout.Holo && CurrentPlaying;
+        if (active == _holoArcsRunning) return;
+        _holoArcsRunning = active;
+
+        if (!active)
+        {
+            HoloArcOuter.BeginAnimation(RotateTransform.AngleProperty, null);
+            HoloArcInner.BeginAnimation(RotateTransform.AngleProperty, null);
+            return;
+        }
+
+        var outer = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(96))
         {
             RepeatBehavior = RepeatBehavior.Forever
-        });
-        HoloArcInner.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(360, 0, TimeSpan.FromSeconds(74))
+        };
+        Timeline.SetDesiredFrameRate(outer, 20);
+        HoloArcOuter.BeginAnimation(RotateTransform.AngleProperty, outer);
+
+        var inner = new DoubleAnimation(360, 0, TimeSpan.FromSeconds(74))
         {
             RepeatBehavior = RepeatBehavior.Forever
-        });
+        };
+        Timeline.SetDesiredFrameRate(inner, 20);
+        HoloArcInner.BeginAnimation(RotateTransform.AngleProperty, inner);
+    }
+
+    private bool _stagePulseRunning;
+
+    private void SyncStagePulse()
+    {
+        var active = !IsPreview && IsLoaded && !IsVinyl && CurrentLayout == StageLayout.Classic && CurrentPlaying;
+        if (active == _stagePulseRunning) return;
+        _stagePulseRunning = active;
+
+        var sb = (Storyboard)Resources["StagePulse"];
+        if (active) sb.Begin(this, true);
+        else sb.Stop(this);
     }
 
     private void ScheduleMarquees()

@@ -222,15 +222,18 @@
 
                             <Border x:Name="LyricClip" Grid.Column="1" Margin="8,0,8,0" ClipToBounds="True"
                                     VerticalAlignment="Center">
-                                <StackPanel x:Name="LyricStack" HorizontalAlignment="Left">
-                                    <StackPanel.RenderTransform>
-                                        <TranslateTransform x:Name="PersistLyricSlide" X="0" />
-                                    </StackPanel.RenderTransform>
-                                    <TextBlock x:Name="PersistLyric" FontSize="{StaticResource Fs12}"
-                                               Foreground="#E6FFFFFF" TextWrapping="NoWrap" HorizontalAlignment="Left" />
-                                    <TextBlock x:Name="PersistTranslation" FontSize="{StaticResource Fs10}"
-                                               Foreground="#A6FFFFFF" Margin="0,1,0,0" TextWrapping="NoWrap"
-                                               HorizontalAlignment="Left" Visibility="Collapsed" />
+                                <!-- 外层横向容器放开宽度测量，防止长文本在平移前被纵向 StackPanel 提前截断 -->
+                                <StackPanel Orientation="Horizontal">
+                                    <StackPanel x:Name="LyricStack" HorizontalAlignment="Left">
+                                        <StackPanel.RenderTransform>
+                                            <TranslateTransform x:Name="PersistLyricSlide" X="0" />
+                                        </StackPanel.RenderTransform>
+                                        <TextBlock x:Name="PersistLyric" FontSize="{StaticResource Fs12}"
+                                                   Foreground="#E6FFFFFF" TextWrapping="NoWrap" HorizontalAlignment="Left" />
+                                        <TextBlock x:Name="PersistTranslation" FontSize="{StaticResource Fs10}"
+                                                   Foreground="#A6FFFFFF" Margin="0,1,0,0" TextWrapping="NoWrap"
+                                                   HorizontalAlignment="Left" Visibility="Collapsed" />
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
@@ -286,7 +289,8 @@
 
                                 <!-- 播放器图标：点它固定唤起播放器，不参与"点击通知"那个设置 -->
                                 <Button x:Name="PanelLogoButton" Grid.Column="2" Width="30" Height="30"
-                                        VerticalAlignment="Top" Margin="0,2,0,0" Cursor="Hand" ToolTip="打开播放器"
+                                        VerticalAlignment="Top" Margin="0,2,0,0" Background="Transparent"
+                                        Cursor="Hand" ToolTip="打开播放器"
                                         Click="OnLogoClick" MouseLeftButtonUp="OnControlMouseUp">
                                     <Button.Template>
                                         <ControlTemplate TargetType="Button">

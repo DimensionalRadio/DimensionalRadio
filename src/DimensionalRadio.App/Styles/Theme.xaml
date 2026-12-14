@@ -515,7 +515,7 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Track" Property="Background" Value="{DynamicResource OkBrush}" />
+                            <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentBrush}" />
                             <Trigger.EnterActions>
                                 <BeginStoryboard>
                                     <Storyboard>
@@ -558,10 +558,13 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Thumb">
-                    <Border x:Name="Root" Background="{DynamicResource ScrollThumbBrush}" CornerRadius="4" Margin="2" />
+                    <Border x:Name="Root" Background="{DynamicResource ScrollThumbBrush}"
+                            CornerRadius="3" Margin="2.5,2" Opacity="0.45" />
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource ScrollThumbHoverBrush}" />
+                            <Setter TargetName="Root" Property="Margin" Value="1,2" />
+                            <Setter TargetName="Root" Property="Opacity" Value="0.92" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -571,7 +574,7 @@
 
     <Style TargetType="ScrollBar">
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Width" Value="10" />
+        <Setter Property="Width" Value="8" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ScrollBar">
@@ -726,7 +729,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">
-                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    <Border Margin="10" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{StaticResource R12}" Padding="5">
                         <Border.Effect>
                             <DropShadowEffect BlurRadius="20" ShadowDepth="5" Opacity="0.3" />
@@ -761,13 +764,27 @@
                 <ControlTemplate TargetType="MenuItem">
                     <Border x:Name="Root" Background="Transparent" CornerRadius="{StaticResource R7}" Padding="{TemplateBinding Padding}"
                             MinWidth="120">
-                        <ContentPresenter ContentSource="Header" VerticalAlignment="Center"
-                                          TextBlock.Foreground="{TemplateBinding Foreground}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="CheckGlyph" Grid.Column="0" Text="&#xE73E;"
+                                       FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs11_5}"
+                                       Foreground="{DynamicResource AccentBrush}" Margin="0,0,8,0"
+                                       VerticalAlignment="Center" Visibility="Collapsed" />
+                            <ContentPresenter Grid.Column="1" ContentSource="Header" VerticalAlignment="Center"
+                                              TextBlock.Foreground="{TemplateBinding Foreground}" />
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible" />
+                        </Trigger>
                         <Trigger Property="IsHighlighted" Value="True">
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource AccentBrush}" />
                             <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                            <Setter TargetName="CheckGlyph" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.4" />
@@ -880,8 +897,17 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Root" Background="Transparent" CornerRadius="{StaticResource R10}" Padding="14,10" Margin="12,2">
-                        <ContentPresenter />
+                    <Border x:Name="Root" Background="Transparent" CornerRadius="{StaticResource R10}" Padding="10,10,14,10" Margin="12,2">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="NavIndicator" Grid.Column="0" Width="3" Height="18" CornerRadius="1.5"
+                                    Background="{DynamicResource AccentBrush}" Margin="0,0,9,0" VerticalAlignment="Center"
+                                    Visibility="Collapsed" />
+                            <ContentPresenter Grid.Column="1" VerticalAlignment="Center" />
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -891,6 +917,7 @@
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource PanelAltBrush}" />
                             <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                            <Setter TargetName="NavIndicator" Property="Visibility" Value="Visible" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

@@ -123,6 +123,28 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     public bool IsStageOnScreen => Enabled && _stage is { IsVisible: true };
 
     public bool IsShowManuallyPaused => _manuallyPaused;
+    private bool _fullscreenSuspended;
+
+    /// <summary>全屏应用遮挡桌面时自动挂起演出层，退出全屏后恢复。</summary>
+    public void SetFullscreenSuspended(bool suspended)
+    {
+        if (_fullscreenSuspended == suspended) return;
+        _fullscreenSuspended = suspended;
+        if (!Enabled || _manuallyPaused) return;
+
+        if (suspended)
+        {
+            HideStage();
+            _lyricsBoard.SetStageWants(false);
+        }
+        else
+        {
+            EnsureStage();
+            _lyricsBoard.SetStageWants(true);
+        }
+
+        SyncShowHosted();
+    }
 
     /// <summary>托盘菜单临时暂停 / 恢复桌面演出，不改动持久化的“桌面演出”开关。</summary>
     public void ToggleShowPaused()
@@ -135,7 +157,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
             HideStage();
             _lyricsBoard.SetStageWants(false);
         }
-        else
+        else if (!_fullscreenSuspended)
         {
             EnsureStage();
             _lyricsBoard.SetStageWants(true);

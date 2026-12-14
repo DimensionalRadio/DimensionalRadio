@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -20,9 +21,9 @@ public partial class PluginCenterView : UserControl
     public PluginCenterView()
     {
         InitializeComponent();
-        _ = new ListWaterfallReveal(PluginList);
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
+        PreviewKeyDown += OnViewPreviewKeyDown;
         Unloaded += OnUnloaded;
     }
 
@@ -50,6 +51,7 @@ public partial class PluginCenterView : UserControl
             if (_vm.ShowHighlightBanner) AnimateBanner(HighlightBanner, HighlightSlide, true, double.PositiveInfinity, -6);
             if (_vm.ShowRejectedBanner) AnimateBanner(RejectedBanner, RejectedSlide, true, double.PositiveInfinity, 8);
             if (_vm.DeveloperMode) AnimateBanner(DeveloperBanner, DeveloperSlide, true, double.PositiveInfinity, 8);
+            if (_vm.IsDrawerOpen) SetDrawerOpen(true, animate: true);
         });
     }
 
@@ -99,6 +101,10 @@ public partial class PluginCenterView : UserControl
 
             case nameof(PluginCenterViewModel.DeveloperMode):
                 SetBannerState(DeveloperBanner, DeveloperSlide, _vm.DeveloperMode, double.PositiveInfinity, 8, animate: true);
+                break;
+
+            case nameof(PluginCenterViewModel.IsDrawerOpen):
+                SetDrawerOpen(_vm.IsDrawerOpen, animate: true);
                 break;
         }
     }
@@ -229,21 +235,111 @@ public partial class PluginCenterView : UserControl
     private bool IsCurrentVersion(FrameworkElement element, int version) =>
         _revealVersions.TryGetValue(element, out var current) && current == version;
 
-    /// <summary>切换左侧选中的插件时，右侧详情卡做 240ms 轻柔淡入 + 上浮过渡。</summary>
-    private void OnPluginSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void OnCardMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (DetailCard is null || DetailSlide is null) return;
+        if (sender is not FrameworkElement { DataContext: PluginItemVm item } || _vm is null) return;
 
-        DetailCard.BeginAnimation(OpacityProperty, null);
-        DetailSlide.BeginAnimation(TranslateTransform.YProperty, null);
-        DetailCard.Opacity = 0.2;
-        DetailSlide.Y = 12;
-
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        // 点卡片右下角的安装/更新按钮时不抢占事件去打开抽屉。
+        for (var current = e.OriginalSource as DependencyObject; current is not null && !ReferenceEquals(current, sender); current = VisualTreeHelper.GetParent(current))
         {
-            var duration = TimeSpan.FromMilliseconds(240);
-            DetailCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0.2, 1, duration) { EasingFunction = EaseOut });
-            DetailSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, duration) { EasingFunction = EaseOut });
-        });
+            if (current is Button) return;
+        }
+
+        _vm.OpenDrawerCommand.Execute(item);
+    }
+
+    private void OnDrawerBackdropClick(object sender, MouseButtonEventArgs e) =>
+        _vm?.CloseDrawerCommand.Execute(null);
+
+    private void OnViewPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _vm is { IsDrawerOpen: true })
+        {
+            _vm.CloseDrawerCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void SetDrawerOpen(bool open, bool animate)
+    {
+        if (DrawerOverlay is null || DrawerBackdrop is null || DrawerSlide is null) return;
+
+        var duration = TimeSpan.FromMilliseconds(220);
+        if (!animate)
+        {
+            DrawerOverlay.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            DrawerBackdrop.Opacity = open ? 1 : 0;
+            DrawerSlide.X = open ? 0 : 460;
+            return;
+        }
+
+        if (open)
+        {
+            DrawerOverlay.Visibility = Visibility.Visible;
+            DrawerBackdrop.BeginAnimation(OpacityProperty, new DoubleAnimation(DrawerBackdrop.Opacity, 1, duration) { EasingFunction = EaseOut });
+            DrawerSlide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(460, 0, duration) { EasingFunction = EaseOut });
+        }
+        else
+        {
+            var slideOut = new DoubleAnimation(DrawerSlide.X, 460, TimeSpan.FromMilliseconds(180)) { EasingFunction = EaseInOut };
+            slideOut.Completed += (_, _) =>
+            {
+                if (_vm is not { IsDrawerOpen: true })
+                    DrawerOverlay.Visibility = Visibility.Collapsed;
+            };
+            DrawerBackdrop.BeginAnimation(OpacityProperty, new DoubleAnimation(DrawerBackdrop.Opacity, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = EaseOut });
+            DrawerSlide.BeginAnimation(TranslateTransform.XProperty, slideOut);
+        }
+    }
+
+    private void OnPickPluginColor(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: PluginSettingVm item }) return;
+        if (Window.GetWindow(this) is not { } owner) return;
+
+        var picker = new ColorPickerWindow(item.Text) { Owner = owner };
+        if (picker.ShowDialog() == true) item.Text = picker.SelectedHex;
+    }
+
+    private void OnAddPluginFolder(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: PluginSettingVm item }) return;
+
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = $"选择{item.Label}"
+        };
+        if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+            item.AddFolder(dialog.FolderName);
+    }
+
+    private void OnProbeLyricFolders(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: PluginSettingVm item }) return;
+
+        var found = LyricsFolderProbe.Find();
+        if (found.Count == 0)
+        {
+            ConfirmWindow.Alert(Window.GetWindow(this), "探测目录", "没找到 QQ 音乐或酷狗的歌词目录。");
+            return;
+        }
+
+        var added = found.Count(path => item.AddFolder(path));
+        if (added == 0)
+            ConfirmWindow.Alert(Window.GetWindow(this), "探测目录", "目录已经在列表里了。");
+    }
+
+    private void OnRemovePluginFolder(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string folder } button) return;
+
+        for (var current = button as DependencyObject; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is FrameworkElement { DataContext: PluginSettingVm item })
+            {
+                item.RemoveFolder(folder);
+                return;
+            }
+        }
     }
 }

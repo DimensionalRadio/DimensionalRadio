@@ -119,6 +119,9 @@ public sealed class PluginHost : IDisposable
     /// <summary>是否处于一键隐藏全部挂件状态（临时态，不改写用户已开启的插件配置）。</summary>
     public bool PanelsTemporarilyHidden { get; private set; }
 
+    /// <summary>挂件显隐或锁定状态变化时通知界面刷新。</summary>
+    public event Action? PanelStateChanged;
+
     /// <summary>一键隐藏或恢复所有桌面挂件窗口（含插件面板与主程序桌面歌词）。</summary>
     public void ToggleAllPanelsHidden()
     {
@@ -158,6 +161,8 @@ public sealed class PluginHost : IDisposable
             RefreshPanelsCore();
             RadioLog.Info("已恢复全部桌面挂件");
         }
+
+        PanelStateChanged?.Invoke();
     }
 
     private void RefreshPanelsCore(string? pluginId = null)
@@ -278,6 +283,7 @@ public sealed class PluginHost : IDisposable
         }
 
         RadioLog.Info($"全体挂件{(locked ? "锁定" : "解锁")}：改了 {changed} 个窗口");
+        PanelStateChanged?.Invoke();
         return changed;
     }
 
@@ -407,6 +413,15 @@ public sealed class PluginHost : IDisposable
         var fallback = plugin?.Settings.FirstOrDefault(setting => setting.Key == key)?.DefaultValue ?? string.Empty;
 
         return _runtime.Settings.GetPluginValue(pluginId, key, fallback);
+    }
+
+    /// <summary>写入某个插件的设置项、落盘并刷新面板与监听界面。</summary>
+    public void SetSetting(string pluginId, string key, string value)
+    {
+        _runtime.Settings.SetPluginValue(pluginId, key, value);
+        _runtime.SavePluginSettings();
+        NotifySettingChanged(pluginId, key, value);
+        PanelStateChanged?.Invoke();
     }
 
     /// <summary>

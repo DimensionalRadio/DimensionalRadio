@@ -17,14 +17,22 @@ internal sealed class GlobalHotkeyManager : IDisposable
     public const string ActionTogglePanels = "togglePanels";
     public const string ActionToggleLock = "toggleLock";
     public const string ActionToggleWallpaper = "toggleWallpaper";
+    public const string ActionStopWallpaper = "stopWallpaper";
+    public const string ActionToggleWallpaperAudio = "toggleWallpaperAudio";
+    public const string ActionToggleShow = "toggleShow";
+    public const string ActionToggleDesktopLyrics = "toggleLyrics";
     public const string ActionToggleWindow = "toggleWindow";
 
     public static readonly IReadOnlyList<HotkeyDefinition> Definitions =
     [
-        new(ActionTogglePanels, "显示 / 隐藏全部挂件", "Ctrl+Alt+H"),
-        new(ActionToggleLock, "锁定 / 解锁全部挂件", "Ctrl+Alt+L"),
+        new(ActionToggleWindow, "显示 / 隐藏主窗口", "Ctrl+Alt+D"),
+        new(ActionToggleShow, "开启 / 关闭桌面演出", "Ctrl+Alt+S"),
+        new(ActionToggleDesktopLyrics, "显示 / 隐藏桌面歌词", "Ctrl+Alt+K"),
         new(ActionToggleWallpaper, "暂停 / 恢复壁纸", "Ctrl+Alt+P"),
-        new(ActionToggleWindow, "显示 / 隐藏主窗口", "Ctrl+Alt+D")
+        new(ActionStopWallpaper, "退出当前壁纸", "Ctrl+Alt+X"),
+        new(ActionToggleWallpaperAudio, "壁纸声音静音 / 恢复", "Ctrl+Alt+M"),
+        new(ActionTogglePanels, "显示 / 隐藏全部挂件", "Ctrl+Alt+H"),
+        new(ActionToggleLock, "锁定 / 解锁全部挂件", "Ctrl+Alt+L")
     ];
 
     private const int WmHotkey = 0x0312;

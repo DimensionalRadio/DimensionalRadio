@@ -8,7 +8,7 @@
 
 一款面向 Windows 10 / 11 的桌面音乐联动工具——当你用喜爱的播放器听歌时，桌面壁纸自动切换至对应作品场景，桌面演出、桌面歌词、音频频谱与多款挂件随之同步律动。
 
-[![Release](https://img.shields.io/badge/version-v1.1.0-6E78FF?style=flat-square)](https://github.com/Gorden-86/DimensionalRadio/releases)
+[![Release](https://img.shields.io/badge/version-v1.1.1-6E78FF?style=flat-square)](https://github.com/Gorden-86/DimensionalRadio/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-5AB8FF?style=flat-square)](https://github.com/Gorden-86/DimensionalRadio)
 [![.NET](https://img.shields.io/badge/.NET-10-8B5CF6?style=flat-square)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-34D399?style=flat-square)](LICENSE)

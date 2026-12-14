@@ -1,11 +1,13 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using DimensionalRadio.App.ViewModels;
+using DimensionalRadio.Plugins;
 using DimensionalRadio.Plugins.Shared;
 
 namespace DimensionalRadio.App.Views;
@@ -13,6 +15,7 @@ namespace DimensionalRadio.App.Views;
 public partial class NowPlayingView : UserControl
 {
     private static readonly IEasingFunction EaseOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+    private static readonly IEasingFunction EaseIn = new CubicEase { EasingMode = EasingMode.EaseIn };
     private static readonly SpectrumVisualTheme AreaTheme = new(
         UseMasks: true,
         ShowPeakMarkers: false,
@@ -24,6 +27,9 @@ public partial class NowPlayingView : UserControl
     private const int SpectrumSensitivityPercent = 100;
 
     private NowPlayingViewModel? _boundVm;
+    private ILyricsShowPanel? _embeddedLyrics;
+    private int _viewTransitionSerial;
+    private bool _isLyricsVisual;
     private readonly DispatcherTimer _spectrumTimer;
     private SpectrumVisualSet? _visuals;
     private SpectrumBandFollower[] _followers = [];
@@ -44,7 +50,11 @@ public partial class NowPlayingView : UserControl
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-        IsVisibleChanged += (_, _) => UpdateSpectrumRunning();
+        IsVisibleChanged += (_, _) =>
+        {
+            UpdateSpectrumRunning();
+            ApplyViewMode(animate: false);
+        };
         SpectrumCanvas.SizeChanged += OnSpectrumSizeChanged;
     }
 
@@ -53,12 +63,15 @@ public partial class NowPlayingView : UserControl
         App.ThemeChanged += ApplySpectrumBrush;
         RebuildSpectrumIfNeeded(force: true);
         UpdateSpectrumRunning();
+        ApplyViewMode(animate: false);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         App.ThemeChanged -= ApplySpectrumBrush;
         _spectrumTimer.Stop();
+        _viewTransitionSerial++;
+        DisposeEmbeddedLyrics();
         Unhook();
     }
 
@@ -66,26 +79,136 @@ public partial class NowPlayingView : UserControl
     {
         Unhook();
         _boundVm = e.NewValue as NowPlayingViewModel;
-        if (_boundVm is not null) _boundVm.PropertyChanged += OnVmPropertyChanged;
+        if (_boundVm is not null)
+        {
+            _boundVm.PropertyChanged += OnVmPropertyChanged;
+            _boundVm.PanelFrameUpdated += OnPanelFrameUpdated;
+        }
         ApplySpectrumBrush();
         UpdateSpectrumRunning();
+        ApplyViewMode(animate: false);
     }
 
     private void Unhook()
     {
         if (_boundVm is null) return;
         _boundVm.PropertyChanged -= OnVmPropertyChanged;
+        _boundVm.PanelFrameUpdated -= OnPanelFrameUpdated;
         _boundVm = null;
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(NowPlayingViewModel.IsLyricsView))
+        {
+            ApplyViewMode(animate: true);
+            return;
+        }
+
         if (e.PropertyName != nameof(NowPlayingViewModel.Cover)) return;
 
         // 切歌换封面时柔和淡入，不闪屏，同时刷新面积频谱的封面跟随色。
         CoverArt.BeginAnimation(OpacityProperty,
             new DoubleAnimation(0.25, 1, TimeSpan.FromMilliseconds(240)) { EasingFunction = EaseOut });
         ApplySpectrumBrush();
+    }
+
+    private void ApplyViewMode(bool animate)
+    {
+        if (!IsVisible || _boundVm is null)
+        {
+            _viewTransitionSerial++;
+            DisposeEmbeddedLyrics();
+            return;
+        }
+
+        var toLyrics = _boundVm.IsLyricsView;
+        if (toLyrics) EnsureEmbeddedLyrics();
+
+        if (!animate || toLyrics == _isLyricsVisual)
+        {
+            _viewTransitionSerial++;
+            _isLyricsVisual = toLyrics;
+
+            WorkbenchLayer.BeginAnimation(OpacityProperty, null);
+            LyricsLayer.BeginAnimation(OpacityProperty, null);
+            WorkbenchSlide.BeginAnimation(TranslateTransform.YProperty, null);
+            LyricsSlide.BeginAnimation(TranslateTransform.YProperty, null);
+
+            WorkbenchLayer.Visibility = toLyrics ? Visibility.Collapsed : Visibility.Visible;
+            WorkbenchLayer.IsHitTestVisible = !toLyrics;
+            WorkbenchLayer.Opacity = toLyrics ? 0 : 1;
+            WorkbenchSlide.Y = 0;
+
+            LyricsLayer.Visibility = toLyrics ? Visibility.Visible : Visibility.Collapsed;
+            LyricsLayer.IsHitTestVisible = toLyrics;
+            LyricsLayer.Opacity = toLyrics ? 1 : 0;
+            LyricsSlide.Y = 0;
+
+            if (!toLyrics) DisposeEmbeddedLyrics();
+            return;
+        }
+
+        _isLyricsVisual = toLyrics;
+        var serial = ++_viewTransitionSerial;
+
+        var outLayer = toLyrics ? (UIElement)WorkbenchLayer : LyricsLayer;
+        var outSlide = toLyrics ? WorkbenchSlide : LyricsSlide;
+        var inLayer = toLyrics ? (UIElement)LyricsLayer : WorkbenchLayer;
+        var inSlide = toLyrics ? LyricsSlide : WorkbenchSlide;
+
+        outLayer.IsHitTestVisible = false;
+        inLayer.Visibility = Visibility.Visible;
+        inLayer.IsHitTestVisible = true;
+
+        var exitDuration = TimeSpan.FromMilliseconds(170);
+        var enterDuration = TimeSpan.FromMilliseconds(240);
+
+        var outFade = new DoubleAnimation(outLayer.Opacity, 0, exitDuration) { EasingFunction = EaseIn };
+        outFade.Completed += (_, _) =>
+        {
+            if (serial != _viewTransitionSerial) return;
+            outLayer.Visibility = Visibility.Collapsed;
+            if (!toLyrics) DisposeEmbeddedLyrics();
+        };
+        outLayer.BeginAnimation(OpacityProperty, outFade);
+        outSlide.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(outSlide.Y, toLyrics ? -10 : 10, exitDuration) { EasingFunction = EaseIn });
+
+        inLayer.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(inLayer.Opacity, 1, enterDuration) { EasingFunction = EaseOut });
+        inSlide.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(toLyrics ? 14 : -14, 0, enterDuration) { EasingFunction = EaseOut });
+    }
+
+    private void EnsureEmbeddedLyrics()
+    {
+        if (_boundVm is null) return;
+
+        if (_embeddedLyrics is null)
+        {
+            _embeddedLyrics = _boundVm.CreateLyricsPanel();
+            if (_embeddedLyrics?.Content is UIElement content)
+                FullLyricsHost.Child = content;
+            FullLyricsMissing.Visibility = _embeddedLyrics is null ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (_embeddedLyrics is not null && _boundVm.CurrentPanelFrame is { } frame)
+            OnPanelFrameUpdated(frame);
+    }
+
+    private void DisposeEmbeddedLyrics()
+    {
+        FullLyricsHost.Child = null;
+        if (_embeddedLyrics is null) return;
+        try { _embeddedLyrics.Dispose(); } catch { }
+        _embeddedLyrics = null;
+    }
+
+    private void OnPanelFrameUpdated(LyricsPanelFrame? frame)
+    {
+        if (_embeddedLyrics is null || frame is null) return;
+        try { _embeddedLyrics.Render(frame); } catch { }
     }
 
     private void OnCoverBadgeClick(object sender, MouseButtonEventArgs e)
@@ -222,5 +345,29 @@ public partial class NowPlayingView : UserControl
         }
 
         _visuals.ApplyLevels(_renderLevels, animate: false);
+    }
+
+    private void OnLyricSourceClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || DataContext is not NowPlayingViewModel vm) return;
+
+        if (!vm.HasLyricSources)
+        {
+            vm.OpenLyricsSettingsOrStore();
+            return;
+        }
+
+        var menu = new ContextMenu
+        {
+            PlacementTarget = button,
+            Placement = PlacementMode.Bottom
+        };
+        vm.PopulateLyricSourceMenu(menu.Items);
+
+        var settingsItem = new MenuItem { Header = "歌词扩展设置…" };
+        settingsItem.Click += (_, _) => vm.OpenLyricsSettingsOrStore();
+        menu.Items.Add(settingsItem);
+
+        menu.IsOpen = true;
     }
 }

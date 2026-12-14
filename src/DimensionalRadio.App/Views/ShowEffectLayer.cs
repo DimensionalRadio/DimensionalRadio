@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
@@ -342,7 +343,7 @@ internal sealed class ShowEffectLayer : Canvas
         return CreateField(CreateTiling(_rainLayer, drawing, seconds, 0, upward: false, swayAmp: 0, swaySec: 0), opacity);
     }
 
-    private DrawingBrush CreateTiling(Canvas owner, Drawing drawing, double seconds, double delay,
+    private ImageBrush CreateTiling(Canvas owner, Drawing drawing, double seconds, double delay,
         bool upward, double swayAmp, double swaySec)
     {
         var fall = new TranslateTransform();
@@ -353,7 +354,7 @@ internal sealed class ShowEffectLayer : Canvas
         layout.Children.Add(sway);
         layout.Children.Add(gust);
 
-        var tiling = new DrawingBrush(drawing)
+        var tiling = new ImageBrush(BakeToBitmap(drawing))
         {
             TileMode = TileMode.Tile,
             Viewport = new Rect(0, 0, StageWidth, StageHeight),
@@ -363,19 +364,22 @@ internal sealed class ShowEffectLayer : Canvas
             Stretch = Stretch.None,
             Transform = layout
         };
+        RenderOptions.SetBitmapScalingMode(tiling, BitmapScalingMode.LowQuality);
 
-        fall.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation
+        var fallAnim = new DoubleAnimation
         {
             From = 0,
             To = upward ? -StageHeight : StageHeight,
             Duration = TimeSpan.FromSeconds(seconds),
             BeginTime = TimeSpan.FromSeconds(delay),
             RepeatBehavior = RepeatBehavior.Forever
-        });
+        };
+        Timeline.SetDesiredFrameRate(fallAnim, 24);
+        fall.BeginAnimation(TranslateTransform.YProperty, fallAnim);
 
         if (swayAmp > 0 && swaySec > 0)
         {
-            sway.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation
+            var swayAnim = new DoubleAnimation
             {
                 From = -swayAmp,
                 To = swayAmp,
@@ -383,11 +387,26 @@ internal sealed class ShowEffectLayer : Canvas
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            });
+            };
+            Timeline.SetDesiredFrameRate(swayAnim, 24);
+            sway.BeginAnimation(TranslateTransform.XProperty, swayAnim);
         }
 
         _gusts.Add((owner, gust));
         return tiling;
+    }
+
+    /// <summary>把整张矢量平铺图一次性烘焙成位图，避免透明窗口每帧重光栅化几百个渐变椭圆。</summary>
+    private static BitmapSource BakeToBitmap(Drawing drawing)
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+            dc.DrawDrawing(drawing);
+
+        var bitmap = new RenderTargetBitmap((int)StageWidth, (int)StageHeight, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
     }
 
     private static void DrawWrapped(double x, double y, double margin, Action<double, double> draw)

@@ -741,6 +741,33 @@ public partial class App : Application
                 _runtime?.ToggleWallpaperPaused();
                 break;
 
+            case GlobalHotkeyManager.ActionStopWallpaper:
+                if (_runtime is not null) _ = _runtime.ExitWallpaperAsync();
+                break;
+
+            case GlobalHotkeyManager.ActionToggleWallpaperAudio:
+                if (_runtime is not null)
+                {
+                    var updated = _runtime.Settings.Clone();
+                    updated.WallpaperAudioEnabled = !updated.WallpaperAudioEnabled;
+                    _runtime.UpdateSettings(updated);
+                }
+                break;
+
+            case GlobalHotkeyManager.ActionToggleShow:
+                if (MainWindow?.DataContext is MainViewModel showVm)
+                    showVm.Show.Enabled = !showVm.Show.Enabled;
+                break;
+
+            case GlobalHotkeyManager.ActionToggleDesktopLyrics:
+                if (_runtime is not null)
+                {
+                    var updated = _runtime.Settings.Clone();
+                    updated.DesktopLyrics = !updated.DesktopLyrics;
+                    _runtime.UpdateSettings(updated);
+                }
+                break;
+
             case GlobalHotkeyManager.ActionToggleWindow:
                 if (MainWindow is MainWindow main)
                 {

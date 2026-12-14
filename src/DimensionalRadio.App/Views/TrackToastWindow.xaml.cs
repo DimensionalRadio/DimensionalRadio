@@ -1,10 +1,13 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core.Storage;
@@ -48,6 +51,26 @@ public partial class TrackToastWindow : Window
     }
 
     private static readonly double[] BarCharacter = [0.86, 1.06, 0.94, 1.12, 0.90, 1.0, 0.82, 1.04];
+
+    private static readonly Brush ScrollFadeMask = CreateScrollFadeMask();
+
+    private static Brush CreateScrollFadeMask()
+    {
+        var mask = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 0),
+            GradientStops =
+            [
+                new GradientStop(Colors.Transparent, 0.0),
+                new GradientStop(Colors.Black, 0.04),
+                new GradientStop(Colors.Black, 0.96),
+                new GradientStop(Colors.Transparent, 1.0)
+            ]
+        };
+        mask.Freeze();
+        return mask;
+    }
 
     private const int GwlExStyle = -20;
     private const int WsExToolWindow = 0x00000080;
@@ -156,6 +179,9 @@ public partial class TrackToastWindow : Window
     private double _waveAmplitude;
     private readonly PointCollection _wavePoints = new(WavePointCount);
     private readonly Action<double>? _onSeek;
+    private readonly Action<ItemCollection>? _populateLyricSources;
+    private Window? _activeContextMenu;
+    private bool _contextMenuOpen;
 
     private double _animStartW;
     private double _animStartH;
@@ -177,7 +203,8 @@ public partial class TrackToastWindow : Window
         Func<string>? readTranslation = null,
         Action? onOpenPlayer = null,
         Action<double>? onSeek = null,
-        PlaybackProgress? progress = null)
+        PlaybackProgress? progress = null,
+        Action<ItemCollection>? populateLyricSources = null)
     {
         InitializeComponent();
         _onOpenNowPlaying = onOpenNowPlaying;
@@ -190,6 +217,7 @@ public partial class TrackToastWindow : Window
         _onOpenPlayer = onOpenPlayer;
         _onSeek = onSeek;
         _progress = progress;
+        _populateLyricSources = populateLyricSources;
         _waveBars = [WaveBar0, WaveBar1, WaveBar2, WaveBar3, WaveBar4, WaveBar5, WaveBar6, WaveBar7];
         _persistBars = [PersistBar0, PersistBar1, PersistBar2, PersistBar3, PersistBar4];
 
@@ -254,6 +282,27 @@ public partial class TrackToastWindow : Window
     {
         ApplyOptionsFields(options, monitorIndex);
         _relocatePending = false; // 切歌优先：按新位置直接展开，不再补那次换位重摆
+
+        // 用户正在操作播控或完整面板时切歌：直接原地刷新歌曲信息与进度，不重弹切歌通知打断操作
+        if (IsVisible && _phase is ToastPhase.Controls or ToastPhase.ToControls)
+        {
+            _seekDragging = false;
+            _seekFloorFraction = 0;
+            _drawingElapsedBeforePanel = 0;
+            if (PanelSeekHit.IsMouseCaptured) PanelSeekHit.ReleaseMouseCapture();
+
+            ApplyVisualContent(media);
+            AnchorToScreen(options.Position, monitorIndex);
+            _lastTickUtc = DateTime.UtcNow;
+
+            if (!_frameTimer.IsEnabled)
+            {
+                _frameTimer.Interval = TimeSpan.FromMilliseconds(16);
+                _frameTimer.Start();
+            }
+            return;
+        }
+
         ResetPanelState();
         ApplyVisualContent(media);
 
@@ -265,9 +314,9 @@ public partial class TrackToastWindow : Window
             BeginEntryAnimation();
             Show();
         }
-        else if (_phase is ToastPhase.Persistent or ToastPhase.ToPersistent or ToastPhase.Controls or ToastPhase.ToControls)
+        else if (_phase is ToastPhase.Persistent or ToastPhase.ToPersistent)
         {
-            // 常驻歌词条或手动展开的控制器上切歌：重新展开成通知，走完停留再回常驻
+            // 常驻歌词条上切歌：重新展开成通知，走完停留再回常驻
             CaptureAnimStart();
             ProgressRing.Opacity = 0;
             ProgressRing.StrokeDashOffset = PerimeterDashUnits;
@@ -1128,14 +1177,24 @@ public partial class TrackToastWindow : Window
 
         var available = _persistentTargetWidth - chrome - 4;
         var overflow = textWidth - available;
-        if (overflow <= 2) return;
+        if (overflow <= 2)
+        {
+            LyricStack.Margin = new Thickness(0);
+            LyricClip.OpacityMask = null;
+            return;
+        }
 
-        // 开头停一下，匀速走完，末尾停一下再回来
-        var travel = overflow / 34.0;
+        // 需要滚动时左右各留 10px 缓冲 + 边缘渐隐，保证起止停顿时首尾字清晰，滚动经过边界不硬切
+        const double fadePad = 10;
+        LyricStack.Margin = new Thickness(fadePad, 0, fadePad, 0);
+        LyricClip.OpacityMask = ScrollFadeMask;
+
+        var totalShift = overflow + fadePad * 2;
+        var travel = totalShift / 34.0;
         var anim = new DoubleAnimationUsingKeyFrames { RepeatBehavior = RepeatBehavior.Forever };
         anim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.2))));
-        anim.KeyFrames.Add(new LinearDoubleKeyFrame(-overflow, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.2 + travel))));
-        anim.KeyFrames.Add(new LinearDoubleKeyFrame(-overflow, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(2.4 + travel))));
+        anim.KeyFrames.Add(new LinearDoubleKeyFrame(-totalShift, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.2 + travel))));
+        anim.KeyFrames.Add(new LinearDoubleKeyFrame(-totalShift, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(2.4 + travel))));
         anim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(2.4 + travel * 2.0))));
         PersistLyricSlide.BeginAnimation(TranslateTransform.XProperty, anim);
     }
@@ -1176,8 +1235,8 @@ public partial class TrackToastWindow : Window
         _lastTickUtc = DateTime.UtcNow;
         _hoverPending = false;
 
-        // 拖进度条拖到窗口外面时不能收，等松手那一拍再判
-        if (_seekDragging) return;
+        // 拖进度条或右键菜单打开期间不能收，等结束再判
+        if (_seekDragging || _contextMenuOpen) return;
 
         if (_phase is ToastPhase.Controls or ToastPhase.ToControls)
         {
@@ -1267,10 +1326,17 @@ public partial class TrackToastWindow : Window
         else BeginCollapse();
     }
 
-    /// <summary>右键在常驻条和播控之间来回切；通知态右键直接收起。</summary>
+    /// <summary>右键弹出歌词源切换与当前形态快捷动作；未接入歌词源时保持原直接切换行为。</summary>
     private void OnRightClick(object sender, MouseButtonEventArgs e)
     {
         if (e.Handled) return;
+
+        if (_populateLyricSources is not null)
+        {
+            ShowPopupMenu();
+            e.Handled = true;
+            return;
+        }
 
         switch (_phase)
         {
@@ -1298,6 +1364,185 @@ public partial class TrackToastWindow : Window
         }
 
         BeginCollapse();
+    }
+
+    private void ShowPopupMenu()
+    {
+        if (_populateLyricSources is null) return;
+
+        try { _activeContextMenu?.Close(); } catch { }
+        _activeContextMenu = null;
+
+        var items = new StackPanel();
+        Window? menuWindow = null;
+
+        void CloseMenu()
+        {
+            if (menuWindow is null) return;
+            var closing = menuWindow;
+            menuWindow = null;
+            try { closing.Close(); } catch { }
+        }
+
+        void AddMenuRow(string glyph, string label, Action action, bool accentIcon = true)
+        {
+            var row = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(12, 8, 16, 8),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand
+            };
+
+            var content = new StackPanel { Orientation = Orientation.Horizontal };
+            content.Children.Add(new TextBlock
+            {
+                Text = glyph,
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 12,
+                Width = 20,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = (Brush)Application.Current.FindResource(accentIcon ? "AccentBrush" : "MutedBrush")
+            });
+            content.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = (Brush)Application.Current.FindResource("TextBrush")
+            });
+            row.Child = content;
+
+            row.MouseEnter += (_, _) => row.Background = (Brush)Application.Current.FindResource("HoverBrush");
+            row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+            row.MouseLeftButtonUp += (_, args) =>
+            {
+                args.Handled = true;
+                CloseMenu();
+                action();
+            };
+            items.Children.Add(row);
+        }
+
+        void AddMenuSeparator()
+        {
+            items.Children.Add(new Rectangle
+            {
+                Height = 1,
+                Margin = new Thickness(8, 4, 8, 4),
+                Fill = (Brush)Application.Current.FindResource("BorderBrush"),
+                Opacity = 0.7
+            });
+        }
+
+        var holder = new ContextMenu();
+        _populateLyricSources(holder.Items);
+        foreach (var raw in holder.Items)
+        {
+            if (raw is Separator)
+            {
+                AddMenuSeparator();
+                continue;
+            }
+
+            if (raw is MenuItem mi)
+            {
+                var target = mi;
+                var label = target.Header?.ToString() ?? string.Empty;
+                var glyph = target.IsChecked ? "\uE73E" : label == "重新搜索歌词" ? "\uE72C" : string.Empty;
+                AddMenuRow(glyph, label, () => target.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
+            }
+        }
+
+        AddMenuSeparator();
+        switch (_phase)
+        {
+            case ToastPhase.Persistent:
+                AddMenuRow("\uE768", "展开播控", () => BeginToControls(ShapeForMode() ?? ToastShape.Compact), accentIcon: false);
+                break;
+            case ToastPhase.Controls:
+                AddMenuRow("\uE70E", "收起面板", CollapseControls, accentIcon: false);
+                break;
+            default:
+                AddMenuRow("\uE711", "收起通知", () =>
+                {
+                    if (_persistent) BeginToPersistent();
+                    else BeginCollapse();
+                }, accentIcon: false);
+                break;
+        }
+
+        var card = new Border
+        {
+            MinWidth = 176,
+            Margin = new Thickness(12),
+            Padding = new Thickness(6),
+            CornerRadius = new CornerRadius(12),
+            Background = (Brush)Application.Current.FindResource("PanelBrush"),
+            BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            Effect = new DropShadowEffect
+            {
+                BlurRadius = 18,
+                ShadowDepth = 4,
+                Opacity = 0.32,
+                Color = Colors.Black
+            },
+            Child = items
+        };
+
+        menuWindow = new Window
+        {
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            Background = Brushes.Transparent,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            Topmost = true,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            FontFamily = (FontFamily)Application.Current.FindResource("UiFont"),
+            Content = card
+        };
+
+        _contextMenuOpen = true;
+        _leaveGrace = -1;
+        _activeContextMenu = menuWindow;
+
+        menuWindow.Deactivated += (_, _) => CloseMenu();
+        menuWindow.KeyDown += (_, args) =>
+        {
+            if (args.Key == Key.Escape) CloseMenu();
+        };
+        menuWindow.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeContextMenu, menuWindow))
+                _activeContextMenu = null;
+            _contextMenuOpen = false;
+            if (!IsMouseOver && _phase is ToastPhase.Controls or ToastPhase.ToControls)
+                _leaveGrace = LeaveGraceSeconds;
+        };
+        menuWindow.Loaded += (_, _) =>
+        {
+            if (GetCursorPos(out var pt))
+            {
+                var dpi = VisualTreeHelper.GetDpi(menuWindow);
+                var x = pt.X / dpi.DpiScaleX;
+                var y = pt.Y / dpi.DpiScaleY;
+                var area = SystemParameters.WorkArea;
+                var w = menuWindow.ActualWidth;
+                var h = menuWindow.ActualHeight;
+                var left = x + w <= area.Right ? x - 8 : x - w + 8;
+                var top = y + h <= area.Bottom ? y - 6 : y - h + 6;
+                menuWindow.Left = Math.Clamp(left, area.Left, Math.Max(area.Left, area.Right - w));
+                menuWindow.Top = Math.Clamp(top, area.Top, Math.Max(area.Top, area.Bottom - h));
+            }
+
+            var hwnd = new WindowInteropHelper(menuWindow).Handle;
+            if (hwnd != IntPtr.Zero) SetForegroundWindow(hwnd);
+            menuWindow.Activate();
+        };
+
+        menuWindow.Show();
     }
 
     /// <summary>面板上的播放器图标：固定唤起播放器，不参与"点击通知"那个设置。</summary>
@@ -1452,4 +1697,19 @@ public partial class TrackToastWindow : Window
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out NativePoint lpPoint);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
 }

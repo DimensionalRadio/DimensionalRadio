@@ -172,8 +172,8 @@
                             <StackPanel>
                                 <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs18}"
                                            Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
-                                <TextBlock Text="随曲切换动态壁纸" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
-                                <TextBlock Text="读取系统播放状态，自动匹配对应作品与视频场景" Style="{StaticResource Caption}"
+                                <TextBlock Text="动态壁纸与壁纸中心" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
+                                <TextBlock Text="监听播放状态自动切场景，也可在壁纸中心下载或导入本地视频" Style="{StaticResource Caption}"
                                            TextWrapping="Wrap" Margin="0,4,0,0" />
                             </StackPanel>
                         </Border>
@@ -182,8 +182,8 @@
                             <StackPanel>
                                 <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs18}"
                                            Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
-                                <TextBlock Text="桌面歌词与挂件" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
-                                <TextBlock Text="支持多源逐字歌词、切歌通知、媒体卡片、天气与监控" Style="{StaticResource Caption}"
+                                <TextBlock Text="桌面演出与灵动岛" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
+                                <TextBlock Text="多套舞台特效、逐字桌面歌词、切歌灵动岛与可摆设桌面挂件" Style="{StaticResource Caption}"
                                            TextWrapping="Wrap" Margin="0,4,0,0" />
                             </StackPanel>
                         </Border>
@@ -193,7 +193,7 @@
                                 <TextBlock Text="&#xEA86;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs18}"
                                            Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
                                 <TextBlock Text="本地运行 · 按需扩展" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
-                                <TextBlock Text="数据仅存于本机，所有联网能力由你按需安装插件开启" Style="{StaticResource Caption}"
+                                <TextBlock Text="曲库与配置均存于本机，所有联网能力由你按需安装扩展开启" Style="{StaticResource Caption}"
                                            TextWrapping="Wrap" Margin="0,4,0,0" />
                             </StackPanel>
                         </Border>
@@ -322,28 +322,13 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="通知" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="切歌通知" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <CheckBox x:Name="TrackToastCheck" Grid.Column="1" Style="{StaticResource Check}" VerticalAlignment="Center" />
                             </Grid>
 
                             <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,3" />
 
-                            <!-- 6. RTX 视频超分 -->
-                            <Grid Margin="0,9">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="RTX 视频超分（VSR）" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
-                                    <TextBlock Text="需 RTX 显卡与驱动 VSR" Style="{StaticResource Caption}" Margin="0,2,0,0" />
-                                </StackPanel>
-                                <CheckBox x:Name="VsrCheck" Grid.Column="1" Style="{StaticResource Check}" VerticalAlignment="Center" />
-                            </Grid>
-
-                            <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,3" />
-
-                            <!-- 7. 发送匿名使用统计 -->
+                            <!-- 6. 发送匿名使用统计 -->
                             <Grid Margin="0,9">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -463,9 +448,9 @@
                                 <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}" Padding="7,2" Margin="0,0,8,0">
                                     <TextBlock Text="02" FontSize="{StaticResource Fs11}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                                 </Border>
-                                <TextBlock Text="在「场景库」配置视频壁纸" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="「壁纸中心」与「场景库」" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock Grid.Row="2" Text="新建或选中作品，添加场景并选择本地视频（也可把视频直接拖进主窗口设为当前歌曲的壁纸），切歌命中时自动切换。"
+                            <TextBlock Grid.Row="2" Text="在「壁纸中心」下载在线或选择本地壁纸，或在「场景库」为作品配好视频并拖放本地文件，切歌命中即自动切换。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
                         </Grid>
                     </Border>
@@ -494,9 +479,9 @@
                                 <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}" Padding="7,2" Margin="0,0,8,0">
                                     <TextBlock Text="03" FontSize="{StaticResource Fs11}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                                 </Border>
-                                <TextBlock Text="在「正在播放」关联曲目" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="「桌面演出」与「正在播放」" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock Grid.Row="2" Text="用任意播放器放歌，在「正在播放」查看当前识别与歌词来源；未命中时可直接绑定到指定作品，或导入本地字幕。"
+                            <TextBlock Grid.Row="2" Text="点击左下角底栏封面或首页播放卡可上滑打开「正在播放」，关联曲目或导入字幕；在「演出」页可开启舞台特效。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
                         </Grid>
                     </Border>
@@ -525,9 +510,9 @@
                                 <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}" Padding="7,2" Margin="0,0,8,0">
                                     <TextBlock Text="04" FontSize="{StaticResource Fs11}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                                 </Border>
-                                <TextBlock Text="「设置 → 插件」与壁纸进度" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="灵动岛与扩展配置" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock Grid.Row="2" Text="桌面挂件统一在「设置 → 插件」调节配色、穿透与固定桌面；播放视频壁纸时，悬停屏幕边缘胶囊条可微调画面进度。"
+                            <TextBlock Grid.Row="2" Text="灵动岛支持常驻歌词条与悬停展开播控面板；点开「扩展中心」里的已装扩展即可直接调节配置。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
                         </Grid>
                     </Border>

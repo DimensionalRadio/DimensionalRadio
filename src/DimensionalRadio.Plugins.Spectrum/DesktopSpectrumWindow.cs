@@ -57,8 +57,15 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
     private const double FrameChrome = 12;
 
     /// <summary>背景框与桌面歌词卡保持同款视觉：30% 深黑底、1px 白 14% 描边，垫一层不抢内容。</summary>
-    private static readonly Brush FrameBackground = new SolidColorBrush(Color.FromArgb(0x4D, 0x0A, 0x0A, 0x0C));
-    private static readonly Brush FrameBorderBrush = new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+    private static readonly Brush FrameBackground = FrozenBrush(Color.FromArgb(0x4D, 0x0A, 0x0A, 0x0C));
+    private static readonly Brush FrameBorderBrush = FrozenBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+
+    private static Brush FrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
 
     private static readonly string MemoryPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

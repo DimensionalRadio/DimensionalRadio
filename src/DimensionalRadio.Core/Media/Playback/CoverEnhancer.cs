@@ -65,6 +65,9 @@ public sealed partial class CoverEnhancer
         var provider = ProviderOf(playback);
         if (provider is null || string.IsNullOrWhiteSpace(playback.Title)) return null;
 
+        // 搜索型平台必须等 SMTC 原缩略图到账再搜，确保每个候选都能过视觉指纹校验，不在无图首帧盲放并污染缓存。
+        if ((playback.SourceArtwork ?? playback.Artwork) is not { Length: >= 256 }) return null;
+
         var key = $"{provider}\u0001{CacheKey(playback)}";
         string? url;
         var search = false;
@@ -121,19 +124,31 @@ public sealed partial class CoverEnhancer
         return _inflight.GetOrAdd(url, FetchAsync);
     }
 
-    private async Task<byte[]?> FetchAsync(string url)
+    private Task<byte[]?> FetchAsync(string url) => FetchCoreAsync(url, CancellationToken.None, trackInflight: true);
+
+    private async Task<byte[]?> FetchForVerifyAsync(string url, CancellationToken ct)
+    {
+        if (_cache.TryGetValue(url, out var cached)) return cached;
+        return await FetchCoreAsync(url, ct, trackInflight: false).ConfigureAwait(false);
+    }
+
+    private async Task<byte[]?> FetchCoreAsync(string url, CancellationToken ct, bool trackInflight)
     {
         try
         {
-            using var response = await Http.GetAsync(url).ConfigureAwait(false);
+            using var response = await Http.GetAsync(url, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return null;
 
-            var bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
             if (bytes.Length < 1024) return null;
 
             if (_cache.Count >= CacheLimit) _cache.Clear();
             _cache[url] = bytes;
             return bytes;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
         }
         catch (Exception exception)
         {
@@ -142,7 +157,7 @@ public sealed partial class CoverEnhancer
         }
         finally
         {
-            _inflight.TryRemove(url, out _);
+            if (trackInflight) _inflight.TryRemove(url, out _);
         }
     }
 
@@ -166,6 +181,8 @@ public sealed partial class CoverEnhancer
     private static string CacheKey(PlaybackSnapshot playback) =>
         $"{SongTitleNormalizer.Key(playback.Title)}|{SongTitleNormalizer.ArtistKey(playback.Artist)}|{SongTitleNormalizer.Key(playback.Album)}";
 
+    private sealed record CoverCandidate(string Url, string? AlbumId = null);
+
     private async Task SearchAsync(string key, string provider, PlaybackSnapshot playback)
     {
         string? url = null;
@@ -174,24 +191,53 @@ public sealed partial class CoverEnhancer
 
         try
         {
-            (string? Cover, string? AlbumId) found = provider switch
+            IReadOnlyList<CoverCandidate> candidates = provider switch
             {
-                QQMusic => (await FindQQMusicCoverAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false), null),
-                KuGou => (await FindKuGouCoverAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false), null),
-                Apple => await FindAppleCoverAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false),
-                Soda => (await FindSodaAsync(playback).ConfigureAwait(false), null),
-                _ => (null, null)
+                QQMusic => await FindQQMusicCoverCandidatesAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false),
+                KuGou => ToSingle(await FindKuGouCoverAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false)),
+                Apple => ToSingle(await FindAppleCoverAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false)),
+                Soda => ToSingle(await FindSodaAsync(playback).ConfigureAwait(false)),
+                _ => []
             };
-
-            url = found.Cover;
-            albumId = found.AlbumId;
 
             // 汽水搜索里没有原曲时（比如只剩 TV Size / Remix），
             // 继续用 QQ、酷狗找同名同歌手的封面，最后才回退 SMTC。
-            if (url is null && provider == Soda)
+            if (candidates.Count == 0 && provider == Soda)
             {
-                url = await FindQQMusicCoverAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false)
-                      ?? await FindKuGouCoverAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false);
+                candidates = await FindQQMusicCoverCandidatesAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false);
+                if (candidates.Count == 0)
+                    candidates = ToSingle(await FindKuGouCoverAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false));
+            }
+
+            if (candidates.Count > 0 && (playback.SourceArtwork ?? playback.Artwork) is { Length: >= 256 } reference)
+            {
+                using var cts = new CancellationTokenSource();
+                var verifyTasks = candidates
+                    .Select(c => VerifyCandidateAsync(c, reference, cts.Token))
+                    .ToList();
+
+                while (verifyTasks.Count > 0)
+                {
+                    var finished = await Task.WhenAny(verifyTasks).ConfigureAwait(false);
+                    verifyTasks.Remove(finished);
+
+                    var (candidate, bytes, score) = await finished.ConfigureAwait(false);
+                    if (score is { IsMatch: true } matched && bytes is not null)
+                    {
+                        cts.Cancel();
+                        url = candidate.Url;
+                        albumId = candidate.AlbumId;
+                        _cache[candidate.Url] = bytes;
+                        RadioLog.Info($"封面[{playback.Title}]：{url}（视觉校验通过 diff={matched.MeanAbsDiff:0.0} corr={matched.Pearson:0.00}）");
+                        break;
+                    }
+
+                    if (score is { } rejected)
+                    {
+                        _cache.TryRemove(candidate.Url, out _);
+                        RadioLog.Info($"封面候选未通过视觉校验[{playback.Title}]，跳过：{candidate.Url}（diff={rejected.MeanAbsDiff:0.0} corr={rejected.Pearson:0.00}）");
+                    }
+                }
             }
         }
         catch (Exception exception)
@@ -208,12 +254,8 @@ public sealed partial class CoverEnhancer
             failed = true;
         }
 
-        if (!failed)
-        {
-            RadioLog.Info(url is null
-                ? $"封面：没搜到能用的地址，回退播放器缩略图（{playback.Title} / {playback.Artist} / {playback.Album}）"
-                : $"封面：{url}");
-        }
+        if (!failed && url is null)
+            RadioLog.Info($"封面：没搜到通过校验的地址，回退播放器缩略图（{playback.Title} / {playback.Artist} / {playback.Album}）");
 
         lock (_gate)
         {
@@ -231,6 +273,22 @@ public sealed partial class CoverEnhancer
             _pending.Remove(key);
         }
     }
+
+    private async Task<(CoverCandidate Candidate, byte[]? Bytes, CoverMatchScore? Score)> VerifyCandidateAsync(
+        CoverCandidate candidate, byte[] reference, CancellationToken ct)
+    {
+        var bytes = await FetchForVerifyAsync(candidate.Url, ct).ConfigureAwait(false);
+        if (bytes is null || ct.IsCancellationRequested) return (candidate, null, null);
+
+        var score = await CoverVisualVerifier.CompareAsync(reference, bytes).ConfigureAwait(false);
+        return (candidate, bytes, score);
+    }
+
+    private static IReadOnlyList<CoverCandidate> ToSingle(string? url) =>
+        string.IsNullOrWhiteSpace(url) ? [] : [new CoverCandidate(url)];
+
+    private static IReadOnlyList<CoverCandidate> ToSingle((string? Cover, string? AlbumId) hit) =>
+        string.IsNullOrWhiteSpace(hit.Cover) ? [] : [new CoverCandidate(hit.Cover, hit.AlbumId)];
 
     /// <summary>统一补参数：网易云拼 800，QQ 音乐把缩略尺寸抬到 1500，其他平台只把 http 换成 https。</summary>
     private static string? NormalizeUrl(string? rawUrl)
@@ -283,7 +341,8 @@ public sealed partial class CoverEnhancer
     /// 按专辑名去曲库找那张碟。播放器给的专辑名就是曲库里的名字，靠它定位不会跑到现场版或合辑上。
     /// 顺带把 collectionId 带回去，出问题时拿它一查就知道对应的哪张碟。
     /// </summary>
-    private static async Task<(string? Cover, string? AlbumId)> FindAppleAlbumCoverAsync(string album, string albumKey, string region)
+    private static async Task<(string? Cover, string? AlbumId)> FindAppleAlbumCoverAsync(
+        string album, string albumKey, string artistKey, string region)
     {
         var url = $"https://itunes.apple.com/search?entity=album&limit=8&country={region}" +
                   $"&attribute=albumTerm&term={Uri.EscapeDataString(album)}";
@@ -297,17 +356,25 @@ public sealed partial class CoverEnhancer
         if (!json.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
             return (null, null);
 
+        (string? Cover, string? AlbumId)? fallback = null;
+
         foreach (var item in results.EnumerateArray())
         {
             var artwork = StringProperty(item, "artworkUrl100");
             if (string.IsNullOrEmpty(artwork)) continue;
 
             var nameKey = SongTitleNormalizer.Key(StringProperty(item, "collectionName"));
-            if (string.Equals(nameKey, albumKey, StringComparison.Ordinal))
-                return (RaiseAppleCover(artwork), AppleAlbumIdOf(item));
+            if (!string.Equals(nameKey, albumKey, StringComparison.Ordinal)) continue;
+
+            var singer = StringProperty(item, "artistName") ?? string.Empty;
+            var singerHit = artistKey.Length > 0 && SongTitleNormalizer.SplitArtists(singer)
+                .Any(part => string.Equals(SongTitleNormalizer.ArtistKey(part), artistKey, StringComparison.Ordinal));
+
+            if (singerHit) return (RaiseAppleCover(artwork), AppleAlbumIdOf(item));
+            fallback ??= (RaiseAppleCover(artwork), AppleAlbumIdOf(item));
         }
 
-        return (null, null);
+        return fallback ?? (null, null);
     }
 
     /// <summary>曲库返回的 collectionId 就是这张碟的 ID，没有就返回 null。</summary>
@@ -352,22 +419,32 @@ public sealed partial class CoverEnhancer
         if (searchTitle.Length == 0) searchTitle = title.Trim();
 
         var query = primaryArtist.Length > 0 ? $"{searchTitle} {primaryArtist}" : searchTitle;
+        var stemKey = SongTitleNormalizer.StemKey(title);
         var albumKey = SongTitleNormalizer.Key(cleanAlbum);
+        var artistKey = SongTitleNormalizer.ArtistKey(cleanArtist);
+        var albumIsTitle = albumKey.Length > 0 && string.Equals(albumKey, stemKey, StringComparison.Ordinal);
         (string? Cover, string? AlbumId)? fallback = null;
 
         foreach (var region in AppleRegions)
         {
-            // 先按专辑名整碟定位，播放器给的专辑名就是曲库原名，最不容易跑偏
-            if (albumKey.Length > 0)
-            {
-                var albumHit = await FindAppleAlbumCoverAsync(cleanAlbum, albumKey, region).ConfigureAwait(false);
-                if (albumHit.Cover is not null) return albumHit;
-            }
-
             var url = $"https://itunes.apple.com/search?entity=song&limit=10&country={region}" +
                       $"&term={Uri.EscapeDataString(query)}";
 
-            var songHit = await ReadAppleSearchAsync(url, title, cleanArtist, cleanAlbum).ConfigureAwait(false);
+            var songTask = ReadAppleSearchAsync(url, title, cleanArtist, cleanAlbum);
+            if (albumKey.Length >= 4 && !albumIsTitle)
+            {
+                var albumTask = FindAppleAlbumCoverAsync(cleanAlbum, albumKey, artistKey, region);
+                await Task.WhenAll(albumTask, songTask).ConfigureAwait(false);
+
+                var albumHit = await albumTask.ConfigureAwait(false);
+                if (albumHit.Cover is not null) return albumHit;
+            }
+            else
+            {
+                await songTask.ConfigureAwait(false);
+            }
+
+            var songHit = await songTask.ConfigureAwait(false);
             if (songHit.Exact && songHit.Cover is not null) return (songHit.Cover, songHit.AlbumId);
 
             // 翻到别的区域才命中精确结果时，优先用精确的那份，别拿上一区的近似图顶着
@@ -438,19 +515,12 @@ public sealed partial class CoverEnhancer
     private static partial System.Text.RegularExpressions.Regex GtimgSizePattern();
 
     /// <summary>
-    /// QQ 音乐封面。soso 搜一遍拿专辑和歌手，soso 不给结果再退 smartbox 逐条问详情。
-    ///
-    /// 判定顺序（前两条是强证据，后面才靠版本键）：
-    /// 1. 专辑名完全相等，且专辑名本身不等于歌名 —— 单曲碟的专辑名就是歌名，区分不了版本；
-    /// 2. 版本键和歌手都对得上；
-    /// 3. 版本键对得上但歌手没命中，或者歌手命中但版本键不同，先记着备用。
-    ///
-    /// 为什么不靠歌名里的版本后缀：QQ 上「灼け落ちない翼」有好几条同名，版本全写在专辑和歌手身上，
-    /// 歌名一模一样。只比歌名的话永远命中播放量最高的原版，封面就串了。
+    /// QQ 音乐封面候选列表：按精确度分桶排序（同专辑同歌手 > 同专辑 > 同歌名同版本同歌手），
+    /// 最多取前 4 个交由视觉指纹验真，彻底杜绝提前截胡或无歌手校验兜底造成的串盘。
     /// </summary>
-    private static async Task<string?> FindQQMusicCoverAsync(string title, string artist, string album)
+    private static async Task<IReadOnlyList<CoverCandidate>> FindQQMusicCoverCandidatesAsync(string title, string artist, string album)
     {
-        if (string.IsNullOrWhiteSpace(title)) return null;
+        if (string.IsNullOrWhiteSpace(title)) return [];
 
         var primaryArtist = SongTitleNormalizer.SplitArtists(artist).FirstOrDefault() ?? string.Empty;
         var searchTitle = SongTitleNormalizer.SearchTitle(title);
@@ -459,111 +529,136 @@ public sealed partial class CoverEnhancer
         var artistKey = SongTitleNormalizer.ArtistKey(artist);
         var albumKey = SongTitleNormalizer.Key(album);
         var albumIsTitle = albumKey.Length > 0 && string.Equals(albumKey, stemKey, StringComparison.Ordinal);
-        string? weak = null;
-        string? artistOnly = null;
+        var cleanAlbum = SongTitleNormalizer.SearchTitle(album);
+        if (cleanAlbum.Length == 0) cleanAlbum = album.Trim();
 
-        // 单个候选怎么判。返回非空就是当场定案，返回空可能只是记了个备用
-        string? Consider(QQMusicSong song)
+        var tier1 = new List<string>(); // 专辑匹配 + 歌手匹配（或精确专辑条目）
+        var tier2 = new List<string>(); // 专辑匹配（非单曲复读）
+        var tier3 = new List<string>(); // 歌名 + 版本 + 歌手匹配，或相关专辑候选
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void Collect(QQMusicSong song)
         {
-            if (song.AlbumMid.Length == 0) return null;
-            if (!string.Equals(SongTitleNormalizer.StemKey(song.Name), stemKey, StringComparison.Ordinal)) return null;
+            if (song.AlbumMid.Length == 0 || !seen.Add(song.AlbumMid)) return;
+            if (!string.Equals(SongTitleNormalizer.StemKey(song.Name), stemKey, StringComparison.Ordinal)) return;
 
-            // 专辑名对得上，而且这张专辑不是拿歌名当名字的单曲碟
             var albumHit = albumKey.Length > 0 && !albumIsTitle &&
                            string.Equals(SongTitleNormalizer.Key(song.AlbumName), albumKey, StringComparison.Ordinal);
             var versionHit = string.Equals(SongTitleNormalizer.VersionKey(song.Name), versionKey, StringComparison.Ordinal);
 
-            if (albumHit) return QQMusicCoverUrl(song.AlbumMid);
-            if (versionHit && song.ArtistHit) return QQMusicCoverUrl(song.AlbumMid);
-
-            if (versionHit) weak ??= song.AlbumMid;
-            else if (song.ArtistHit) artistOnly ??= song.AlbumMid;
-
-            return null;
+            if (albumHit && song.ArtistHit) tier1.Add(song.AlbumMid);
+            else if (albumHit) tier2.Add(song.AlbumMid);
+            else if (versionHit && song.ArtistHit) tier3.Add(song.AlbumMid);
         }
 
         IEnumerable<string> BuildQueries()
         {
+            if (cleanAlbum.Length >= 2 && !albumIsTitle) yield return $"{searchTitle} {cleanAlbum}";
             if (primaryArtist.Length > 0) yield return $"{searchTitle} {primaryArtist}";
             yield return searchTitle;
         }
 
-        // 专辑名不是歌名的复读时，先拿它直接找封面。
-        // 文件标签里的专辑常常是后来发的完整盘或精选集，QQ 上的单曲条目不会归到那儿去，
-        // 只按歌名搜永远找不着，拿到的永远是播放量最高的那个版本。
-        // 同名专辑满地都是，所以还要歌手也对得上才认。
+        var queries = BuildQueries().Distinct(StringComparer.Ordinal).ToArray();
+        var sosoTasks = queries.Select(q => SearchSosoAsync(q, artistKey)).ToArray();
+
+        Task<List<QQMusicSong>>? albumSosoTask = null;
+        Task<List<(string Mid, bool Exact)>>? albumSmartboxTask = null;
         if (albumKey.Length >= 4 && !albumIsTitle)
         {
-            foreach (var song in await SearchSosoAsync(album, artistKey).ConfigureAwait(false))
+            albumSosoTask = SearchSosoAsync(cleanAlbum, artistKey);
+            albumSmartboxTask = SearchQQMusicAlbumsAsync(cleanAlbum, albumKey);
+        }
+
+        var waitList = new List<Task>(sosoTasks);
+        if (albumSosoTask is not null) waitList.Add(albumSosoTask);
+        if (albumSmartboxTask is not null) waitList.Add(albumSmartboxTask);
+        await Task.WhenAll(waitList).ConfigureAwait(false);
+
+        if (albumSosoTask is not null)
+        {
+            foreach (var song in await albumSosoTask.ConfigureAwait(false))
             {
-                if (song.AlbumMid.Length > 0 && song.ArtistHit &&
-                    string.Equals(SongTitleNormalizer.Key(song.AlbumName), albumKey, StringComparison.Ordinal))
+                if (song.AlbumMid.Length > 0 &&
+                    string.Equals(SongTitleNormalizer.Key(song.AlbumName), albumKey, StringComparison.Ordinal) &&
+                    seen.Add(song.AlbumMid))
                 {
-                    return QQMusicCoverUrl(song.AlbumMid);
+                    if (song.ArtistHit) tier1.Add(song.AlbumMid);
+                    else tier2.Add(song.AlbumMid);
                 }
             }
         }
 
-        // soso 一次就把歌名、专辑、歌手全带回来，不用逐条问详情
-        foreach (var query in BuildQueries())
+        if (albumSmartboxTask is not null)
         {
-            foreach (var song in await SearchSosoAsync(query, artistKey).ConfigureAwait(false))
-                if (Consider(song) is { } hit) return hit;
-        }
-
-        // soso 挂了或者没搜到，退 smartbox：先拿 songmid，再逐条问详情补齐专辑和歌手
-        foreach (var query in BuildQueries())
-        {
-            foreach (var mid in await SearchQQMusicSongAsync(query).ConfigureAwait(false))
+            var extraAlbums = 0;
+            foreach (var (mid, exact) in await albumSmartboxTask.ConfigureAwait(false))
             {
-                if (await LoadQQMusicSongAsync(mid, artistKey).ConfigureAwait(false) is not { } song) continue;
-                if (Consider(song) is { } hit) return hit;
+                if (!seen.Add(mid)) continue;
+                if (exact) tier1.Add(mid);
+                else if (extraAlbums++ < 2) tier3.Add(mid);
             }
         }
 
-        if ((weak ?? artistOnly) is { } pick) return QQMusicCoverUrl(pick);
+        foreach (var task in sosoTasks)
+        {
+            foreach (var song in await task.ConfigureAwait(false))
+                Collect(song);
+        }
 
-        // 专辑名兜底只对原版开放。带版本标注的曲子，播放器给的专辑名常常是原单曲，
-        // 拿它去搜必定套回原版封面，不如不给。
-        return versionKey == stemKey ? await FindQQMusicAlbumAsync(album).ConfigureAwait(false) : null;
+        if (tier1.Count == 0 && tier2.Count == 0 && tier3.Count == 0)
+        {
+            var midLists = await Task.WhenAll(queries.Select(SearchQQMusicSongAsync)).ConfigureAwait(false);
+            var uniqueMids = midLists.SelectMany(x => x).Distinct(StringComparer.Ordinal).ToArray();
+            var details = await Task.WhenAll(uniqueMids.Select(mid => LoadQQMusicSongAsync(mid, artistKey))).ConfigureAwait(false);
+            foreach (var song in details)
+            {
+                if (song is { } valid) Collect(valid);
+            }
+        }
+
+        return tier1.Concat(tier2).Concat(tier3)
+            .Take(6)
+            .Select(mid => new CoverCandidate(QQMusicCoverUrl(mid)))
+            .ToArray();
     }
 
-    /// <summary>
-    /// 按专辑名搜 albummid。专辑条目本身不带歌手，遇到同名专辑只能取第一条，
-    /// 所以只认专辑名完全对得上的结果，对不上宁可走歌名那条路。
-    /// </summary>
-    private static async Task<string?> FindQQMusicAlbumAsync(string album)
+    private static async Task<List<(string Mid, bool Exact)>> SearchQQMusicAlbumsAsync(string query, string albumKey)
     {
-        var albumKey = SongTitleNormalizer.Key(album);
-        if (albumKey.Length < 2) return null;
+        var results = new List<(string Mid, bool Exact)>();
+        if (string.IsNullOrWhiteSpace(query)) return results;
 
-        var query = SongTitleNormalizer.SearchTitle(album);
-        if (query.Length == 0) query = album;
-
-        using var response = await Http.GetAsync(SmartboxUrl(query)).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode) return null;
-
-        await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        using var json = await JsonDocument.ParseAsync(stream).ConfigureAwait(false);
-
-        if (!json.RootElement.TryGetProperty("data", out var data) ||
-            !data.TryGetProperty("album", out var albumElement) ||
-            !albumElement.TryGetProperty("itemlist", out var list) ||
-            list.ValueKind != JsonValueKind.Array)
+        try
         {
-            return null;
+            using var response = await Http.GetAsync(SmartboxUrl(query)).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return results;
+
+            await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using var json = await JsonDocument.ParseAsync(stream).ConfigureAwait(false);
+
+            if (!json.RootElement.TryGetProperty("data", out var data) ||
+                !data.TryGetProperty("album", out var albumElement) ||
+                !albumElement.TryGetProperty("itemlist", out var list) ||
+                list.ValueKind != JsonValueKind.Array)
+            {
+                return results;
+            }
+
+            foreach (var item in list.EnumerateArray())
+            {
+                var mid = item.TryGetProperty("mid", out var midValue) ? midValue.GetString() : null;
+                if (string.IsNullOrWhiteSpace(mid)) continue;
+
+                var name = item.TryGetProperty("name", out var nameValue) ? nameValue.GetString() : null;
+                var exact = string.Equals(SongTitleNormalizer.Key(name), albumKey, StringComparison.Ordinal);
+                results.Add((mid, exact));
+            }
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Info($"QQ 音乐专辑搜索失败：{exception.Message}");
         }
 
-        foreach (var item in list.EnumerateArray())
-        {
-            var name = item.TryGetProperty("name", out var nameValue) ? nameValue.GetString() : null;
-            if (!string.Equals(SongTitleNormalizer.Key(name), albumKey, StringComparison.Ordinal)) continue;
-
-            var mid = item.TryGetProperty("mid", out var midValue) ? midValue.GetString() : null;
-            if (!string.IsNullOrWhiteSpace(mid)) return QQMusicCoverUrl(mid);
-        }
-
-        return null;
+        return results;
     }
 
     private static string SmartboxUrl(string query) =>

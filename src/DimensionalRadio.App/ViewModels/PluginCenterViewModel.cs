@@ -25,8 +25,8 @@ public sealed partial class PluginItemVm : ObservableObject
     }
 
     /// <summary>本地卡片：宿主加载成功、清单里没有。没有装卸按钮，只是让大家知道它在跑。</summary>
-    public PluginItemVm(string name, string version, string description, string author, string license)
-        : this(new PluginEntry(SanitizeId(name), name, description, author, version, "plugin", string.Empty),
+    public PluginItemVm(string id, string name, string version, string description, string author, string license)
+        : this(new PluginEntry(string.IsNullOrWhiteSpace(id) ? SanitizeId(name) : id, name, description, author, version, "plugin", string.Empty),
             installed: true, updateAvailable: false)
     {
         _isLocal = true;
@@ -275,12 +275,74 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
     /// <summary>过滤之后真正显示的列表。搜索和分类都作用在它身上。</summary>
     [ObservableProperty] private ObservableCollection<PluginItemVm> _displayed = [];
 
-    /// <summary>右侧详情面板当前选中的插件。</summary>
+    /// <summary>设置宿主引用：抽屉里直接复用同一套 PluginGroups 控件与实时保存链。</summary>
+    public SettingsViewModel? SettingsHost { get; private set; }
+
+    public void AttachSettings(SettingsViewModel settings)
+    {
+        if (ReferenceEquals(SettingsHost, settings)) return;
+        SettingsHost = settings;
+        OnPropertyChanged(nameof(SettingsHost));
+        settings.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SettingsViewModel.PluginGroups))
+            {
+                OnPropertyChanged(nameof(SelectedPluginSettings));
+                OnPropertyChanged(nameof(HasSelectedPluginSettings));
+            }
+        };
+        OnPropertyChanged(nameof(SelectedPluginSettings));
+    }
+
+    /// <summary>右侧滑出抽屉当前正在查看/配置的扩展；为 null 时抽屉收起。</summary>
     [ObservableProperty] private PluginItemVm? _selectedPlugin;
 
     public bool HasSelectedPlugin => SelectedPlugin is not null;
 
-    partial void OnSelectedPluginChanged(PluginItemVm? value) => OnPropertyChanged(nameof(HasSelectedPlugin));
+    public bool IsDrawerOpen => SelectedPlugin is not null;
+
+    public PluginSettingsGroup? SelectedPluginSettings
+    {
+        get
+        {
+            var id = SelectedPlugin?.LoadedPluginId ?? SelectedPlugin?.Entry.Id;
+            return SettingsHost?.FindPluginGroup(id);
+        }
+    }
+
+    public bool HasSelectedPluginSettings => SelectedPluginSettings is not null;
+
+    partial void OnSelectedPluginChanged(PluginItemVm? value)
+    {
+        OnPropertyChanged(nameof(HasSelectedPlugin));
+        OnPropertyChanged(nameof(IsDrawerOpen));
+        OnPropertyChanged(nameof(SelectedPluginSettings));
+        OnPropertyChanged(nameof(HasSelectedPluginSettings));
+    }
+
+    [RelayCommand]
+    private void OpenDrawer(PluginItemVm? item)
+    {
+        if (item is null) return;
+        SelectedPlugin = item;
+    }
+
+    [RelayCommand]
+    private void CloseDrawer() => SelectedPlugin = null;
+
+    /// <summary>从搜索或其它页面直达指定扩展的设置抽屉（断网也能先从已加载扩展构造卡片打开）。</summary>
+    public void FocusPluginDrawer(string pluginId)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId)) return;
+        SearchText = string.Empty;
+        KindFilter = "全部";
+        ApplyFilter();
+
+        var match = Displayed.FirstOrDefault(item =>
+            string.Equals(item.LoadedPluginId, pluginId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(item.Entry.Id, pluginId, StringComparison.OrdinalIgnoreCase));
+        if (match is not null) SelectedPlugin = match;
+    }
 
     [RelayCommand]
     private void SelectKind(string? kind)
@@ -319,7 +381,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _searchText = string.Empty;
     [ObservableProperty] private string _kindFilter = "全部";
 
-    public IReadOnlyList<string> Kinds { get; } = ["全部", "壁纸源", "作品源", "歌词源", "样式包", "扩展功能"];
+    public IReadOnlyList<string> Kinds { get; } = ["全部", "已安装", "壁纸源", "作品源", "歌词源", "样式包", "扩展功能"];
 
     partial void OnSearchTextChanged(string value) => ApplyFilter();
 
@@ -334,30 +396,30 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
         // 开发者选项横幅跟着每一刷走：开关切换、装卸插件都会走到这。
         DeveloperMode = _runtime.Settings.AllowUnverifiedPlugins;
 
-        // 清单在手才能判断"不在清单"；仓库没读过来时不猜，避免把正常插件误标成本地的。
+        // 清单在手时只把不在清单里的拼进本地；断网没读到清单时，把全部已加载扩展兜底展示出来，保证设置随时可调。
         var known = Plugins.Select(plugin => plugin.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var locals = Plugins.Count == 0
-            ? []
-            : _host.Loaded
-                .Where(plugin => !known.Contains(plugin.Id))
-                .Select(plugin => new PluginItemVm(plugin.Name, plugin.Version, plugin.Description,
-                    PluginHost.AuthorOf(plugin), PluginHost.LicenseOf(plugin))
-                {
-                    LoadedPluginId = plugin.Settings.Any(s => s.Category != DimensionalRadio.Plugins.PluginSettingCategory.Developer)
-                        ? plugin.Id
-                        : null
-                })
-                .ToList();
+        var locals = _host.Loaded
+            .Where(plugin => Plugins.Count == 0 || !known.Contains(plugin.Id))
+            .Select(plugin => new PluginItemVm(plugin.Id, plugin.Name, plugin.Version, plugin.Description,
+                PluginHost.AuthorOf(plugin), PluginHost.LicenseOf(plugin))
+            {
+                LoadedPluginId = plugin.Settings.Any(s => s.Category != DimensionalRadio.Plugins.PluginSettingCategory.Developer)
+                    ? plugin.Id
+                    : null
+            })
+            .ToList();
 
         var text = SearchText.Trim();
         var kind = KindFilter;
 
-        bool Matches(string name, string description, string id, string kindText) =>
+        bool Matches(string name, string description, string id, string kindText, bool isInstalled) =>
             (string.IsNullOrEmpty(text)
              || name.Contains(text, StringComparison.OrdinalIgnoreCase)
              || description.Contains(text, StringComparison.OrdinalIgnoreCase)
              || id.Contains(text, StringComparison.OrdinalIgnoreCase))
-            && (kind == "全部" || kindText == kind);
+            && (kind == "全部"
+                || (kind == "已安装" && isInstalled)
+                || kindText == kind);
 
         var builtinPack = CreateBuiltinClassicWorkPack();
         var allEntries = builtinPack is not null && !known.Contains(builtinPack.Id)
@@ -365,7 +427,6 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             : Plugins.ToArray();
 
         var cards = allEntries
-            .Where(plugin => Matches(plugin.Name, plugin.Description, plugin.Id, plugin.KindText))
             .Select(plugin =>
             {
                 var isBuiltinPack = IsBuiltinWorkPack(plugin);
@@ -381,7 +442,8 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
                                     string.Equals(plugin.Id, _highlightedPluginId, StringComparison.OrdinalIgnoreCase)
                 };
             })
-            .Concat(locals.Where(card => Matches(card.Name, card.Description, card.Entry.Id, card.Entry.KindText)))
+            .Where(item => Matches(item.Name, item.Description, item.Entry.Id, item.Entry.KindText, item.Installed))
+            .Concat(locals.Where(card => Matches(card.Name, card.Description, card.Entry.Id, card.Entry.KindText, card.Installed)))
             .OrderByDescending(item => item.IsHighlighted)
             .ThenByDescending(item => item.IsRecommended);
 
@@ -391,25 +453,31 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
         ShowPlaceholder = !HasPlugins && !IsLoading;
         OnPropertyChanged(nameof(ShowPluginList));
 
-        // 保持当前选中插件；如果是外部引导高亮则自动切到目标插件，否则落到第一项。
-        SelectedPlugin = (!string.IsNullOrWhiteSpace(_highlightedPluginId)
-                ? Displayed.FirstOrDefault(item => string.Equals(item.Entry.Id, _highlightedPluginId, StringComparison.OrdinalIgnoreCase))
-                : null)
-            ?? (previousSelectedId is not null
-                ? Displayed.FirstOrDefault(item => string.Equals(item.Entry.Id, previousSelectedId, StringComparison.OrdinalIgnoreCase))
-                : null)
-            ?? Displayed.FirstOrDefault();
+        // 保持抽屉里当前正在查看的扩展（或外部引导高亮时自动展开目标抽屉）；正常浏览时不主动弹出抽屉。
+        if (!string.IsNullOrWhiteSpace(_highlightedPluginId))
+        {
+            SelectedPlugin = Displayed.FirstOrDefault(item =>
+                string.Equals(item.Entry.Id, _highlightedPluginId, StringComparison.OrdinalIgnoreCase));
+        }
+        else if (previousSelectedId is not null)
+        {
+            SelectedPlugin = Displayed.FirstOrDefault(item =>
+                string.Equals(item.Entry.Id, previousSelectedId, StringComparison.OrdinalIgnoreCase));
+        }
 
         var total = allEntries.Length + locals.Count;
         var updates = Displayed.Count(item => item.UpdateAvailable);
 
         StatusText = HasPlugins
             ? Displayed.Count == total
-                ? $"共 {total} 个插件" + (updates > 0 ? $" · {updates} 个可更新" : string.Empty)
+                ? $"共 {total} 个扩展" + (updates > 0 ? $" · {updates} 个可更新" : string.Empty)
                 : $"{Displayed.Count} / {total} 个"
-            : "没有匹配的插件";
+            : "没有匹配的扩展";
     }
-    [ObservableProperty] private string _statusText = "正在读取插件仓库…";
+    [ObservableProperty] private string _statusText = "正在读取扩展仓库…";
+    [ObservableProperty] private string _offlineBannerText = string.Empty;
+    public bool HasOfflineBanner => !string.IsNullOrWhiteSpace(OfflineBannerText);
+    partial void OnOfflineBannerTextChanged(string value) => OnPropertyChanged(nameof(HasOfflineBanner));
     [ObservableProperty] private bool _hasPlugins;
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private bool _hasError;
@@ -667,8 +735,9 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
 
         IsLoading = true;
         HasError = false;
+        OfflineBannerText = string.Empty;
         ShowPlaceholder = false;
-        StatusText = "正在读取插件仓库…";
+        StatusText = "正在读取扩展仓库…";
 
         try
         {
@@ -681,22 +750,25 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             Plugins = new ObservableCollection<PluginEntry>(plugins);
             ApplyFilter();
 
-            if (Plugins.Count == 0)
+            if (Displayed.Count == 0)
             {
                 HasPlugins = false;
                 ShowPlaceholder = true;
-                StatusText = "暂无插件";
+                StatusText = "暂无扩展";
             }
         }
         catch (PluginFeedException exception)
         {
+            // 仓库拉取失败时仍保留本地已加载扩展供查看与调节设置，不让用户离线时改不了配置。
             Plugins = [];
-            Displayed = [];
-            HasPlugins = false;
-            ShowPlaceholder = true;
-            HasError = true;
-            StatusText = exception.Message;
-            RadioLog.Warn($"读取插件仓库失败：{exception.Message}");
+            ApplyFilter();
+            OfflineBannerText = $"扩展仓库暂不可用（{exception.Message}），已展示本地已装扩展";
+            if (!HasPlugins)
+            {
+                HasError = true;
+                StatusText = exception.Message;
+            }
+            RadioLog.Warn($"读取扩展仓库失败：{exception.Message}");
         }
         finally
         {

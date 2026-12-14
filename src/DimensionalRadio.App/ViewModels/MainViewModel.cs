@@ -67,6 +67,8 @@ public partial class MainViewModel : ObservableObject
     private DateTime _fullscreenRawSinceUtc;
     private bool _toastAvoidingLyrics;
 
+    internal LyricsBoard LyricsBoard => _lyricsBoard;
+
     public MainViewModel(RadioRuntime runtime, PluginHost pluginHost)
     {
         _runtime = runtime;
@@ -85,6 +87,7 @@ public partial class MainViewModel : ObservableObject
         WallpaperCenter = new WallpaperCenterViewModel(runtime, Downloads, pluginHost);
         PluginCenter = new PluginCenterViewModel(runtime, pluginHost, Downloads);
         Settings = new SettingsViewModel(runtime, pluginHost);
+        PluginCenter.AttachSettings(Settings);
 
         NavEntries =
         [
@@ -133,20 +136,32 @@ public partial class MainViewModel : ObservableObject
         NowPlaying.OpenLyricsSettingsRequested += (_, pluginId) =>
         {
             IsNowPlayingOpen = false;
-            Settings.FocusPlugin(pluginId);
-            SelectedNav = Nav("settings");
+            PluginCenter.FocusPluginDrawer(pluginId);
+            SelectedNav = Nav("plugins");
         };
         NowPlaying.InstallOnlineLyricsRequested += (_, _) =>
         {
             IsNowPlayingOpen = false;
-            PluginCenter.HighlightPlugin("lyrics", "请安装「在线歌词」插件以开启自动匹配歌词");
+            PluginCenter.HighlightPlugin("lyrics", "请安装「在线歌词」扩展以开启自动匹配歌词");
+            SelectedNav = Nav("plugins");
+        };
+        NowPlaying.InstallLyricsPanelRequested += (_, _) =>
+        {
+            IsNowPlayingOpen = false;
+            PluginCenter.HighlightPlugin("lyrics-panel", "请安装「歌词面板」扩展以开启完整滚动歌词");
             SelectedNav = Nav("plugins");
         };
 
         PluginCenter.OpenPluginSettingsRequested += (_, pluginId) =>
         {
-            Settings.FocusPlugin(pluginId);
-            SelectedNav = Nav("settings");
+            PluginCenter.FocusPluginDrawer(pluginId);
+            SelectedNav = Nav("plugins");
+        };
+
+        Settings.OpenExtensionDrawerRequested += (_, pluginId) =>
+        {
+            PluginCenter.FocusPluginDrawer(pluginId);
+            SelectedNav = Nav("plugins");
         };
 
         Settings.OpenPluginCenterRequested += (_, _) => SelectedNav = Nav("plugins");
@@ -444,7 +459,8 @@ public partial class MainViewModel : ObservableObject
         readTranslation: () => Show.LyricTranslation,
         onOpenPlayer: () => PlayerLauncher.TryActivate(_runtime.State.Playback.SourceId),
         onSeek: seconds => _ = _runtime.TrySeekAsync(seconds),
-        progress: Progress);
+        progress: Progress,
+        populateLyricSources: _lyricsBoard.PopulateSourceMenu);
 
     /// <summary>左下角封面点进来：切换正在播放上滑抽屉的展开与收起。</summary>
     [RelayCommand]
@@ -584,6 +600,19 @@ public partial class MainViewModel : ObservableObject
         UpdateDesktopLyrics();
         SyncPersistentToast();
         SyncToastSettings();
+        SyncShowFullscreen();
+    }
+
+    private void SyncShowFullscreen()
+    {
+        var settings = _runtime.Settings;
+        if (!Show.Enabled || !settings.PauseOnFullscreen)
+        {
+            Show.SetFullscreenSuspended(false);
+            return;
+        }
+
+        Show.SetFullscreenSuspended(UpdateFullscreenBlocked());
     }
 
     /// <summary>
@@ -643,10 +672,11 @@ public partial class MainViewModel : ObservableObject
     /// <summary>
     /// 全屏避让跟着半秒对账持续判，状态稳住约 1 秒才认 —— Alt-Tab 那一闪不该让通知收一下又弹回来。
     /// </summary>
-    private bool IsBlockedByFullscreen(RadioSettings settings)
-    {
-        if (settings.TrackToastShowInFullscreen) return false;
+    private bool IsBlockedByFullscreen(RadioSettings settings) =>
+        !settings.TrackToastShowInFullscreen && UpdateFullscreenBlocked();
 
+    private bool UpdateFullscreenBlocked()
+    {
         var blocked = DimensionalRadio.Core.Wallpaper.FullscreenDetector.IsForegroundFullscreen();
         if (blocked != _fullscreenRaw)
         {
@@ -658,7 +688,7 @@ public partial class MainViewModel : ObservableObject
         if (blocked != _fullscreenBlocked && (DateTime.UtcNow - _fullscreenRawSinceUtc).TotalSeconds >= FullscreenDebounceSeconds)
         {
             _fullscreenBlocked = blocked;
-            RadioLog.Info($"[通知] 全屏避让{(blocked ? "生效，通知收走" : "解除")}");
+            RadioLog.Info($"[全屏检测] 状态切换：{(blocked ? "进入全屏" : "退出全屏")}");
         }
 
         return _fullscreenBlocked;

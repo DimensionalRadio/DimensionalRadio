@@ -122,6 +122,9 @@ public sealed class RadioSettings
     /// <summary>壁纸音量，0-100，只有打开壁纸声音才生效。</summary>
     public double WallpaperVolume { get; set; } = 70;
 
+    /// <summary>壁纸画面填充方式：填充 / 适应 / 拉伸 / 居中。</summary>
+    public WallpaperScaleMode WallpaperScaleMode { get; set; } = WallpaperScaleMode.Fill;
+
     /// <summary>下载的壁纸视频放哪儿。空着就用数据目录下的 videos。</summary>
     public string DownloadDirectory { get; set; } = string.Empty;
 
@@ -396,4 +399,12 @@ public sealed class SettingsStore
             throw;
         }
     }
+}
+
+public enum WallpaperScaleMode
+{
+    Fill,
+    Fit,
+    Stretch,
+    Center
 }

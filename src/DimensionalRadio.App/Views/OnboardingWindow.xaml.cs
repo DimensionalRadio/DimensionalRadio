@@ -75,7 +75,6 @@ public partial class OnboardingWindow : Window
         IgnoreBrowserCheck.IsChecked = _settings.IgnoreBrowserSmtc;
         TrackToastCheck.IsChecked = _settings.TrackToastEnabled;
         TelemetryCheck.IsChecked = _settings.TelemetryEnabled;
-        VsrCheck.IsChecked = _settings.EnableVsr;
         DownloadDirectoryBox.Text = _settings.DownloadDirectory;
     }
 
@@ -231,7 +230,6 @@ public partial class OnboardingWindow : Window
         _settings.IgnoreBrowserSmtc = IgnoreBrowserCheck.IsChecked == true;
         _settings.TrackToastEnabled = TrackToastCheck.IsChecked == true;
         _settings.TelemetryEnabled = TelemetryCheck.IsChecked == true;
-        _settings.EnableVsr = VsrCheck.IsChecked == true;
         _settings.DownloadDirectory = DownloadDirectoryBox.Text.Trim();
         _settings.OnboardingCompleted = true;
         _onSave(_settings);

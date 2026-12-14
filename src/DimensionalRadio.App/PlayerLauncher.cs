@@ -15,8 +15,9 @@ public static class PlayerLauncher
 {
     private const int SwRestore = 9;
     private const int AppActivationSuppressErrorUi = 0x10;
-    private const int GwlExStyle = -8;
+    private const int GwlExStyle = -20;
     private const int WsExToolWindow = 0x00000080;
+    private const int WsExNoActivate = 0x08000000;
     private const uint GwOwner = 4;
 
     /// <summary>AUMID → 进程名。激活一次就记住，之后连点不用再激活，直接按名字前置它的窗口。</summary>
@@ -50,7 +51,7 @@ public static class PlayerLauncher
                     if (window == IntPtr.Zero) continue;
 
                     ForceForeground(window);
-                    RadioLog.Info($"[打开播放器] 进程 {name}({process.Id}) 已前置");
+                    RadioLog.Info($"[打开播放器] 进程 {name}({process.Id}) 窗口 0x{window:X} 已前置");
                     return true;
                 }
             }
@@ -93,10 +94,9 @@ public static class PlayerLauncher
             if (GetWindow(window, GwOwner) != IntPtr.Zero) return true;
 
             var style = GetWindowLongPtr(window, GwlExStyle).ToInt64();
-            if ((style & WsExToolWindow) != 0) return true;
+            if ((style & (WsExToolWindow | WsExNoActivate)) != 0) return true;
 
-            if (!GetWindowRect(window, out var rect)) return true;
-            var area = (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top);
+            var area = MeasureWindowArea(window);
             if (area <= bestArea) return true;
 
             bestArea = area;
@@ -105,6 +105,24 @@ public static class PlayerLauncher
         }, IntPtr.Zero);
 
         return best;
+    }
+
+    private static long MeasureWindowArea(IntPtr window)
+    {
+        if (IsIconic(window))
+        {
+            var placement = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };
+            if (GetWindowPlacement(window, ref placement))
+            {
+                var normal = placement.RcNormalPosition;
+                var normalArea = (long)(normal.Right - normal.Left) * (normal.Bottom - normal.Top);
+                if (normalArea > 0) return normalArea;
+            }
+        }
+
+        return GetWindowRect(window, out var rect)
+            ? (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top)
+            : 0;
     }
 
     private static void ForceForeground(IntPtr window)
@@ -255,6 +273,24 @@ public static class PlayerLauncher
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct Point
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPlacement
+    {
+        public int Length;
+        public int Flags;
+        public int ShowCmd;
+        public Point PtMinPosition;
+        public Point PtMaxPosition;
+        public Rect RcNormalPosition;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct Rect
     {
         public int Left;
@@ -314,6 +350,9 @@ public static class PlayerLauncher
 
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowPlacement(IntPtr hWnd, ref WindowPlacement placement);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);

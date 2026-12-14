@@ -1,3 +1,6 @@
+using System.Globalization;
+using DimensionalRadio.Core.Storage;
+
 namespace DimensionalRadio.Core.Wallpaper;
 
 /// <summary>画质增强开关。RTX/Intel VSR 走 D3D11 硬件滤镜，AMD FSR / Anime4K / NIS 走着色器，去色带走 mpv 内置 deband。</summary>
@@ -36,8 +39,10 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
     private string? _currentPath;
     private MpvQualityOptions _quality = new(false, false, true);
     private bool _qualityDirty;
+    private bool _pendingVsrCalibrate;
     private bool _audioEnabled;
     private double _audioVolume = 70;
+    private WallpaperScaleMode _scaleMode = WallpaperScaleMode.Fill;
     private CancellationTokenSource? _eventLoop;
     private bool _disposed;
 
@@ -85,6 +90,29 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
         }
     }
 
+    /// <summary>切换壁纸画面填充方式（填充 / 适应 / 拉伸 / 居中），立即生效。</summary>
+    public void UpdateScaleMode(WallpaperScaleMode mode)
+    {
+        _scaleMode = mode;
+
+        lock (_gate)
+        {
+            if (_mpv is null) return;
+            var (keepAspect, panscan, unscaled) = GetScaleModeArgs(mode);
+            _mpv.SetProperty("keepaspect", keepAspect);
+            _mpv.SetProperty("panscan", panscan);
+            _mpv.SetProperty("video-unscaled", unscaled);
+        }
+    }
+
+    private static (string KeepAspect, string Panscan, string Unscaled) GetScaleModeArgs(WallpaperScaleMode mode) => mode switch
+    {
+        WallpaperScaleMode.Fit => ("yes", "0.0", "no"),
+        WallpaperScaleMode.Stretch => ("no", "0.0", "no"),
+        WallpaperScaleMode.Center => ("yes", "0.0", "yes"),
+        _ => ("yes", "1.0", "no")
+    };
+
     public async Task SetSceneAsync(string resourcePath, CancellationToken cancellationToken = default)
     {
         var job = Task.Run(() => SetSceneCore(resourcePath), CancellationToken.None);
@@ -115,6 +143,7 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
                 _mpv.Command("loadfile", resourcePath, "replace");
                 _mpv.SetProperty("pause", "no");
                 _currentPath = resourcePath;
+                _pendingVsrCalibrate = _quality.EnableVsr || _quality.EnableIntelVsr;
                 RadioLog.Info($"libmpv：已切到 {resourcePath}");
                 return;
             }
@@ -156,6 +185,7 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
             _window = window;
             _currentPath = resourcePath;
             _qualityDirty = false;
+            _pendingVsrCalibrate = _quality.EnableVsr || _quality.EnableIntelVsr;
             StartEventLoop();
 
             RadioLog.Info($"libmpv：已切到 {resourcePath}");
@@ -179,6 +209,10 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
         SetOption(mpv, "audio", "yes");
         SetOption(mpv, "mute", _audioEnabled ? "no" : "yes");
         SetOption(mpv, "volume", _audioVolume.ToString("0"));
+        var (keepAspect, panscan, unscaled) = GetScaleModeArgs(_scaleMode);
+        SetOption(mpv, "keepaspect", keepAspect);
+        SetOption(mpv, "panscan", panscan);
+        SetOption(mpv, "video-unscaled", unscaled);
         SetOption(mpv, "loop-file", "inf");
         SetOption(mpv, "image-display-duration", "inf");
         SetOption(mpv, "osc", "no");
@@ -205,7 +239,7 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
         // 而 WorkerW 根本不配合，画面永远出不来。flip-model 直接把表面提交给 DWM，子窗口也能显示。
         SetOption(mpv, "d3d11-flip", "yes");
 
-        ApplyQualityOptions(mpv, _quality, "壁纸");
+        ApplyQualityOptions(mpv, _quality, "壁纸", deferVsrScale: true);
 
         if (!mpv.Initialize()) return false;
 
@@ -218,9 +252,17 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
     }
 
     /// <summary>壁纸与预览播放器共用同一套画质增强配置（RTX/Intel VSR、RTX HDR、NIS 锐化、去色带）。</summary>
-    internal static void ApplyQualityOptions(MpvInterop mpv, MpvQualityOptions quality, string targetLabel)
+    internal static void ApplyQualityOptions(MpvInterop mpv, MpvQualityOptions quality, string targetLabel, bool deferVsrScale = false)
     {
-        if (quality.EnableIntelVsr && !quality.EnableVsr)
+        if (deferVsrScale && (quality.EnableVsr || quality.EnableIntelVsr))
+        {
+            if (quality.EnableRtxHdr)
+            {
+                SetOption(mpv, "target-colorspace-hint", "yes");
+                SetOption(mpv, "vf", "d3d11vpp=nvidia-true-hdr");
+            }
+        }
+        else if (quality.EnableIntelVsr && !quality.EnableVsr)
         {
             const string filter = "d3d11vpp=scaling-mode=intel:scale=2.0";
             SetOption(mpv, "vf", filter);
@@ -403,7 +445,11 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
             {
                 while (!token.IsCancellationRequested)
                 {
-                    lock (_gate) _mpv?.DrainEvents();
+                    lock (_gate)
+                    {
+                        _mpv?.DrainEvents();
+                        TryCalibrateVsr();
+                    }
                     await Task.Delay(50, token);
                 }
             }
@@ -412,6 +458,56 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
                 // 正常退出。
             }
         }, token);
+    }
+
+    /// <summary>拿到视频真实分辨率后，把 VSR 超分倍率锁在显示器分辨率以内，避免把 1080p 强算成 4K。</summary>
+    private void TryCalibrateVsr()
+    {
+        if (!_pendingVsrCalibrate || _mpv is null) return;
+        if (!_mpv.GetPropertyDouble("width", out var vw) || vw <= 0 ||
+            !_mpv.GetPropertyDouble("height", out var vh) || vh <= 0)
+        {
+            return;
+        }
+
+        _pendingVsrCalibrate = false;
+        var mon = Monitors.Of(_monitorIndex);
+        var filter = BuildVppFilter(_quality, (int)vw, (int)vh, mon.Width, mon.Height, out var skipped);
+        _mpv.SetProperty("vf", filter);
+
+        RadioLog.Info(skipped
+            ? $"libmpv(壁纸)：视频 {(int)vw}×{(int)vh} 已不低于屏幕 {mon.Width}×{mon.Height}，跳过 VSR 超分"
+            : $"libmpv(壁纸)：自适应 VSR {(int)vw}×{(int)vh} → {mon.Width}×{mon.Height}，vf={filter}");
+    }
+
+    private static string BuildVppFilter(
+        MpvQualityOptions quality,
+        int videoW,
+        int videoH,
+        int targetW,
+        int targetH,
+        out bool skippedUpscale)
+    {
+        if (videoW >= targetW && videoH >= targetH)
+        {
+            skippedUpscale = true;
+            return quality.EnableRtxHdr ? "d3d11vpp=nvidia-true-hdr" : string.Empty;
+        }
+
+        skippedUpscale = false;
+        var scale = Math.Clamp(Math.Max((double)targetW / videoW, (double)targetH / videoH), 1.0, 2.0);
+        var scaleText = scale.ToString("F2", CultureInfo.InvariantCulture);
+
+        if (quality.EnableIntelVsr && !quality.EnableVsr)
+            return $"d3d11vpp=scaling-mode=intel:scale={scaleText}";
+
+        var args = new List<string>(3)
+        {
+            "scaling-mode=nvidia",
+            $"scale={scaleText}"
+        };
+        if (quality.EnableRtxHdr) args.Add("nvidia-true-hdr");
+        return $"d3d11vpp={string.Join(':', args)}";
     }
 
     private void TearDown()

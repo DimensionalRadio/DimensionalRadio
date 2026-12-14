@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using DimensionalRadio.Core;
 using DimensionalRadio.Core.Media.Playback;
@@ -90,11 +91,17 @@ internal sealed class LyricsBoard
     /// <summary>每次算出来的东西都推给窗口，窗口自己决定展开还是缩回去。</summary>
     public event Action<LyricFrame>? Updated;
 
+    /// <summary>可用歌词源或当前生效源发生变化时通知菜单/页面刷新。</summary>
+    public event Action? SourcesChanged;
+
     /// <summary>交来词的来源名，按到达先后排，右键菜单拿它列表。</summary>
     public IReadOnlyList<string> Sources => _documents.Select(item => item.Source).ToArray();
 
     /// <summary>用户锁定的来源；null = 自动（本地优先）。</summary>
     public string? ActiveSource => _activeSource;
+
+    /// <summary>当前实际生效的来源名（含自动模式选中的源）。</summary>
+    public string? CurrentSource => _current?.Source;
 
     /// <summary>
     /// 自动模式首选来源：有内存精确读取到的同源 ID（如网易云 songId）时优先同源直拉结果，
@@ -123,6 +130,54 @@ internal sealed class LyricsBoard
             : _documents.FirstOrDefault(item => string.Equals(item.Source, source, StringComparison.Ordinal));
         _scanLine = null;
         _lastShown = null;
+        SourcesChanged?.Invoke();
+    }
+
+    /// <summary>向任意右键/下拉菜单填充「自动」与各可用歌词源。</summary>
+    public void PopulateSourceMenu(ItemCollection items)
+    {
+        var autoLabel = _activeSource is null && _current is not null
+            ? $"自动（{_current.Source}）"
+            : "自动（本地优先）";
+
+        var autoItem = new MenuItem { Header = autoLabel, IsChecked = _activeSource is null };
+        autoItem.Click += (_, _) => SetSource(null);
+        items.Add(autoItem);
+
+        foreach (var source in Sources)
+        {
+            var item = new MenuItem
+            {
+                Header = source,
+                IsChecked = string.Equals(_activeSource, source, StringComparison.Ordinal)
+            };
+            item.Click += (_, _) => SetSource(source);
+            items.Add(item);
+        }
+
+        items.Add(new Separator());
+        var rescan = new MenuItem { Header = "重新搜索歌词" };
+        rescan.Click += (_, _) => RescanLyrics();
+        items.Add(rescan);
+    }
+
+    /// <summary>手动清空当前曲目的歌词并向所有已启用歌词源重新广播搜索一次。</summary>
+    public void RescanLyrics()
+    {
+        var playback = _runtime.State.Playback;
+        if (!playback.HasSession || string.IsNullOrWhiteSpace(playback.Title)) return;
+
+        _documents.Clear();
+        _current = null;
+        _activeSource = null;
+        _scanLine = null;
+        _lastShown = null;
+        _durationRetried = false;
+        _broadcastDuration = playback.DurationSeconds;
+
+        RadioLog.Info($"[歌词换歌] 手动重新搜索 “{playback.Title}”");
+        SourcesChanged?.Invoke();
+        Broadcast(playback);
     }
 
     public void Start()
@@ -202,6 +257,7 @@ internal sealed class LyricsBoard
             _activeSource = null;
             _documents.Clear();
             _current = null;
+            SourcesChanged?.Invoke();
             _broadcastDuration = playback.DurationSeconds;
             _durationRetried = false;
             Broadcast(playback);
@@ -216,6 +272,7 @@ internal sealed class LyricsBoard
             _durationRetried = true;
             _documents.Clear();
             _current = null;
+            SourcesChanged?.Invoke();
             Broadcast(playback);
         }
 
@@ -534,6 +591,7 @@ internal sealed class LyricsBoard
 
         _status = string.Empty;
         _acceptedSerial = serial;
+        SourcesChanged?.Invoke();
 
         RadioLog.Info($"[歌词换歌] “{title}” ← {document.Source} 交来 {document.Lines.Count} 行，" +
             $"耗时 {(DateTimeOffset.Now - requested).TotalMilliseconds:0} ms（{_documents.Count} 个来源在手）");
@@ -578,6 +636,7 @@ internal sealed class LyricsBoard
             _scanLine = null;
             _lastShown = null;
             _status = string.Empty;
+            SourcesChanged?.Invoke();
 
             RadioLog.Info($"[歌词导入] {Path.GetFileName(path)} → {document.Lines.Count} 行（{document.Source}），" +
                 $"耗时 {(DateTimeOffset.Now - requested).TotalMilliseconds:0} ms");

@@ -63,7 +63,7 @@ public static class PlayerLogoProvider
     /// </summary>
     private static string? ResolveExecutablePath(string sourceId)
     {
-        if (sourceId.Contains('\\') || sourceId.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return sourceId;
+        if (Path.IsPathRooted(sourceId) && File.Exists(sourceId)) return sourceId;
 
         var bang = sourceId.IndexOf('!');
         if (bang > 0) return ScanPackageProcess(sourceId[..bang]);
@@ -111,8 +111,27 @@ public static class PlayerLogoProvider
         catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or
             System.ComponentModel.Win32Exception or ArgumentException)
         {
-            // 别的用户的进程、受保护进程、刚好退出的进程都读不到路径
-            return null;
+            // 播放器可能以管理员权限运行导致 MainModule 被拒，退回有限查询句柄取映像路径
+            return QueryImagePathLimited(process.Id);
+        }
+    }
+
+    private static string? QueryImagePathLimited(int processId)
+    {
+        var handle = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+        if (handle == IntPtr.Zero) return null;
+
+        try
+        {
+            var buffer = new char[1024];
+            var size = buffer.Length;
+            return QueryFullProcessImageName(handle, 0, buffer, ref size) && size > 0
+                ? new string(buffer, 0, size)
+                : null;
+        }
+        finally
+        {
+            CloseHandle(handle);
         }
     }
 
@@ -141,6 +160,7 @@ public static class PlayerLogoProvider
 
     private const uint ShgfiIcon = 0x000000100;
     private const uint ShgfiLargeIcon = 0x000000000;
+    private const uint ProcessQueryLimitedInformation = 0x00001000;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct NativeShellFileInfo
@@ -161,4 +181,13 @@ public static class PlayerLogoProvider
 
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool QueryFullProcessImageName(IntPtr process, int flags, char[] exeName, ref int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
 }

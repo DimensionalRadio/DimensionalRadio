@@ -248,7 +248,7 @@
                     </StackPanel>
                     </Grid>
 
-                    <Border Margin="0,6,0,58" Padding="14,10" CornerRadius="{StaticResource R10}"
+                    <Border Margin="0,8,0,76" Padding="14,10" CornerRadius="{StaticResource R10}"
                             Background="{DynamicResource PanelBrush}"
                             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
                         <TextBlock Text="免责声明：在线壁纸资源来源于公开网络收集与社区投稿，版权归原作者及相关权利人所有，仅供个人学习交流与本地桌面美化使用，严禁用于任何商业用途。如涉及版权问题，请联系我们及时下架处理。"

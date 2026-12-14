@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -35,6 +36,9 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         _lyricsBoard = lyricsBoard;
         Progress = progress;
         _lyricsBoard.Updated += OnLyricFrameUpdated;
+        _lyricsBoard.SourcesChanged += RefreshLyricSource;
+        RefreshLyricSource();
+        HasLyricsPanelPlugin = CheckHasLyricsPanelPlugin();
     }
 
     /// <summary>切入/切出正在播放页时开关歌词板订阅需求。</summary>
@@ -114,6 +118,8 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
             LyricLine2 = line2;
             HasLyricLine2 = !string.IsNullOrWhiteSpace(line2);
         }
+
+        PanelFrameUpdated?.Invoke(_lyricsBoard.CurrentPanelFrame);
     }
 
     /// <summary>和底部条共用同一个进度对象，两处显示不会打架。</summary>
@@ -122,6 +128,8 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
     public event EventHandler<int>? LibraryRequested;
     public event EventHandler<string>? OpenLyricsSettingsRequested;
     public event EventHandler? InstallOnlineLyricsRequested;
+    public event EventHandler? InstallLyricsPanelRequested;
+    internal event Action<LyricsPanelFrame?>? PanelFrameUpdated;
 
     [ObservableProperty] private ImageSource? _cover;
     [ObservableProperty] private bool _hasCover;
@@ -157,11 +165,73 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
     partial void OnSelectedWorkChanged(Work? value) => RefreshWorkScenes(value);
 
     [ObservableProperty] private bool _hasLyricsImporter;
+    [ObservableProperty] private string _lyricSourceLabel = "歌词源：自动";
+    [ObservableProperty] private bool _hasLyricSources;
+    [ObservableProperty] private bool _isLyricsView;
+    [ObservableProperty] private bool _hasLyricsPanelPlugin;
+
+    public bool IsWorkbenchView => !IsLyricsView;
+    public bool ShowLyricsModeSource => IsLyricsView && HasLyricSources;
+
+    partial void OnIsLyricsViewChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsWorkbenchView));
+        OnPropertyChanged(nameof(ShowLyricsModeSource));
+    }
 
     [ObservableProperty] private string _lyricLine1 = string.Empty;
     [ObservableProperty] private string _lyricLine2 = string.Empty;
     [ObservableProperty] private bool _hasLyricLine;
     [ObservableProperty] private bool _hasLyricLine2;
+
+    internal LyricsPanelFrame? CurrentPanelFrame => _lyricsBoard.CurrentPanelFrame;
+
+    internal ILyricsShowPanel? CreateLyricsPanel()
+    {
+        try
+        {
+            return _host.Loaded
+                .OfType<IShowPanelPlugin>()
+                .FirstOrDefault(p => string.Equals(p.Id, "lyrics-panel", StringComparison.OrdinalIgnoreCase))
+                ?.CreateShowPanel() as ILyricsShowPanel;
+        }
+        catch (Exception ex)
+        {
+            RadioLog.Warn("[正在播放] 创建嵌入式歌词面板失败", ex);
+            return null;
+        }
+    }
+
+    private bool CheckHasLyricsPanelPlugin() =>
+        _host.Loaded.OfType<IShowPanelPlugin>()
+            .Any(p => string.Equals(p.Id, "lyrics-panel", StringComparison.OrdinalIgnoreCase));
+
+    [RelayCommand]
+    private void ShowWorkbenchView() => IsLyricsView = false;
+
+    [RelayCommand]
+    private void ShowLyricsView() => IsLyricsView = true;
+
+    [RelayCommand]
+    private void OpenLyricsPanelStore() => InstallLyricsPanelRequested?.Invoke(this, EventArgs.Empty);
+
+    internal void OpenLyricsSettingsOrStore() => AutoMatchLyrics();
+
+    internal void PopulateLyricSourceMenu(ItemCollection items) => _lyricsBoard.PopulateSourceMenu(items);
+
+    private void RefreshLyricSource()
+    {
+        HasLyricSources = _host.LyricsPlugins.Count > 0;
+        OnPropertyChanged(nameof(ShowLyricsModeSource));
+        if (!HasLyricSources)
+            LyricSourceLabel = "安装歌词扩展";
+        else if (!string.IsNullOrWhiteSpace(_lyricsBoard.ActiveSource))
+            LyricSourceLabel = $"歌词源：{_lyricsBoard.ActiveSource}";
+        else if (!string.IsNullOrWhiteSpace(_lyricsBoard.CurrentSource))
+            LyricSourceLabel = $"歌词源：自动（{_lyricsBoard.CurrentSource}）";
+        else
+            LyricSourceLabel = "歌词源：自动";
+    }
 
     [RelayCommand]
     private void AutoMatchLyrics()
@@ -361,6 +431,8 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
 
         // 插件装卸过后有没有字幕导入跟着变，按钮只在有插件认领时出现。
         HasLyricsImporter = _host.LyricsImporters.Any();
+        HasLyricsPanelPlugin = CheckHasLyricsPanelPlugin();
+        RefreshLyricSource();
 
         if (_host.LyricsPlugins.Count == 0)
         {

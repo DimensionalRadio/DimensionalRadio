@@ -59,13 +59,6 @@ public partial class SettingsView : UserControl
         ApplyStorageTip(_tipIndex, animate: false);
         SyncStorageTipTimer();
         PositionToastPreviewPill(animate: false);
-
-        // 从扩展中心或正在播放页跳过来时，FocusPlugin 发生在视图加载之前，这里补上整页上浮与右侧滑入动画。
-        if (_boundVm is { ShowPluginsTab: true })
-        {
-            FadeSlideUp(PluginsTabRoot, PluginsTabSlide);
-            SlideInFromRight(PluginDetailCard, PluginDetailSlide);
-        }
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -88,9 +81,6 @@ public partial class SettingsView : UserControl
 
         switch (e.PropertyName)
         {
-            case nameof(SettingsViewModel.SelectedPluginGroup) when _boundVm.ShowPluginsTab:
-                SlideInFromRight(PluginDetailCard, PluginDetailSlide);
-                break;
             case nameof(SettingsViewModel.ShowGeneralTab) when _boundVm.ShowGeneralTab:
                 FadeSlideUp(GeneralTabRoot, GeneralTabSlide);
                 break;
@@ -106,10 +96,6 @@ public partial class SettingsView : UserControl
                 break;
             case nameof(SettingsViewModel.ToastEditingPosition):
                 if (!_isDraggingToastPill) PositionToastPreviewPill(animate: true);
-                break;
-            case nameof(SettingsViewModel.ShowPluginsTab) when _boundVm.ShowPluginsTab:
-                FadeSlideUp(PluginsTabRoot, PluginsTabSlide);
-                SlideInFromRight(PluginDetailCard, PluginDetailSlide);
                 break;
             case nameof(SettingsViewModel.ShowHotkeysTab) when _boundVm.ShowHotkeysTab:
                 FadeSlideUp(HotkeysTabRoot, HotkeysTabSlide);
@@ -256,64 +242,6 @@ public partial class SettingsView : UserControl
             item.IsRecording = false;
     }
 
-    /// <summary>
-    /// 插件的颜色设置项：点色块弹调色板，选好把 hex 写回设置项。
-    /// 值走 Text 属性，和普通文本项共用同一条保存链。
-    /// </summary>
-    private void OnPickPluginColor(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { DataContext: PluginSettingVm item }) return;
-        if (Window.GetWindow(this) is not { } owner) return;
-
-        var picker = new ColorPickerWindow(item.Text) { Owner = owner };
-        if (picker.ShowDialog() == true) item.Text = picker.SelectedHex;
-    }
-
-    private void OnAddPluginFolder(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { DataContext: PluginSettingVm item }) return;
-
-        var dialog = new Microsoft.Win32.OpenFolderDialog
-        {
-            Title = $"选择{item.Label}"
-        };
-        if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
-            item.AddFolder(dialog.FolderName);
-    }
-
-    /// <summary>扫一遍本机现成的歌词缓存目录，找到几个就加几个。</summary>
-    private void OnProbeLyricFolders(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { DataContext: PluginSettingVm item }) return;
-
-        var found = LyricsFolderProbe.Find();
-        if (found.Count == 0)
-        {
-            ConfirmWindow.Alert(Window.GetWindow(this), "探测目录", "没找到 QQ 音乐或酷狗的歌词目录。");
-            return;
-        }
-
-        var added = found.Count(path => item.AddFolder(path));
-        if (added == 0)
-            ConfirmWindow.Alert(Window.GetWindow(this), "探测目录", "目录已经在列表里了。");
-    }
-
-    private void OnRemovePluginFolder(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: string folder } button) return;
-
-        DependencyObject? current = button;
-        while (current is not null)
-        {
-            if (current is FrameworkElement { DataContext: PluginSettingVm item })
-            {
-                item.RemoveFolder(folder);
-                return;
-            }
-            current = VisualTreeHelper.GetParent(current);
-        }
-    }
-
     private void OnStorageTipClicked(object sender, MouseButtonEventArgs e)
     {
         AdvanceStorageTip(animate: true);
@@ -456,9 +384,24 @@ public partial class SettingsView : UserControl
 
     private void OnViewPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            SettingsSearchBox.Focus();
+            SettingsSearchBox.SelectAll();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape && _isDraggingToastPill)
         {
             FinishToastPillDrag(cancel: true);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Escape && SettingsSearchBox.IsKeyboardFocusWithin && _boundVm is { HasSearchQuery: true } vm)
+        {
+            vm.ClearSettingsSearchCommand.Execute(null);
             e.Handled = true;
         }
     }

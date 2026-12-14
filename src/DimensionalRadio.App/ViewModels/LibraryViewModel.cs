@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -16,12 +18,13 @@ using Microsoft.Win32;
 
 namespace DimensionalRadio.App.ViewModels;
 
-/// <summary>左栏作品条目：在 WorkSummary 基础上附带是否已配有效壁纸，方便置顶与筛选。</summary>
-public sealed record WorkListItem(WorkSummary Summary, bool HasWallpaper)
+/// <summary>左栏作品条目：在 WorkSummary 基础上附带是否已配有效壁纸与微缩封面。</summary>
+public sealed record WorkListItem(WorkSummary Summary, bool HasWallpaper, ImageSource? Thumbnail = null)
 {
     public Work Work => Summary.Work;
     public int TrackCount => Summary.TrackCount;
     public int SceneCount => Summary.SceneCount;
+    public bool HasThumbnail => Thumbnail is not null;
 }
 
 /// <summary>场景编辑里的一首歌，带一个"是否关联到本场景"的勾，勾选变化即时自动保存。</summary>
@@ -563,13 +566,57 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         var items = new List<WorkListItem>(summaries.Count);
         foreach (var summary in summaries)
         {
-            var hasWallpaper = summary.SceneCount > 0 && _runtime.Library
-                .GetScenes(summary.Work.Id)
-                .Any(s => !string.IsNullOrWhiteSpace(s.ResourcePath) && File.Exists(s.ResourcePath));
-            items.Add(new WorkListItem(summary, hasWallpaper));
+            var firstScene = summary.SceneCount > 0
+                ? _runtime.Library.GetScenes(summary.Work.Id)
+                    .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.ResourcePath) && File.Exists(s.ResourcePath))
+                : null;
+            var hasWallpaper = firstScene is not null;
+            var thumb = firstScene is null ? null : TryLoadWorkThumb(firstScene);
+            items.Add(new WorkListItem(summary, hasWallpaper, thumb));
         }
 
         return items;
+    }
+
+    private static ImageSource? TryLoadWorkThumb(Scene scene)
+    {
+        string? imagePath = null;
+        if (scene.ResourceType == SceneResourceType.Image)
+        {
+            imagePath = scene.ResourcePath;
+        }
+        else if (scene.ResourceType == SceneResourceType.Video)
+        {
+            var byId = Path.Combine(AppPaths.ThumbnailDirectory, $"scene-{scene.Id}.jpg");
+            if (File.Exists(byId))
+            {
+                imagePath = byId;
+            }
+            else
+            {
+                var hash = SHA256.HashData(Encoding.UTF8.GetBytes(scene.ResourcePath.ToLowerInvariant()));
+                var byHash = Path.Combine(AppPaths.ThumbnailDirectory, $"video-{Convert.ToHexString(hash, 0, 8).ToLowerInvariant()}.jpg");
+                if (File.Exists(byHash)) imagePath = byHash;
+            }
+        }
+
+        if (imagePath is null || !File.Exists(imagePath)) return null;
+
+        try
+        {
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.UriSource = new Uri(imagePath);
+            image.DecodePixelWidth = 120;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void RefreshCurrentWorkWallpaperFlag()

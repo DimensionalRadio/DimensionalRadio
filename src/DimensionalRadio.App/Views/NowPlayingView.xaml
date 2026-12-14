@@ -56,19 +56,17 @@
             </Canvas.OpacityMask>
         </Canvas>
 
-        <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
-                      HorizontalContentAlignment="Stretch">
-            <Grid Margin="44,95,40,36" VerticalAlignment="Top" MaxWidth="1140" HorizontalAlignment="Center">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="336" />
-                    <ColumnDefinition Width="36" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
+        <Grid Margin="52,78,52,24" MaxWidth="1060" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="336" />
+                <ColumnDefinition Width="52" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
 
-                <!-- ============ 左栏：专辑舞台 + 进度 + 播控 ============ -->
-                <StackPanel Grid.Column="0" VerticalAlignment="Top">
-                    <!-- 320×320 圆角专辑封面 -->
-                    <Grid Width="320" Height="320" HorizontalAlignment="Left">
+                <!-- ============ 左栏：恒定专辑舞台 + 常驻曲目信息 + 进度 + 播控 ============ -->
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,0,12">
+                    <!-- 316×316 圆角专辑封面 -->
+                    <Grid Width="316" Height="316" HorizontalAlignment="Center">
                         <!-- 无封面时的黑胶唱片占位 -->
                         <Border CornerRadius="{StaticResource R18}" Background="{DynamicResource PanelBrush}"
                                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
@@ -104,12 +102,41 @@
                         </Border>
                     </Grid>
 
+                    <!-- 常驻曲目信息块：工作台与歌词两态完全恒定，零跳动 -->
+                    <StackPanel Width="316" HorizontalAlignment="Center" Margin="0,18,0,0">
+                        <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="{StaticResource Fs20}" FontWeight="Bold"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Margin="0,5,0,0" TextTrimming="CharacterEllipsis" FontSize="{StaticResource Fs13}">
+                            <Run Text="{Binding Artist, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                            <Run Text=" · " Foreground="{DynamicResource MutedBrush}" />
+                            <Run Text="{Binding Album, Mode=OneWay}" Foreground="{DynamicResource MutedBrush}" />
+                        </TextBlock>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="10" Padding="8,3">
+                                <TextBlock Text="{Binding PlaybackText}" FontSize="{StaticResource Fs11}" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentBrush}" />
+                            </Border>
+                            <Grid Margin="6,0,0,0">
+                                <Border Style="{StaticResource GlassPillBackdrop}" CornerRadius="{StaticResource R10}" />
+                                <TextBlock Text="{Binding SourceName}" FontSize="{StaticResource Fs11}" Padding="8,3"
+                                           Foreground="{DynamicResource MutedBrush}" />
+                            </Grid>
+                            <Grid Margin="6,0,0,0" MaxWidth="156">
+                                <Border Style="{StaticResource GlassPillBackdrop}" CornerRadius="{StaticResource R10}" />
+                                <TextBlock Text="{Binding WorkName}" ToolTip="{Binding WorkName}" FontSize="{StaticResource Fs11}"
+                                           Padding="8,3" Foreground="{DynamicResource MutedBrush}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+
                     <!-- 进度条与时间 -->
-                    <StackPanel Width="320" HorizontalAlignment="Left" Margin="0,22,0,0"
+                    <StackPanel Width="316" HorizontalAlignment="Center" Margin="0,16,0,0"
                                 Visibility="{Binding Progress.IsVisible, Converter={StaticResource BoolToVisibility}}">
                         <ProgressBar Style="{StaticResource ThinProgress}" Height="4"
                                      Value="{Binding Progress.Fraction}" />
-                        <Grid Margin="0,8,0,0">
+                        <Grid Margin="0,7,0,0">
                             <TextBlock Text="{Binding Progress.PositionText}" FontSize="{StaticResource Fs11_5}"
                                        Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Left" />
                             <TextBlock Text="{Binding Progress.DurationText}" FontSize="{StaticResource Fs11_5}"
@@ -118,24 +145,24 @@
                     </StackPanel>
 
                     <!-- 现代媒体播控栏：上一曲 / 播放暂停 / 下一曲 -->
-                    <StackPanel Orientation="Horizontal" Width="320" HorizontalAlignment="Left"
-                                Margin="0,20,0,0">
-                        <Grid Width="320">
+                    <StackPanel Orientation="Horizontal" Width="316" HorizontalAlignment="Center"
+                                Margin="0,14,0,0">
+                        <Grid Width="316">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <Button Style="{StaticResource IconButton}" Width="42" Height="42"
+                                <Button Style="{StaticResource IconButton}" Width="40" Height="40"
                                         IsEnabled="{Binding HasSession}"
                                         Command="{Binding PreviousTrackCommand}" ToolTip="上一曲">
-                                    <Path Data="{StaticResource IconPreviousGeometry}" Width="16" Height="16" Stretch="Uniform"
+                                    <Path Data="{StaticResource IconPreviousGeometry}" Width="15" Height="15" Stretch="Uniform"
                                           Fill="{DynamicResource TextBrush}" />
                                 </Button>
 
-                                <Button Width="52" Height="52" Margin="20,0" Cursor="Hand"
+                                <Button Width="48" Height="48" Margin="18,0" Cursor="Hand"
                                         IsEnabled="{Binding HasSession}"
                                         Command="{Binding PlayPauseCommand}" ToolTip="播放 / 暂停">
                                     <Button.Template>
                                         <ControlTemplate TargetType="Button">
                                             <Border x:Name="Disc" Background="{DynamicResource AccentBrush}"
-                                                    CornerRadius="26" RenderTransformOrigin="0.5,0.5">
+                                                    CornerRadius="24" RenderTransformOrigin="0.5,0.5">
                                                 <Border.RenderTransform>
                                                     <ScaleTransform x:Name="DiscScale" ScaleX="1" ScaleY="1" />
                                                 </Border.RenderTransform>
@@ -200,65 +227,112 @@
                                     </Path>
                                 </Button>
 
-                                <Button Style="{StaticResource IconButton}" Width="42" Height="42"
+                                <Button Style="{StaticResource IconButton}" Width="40" Height="40"
                                         IsEnabled="{Binding HasSession}"
                                         Command="{Binding NextTrackCommand}" ToolTip="下一曲">
-                                    <Path Data="{StaticResource IconNextGeometry}" Width="16" Height="16" Stretch="Uniform"
+                                    <Path Data="{StaticResource IconNextGeometry}" Width="15" Height="15" Stretch="Uniform"
                                           Fill="{DynamicResource TextBrush}" />
                                 </Button>
                             </StackPanel>
                         </Grid>
                     </StackPanel>
-
-                    <!-- 播控下方双行歌词：固定高度占位，有无歌词或副行都不影响页面布局 -->
-                    <Grid Width="320" Height="52" HorizontalAlignment="Left" Margin="0,20,0,0">
-                        <StackPanel VerticalAlignment="Center"
-                                    Visibility="{Binding HasLyricLine, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock Text="{Binding LyricLine1}" FontSize="{StaticResource Fs14_5}" FontWeight="SemiBold"
-                                       TextAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding LyricLine2}" FontSize="{StaticResource Fs12}"
-                                       Foreground="{DynamicResource MutedBrush}"
-                                       TextAlignment="Center" TextTrimming="CharacterEllipsis"
-                                       Margin="0,5,0,0"
-                                       Visibility="{Binding HasLyricLine2, Converter={StaticResource BoolToVisibility}}" />
-                        </StackPanel>
-                    </Grid>
                 </StackPanel>
 
-                <!-- ============ 右栏：曲目信息 + 场景双卡 + 工作台 ============ -->
-                <StackPanel Grid.Column="2" VerticalAlignment="Top">
-                    <!-- 顶部状态胶囊行 -->
-                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                        <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="11" Padding="10,4">
-                            <TextBlock Text="{Binding PlaybackText}" FontSize="{StaticResource Fs11_5}" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource AccentBrush}" />
-                        </Border>
-                        <Grid Margin="8,0,0,0">
-                            <Border Style="{StaticResource GlassPillBackdrop}" />
-                            <TextBlock Text="{Binding SourceName}" FontSize="{StaticResource Fs11_5}" Padding="10,4"
-                                       Foreground="{DynamicResource MutedBrush}" />
+                <!-- ============ 右栏：顶部分段切换 + 全高舞台（工作台 ↔ 无框歌词墙） ============ -->
+                <Grid Grid.Column="2" Margin="0,16,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 左对齐模式切换胶囊 + 歌词态词源快捷切换 -->
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,14"
+                                Panel.ZIndex="10"
+                                WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Grid>
+                            <Border Style="{StaticResource GlassPillBackdrop}" CornerRadius="{StaticResource R10}" />
+                            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource R10}" Padding="3">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Cursor="Hand" Command="{Binding ShowWorkbenchViewCommand}"
+                                            WindowChrome.IsHitTestVisibleInChrome="True">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="Tab" CornerRadius="{StaticResource R7}" Padding="14,5" Background="Transparent">
+                                                    <TextBlock x:Name="Text" Text="工作台" FontSize="{StaticResource Fs12}" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource MutedBrush}" />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding IsWorkbenchView}" Value="True">
+                                                        <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter TargetName="Text" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                                                    </DataTrigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                    <Button Cursor="Hand" Command="{Binding ShowLyricsViewCommand}" Margin="2,0,0,0"
+                                            WindowChrome.IsHitTestVisibleInChrome="True">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="Tab" CornerRadius="{StaticResource R7}" Padding="14,5" Background="Transparent">
+                                                    <TextBlock x:Name="Text" Text="歌词" FontSize="{StaticResource Fs12}" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource MutedBrush}" />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding IsLyricsView}" Value="True">
+                                                        <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter TargetName="Text" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                                                    </DataTrigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
                         </Grid>
-                        <Grid Margin="8,0,0,0">
-                            <Border Style="{StaticResource GlassPillBackdrop}" />
-                            <StackPanel Orientation="Horizontal" Margin="10,4">
-                                <TextBlock Text="{Binding MatchText}" FontSize="{StaticResource Fs11_5}" Foreground="{DynamicResource MutedBrush}" />
-                                <TextBlock Text=" · " FontSize="{StaticResource Fs11_5}" Foreground="{DynamicResource BorderBrush}" />
-                                <TextBlock Text="{Binding ConfidenceText}" FontSize="{StaticResource Fs11_5}" Foreground="{DynamicResource AccentBrush}" />
+
+                        <Button x:Name="LyricsModeSourceButton" Cursor="Hand"
+                                Margin="10,0,0,0" Click="OnLyricSourceClick"
+                                WindowChrome.IsHitTestVisibleInChrome="True"
+                                Visibility="{Binding ShowLyricsModeSource, Converter={StaticResource BoolToVisibility}}">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Grid>
+                                        <Border x:Name="PillBg" Style="{StaticResource GlassPillBackdrop}" CornerRadius="{StaticResource R10}" />
+                                        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                                CornerRadius="{StaticResource R10}" Padding="11,6">
+                                            <ContentPresenter />
+                                        </Border>
+                                    </Grid>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="PillBg" Property="Opacity" Value="0.72" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8AB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs11_5}"
+                                           VerticalAlignment="Center" Margin="0,0,6,0"
+                                           Foreground="{DynamicResource AccentBrush}" />
+                                <TextBlock Text="{Binding LyricSourceLabel}" FontSize="{StaticResource Fs11_5}"
+                                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text=" ▾" FontSize="{StaticResource Fs10}"
+                                           Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                             </StackPanel>
-                        </Grid>
+                        </Button>
                     </StackPanel>
 
-                    <!-- 大号曲名 + 歌手 + 专辑 -->
-                    <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="{StaticResource Fs30}" FontWeight="Bold" Margin="0,16,0,0"
-                               TextWrapping="Wrap" MaxHeight="84" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Artist}" FontSize="{StaticResource Fs16}" FontWeight="SemiBold"
-                               Foreground="{DynamicResource AccentBrush}" Margin="0,8,0,0"
-                               TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Album}" FontSize="{StaticResource Fs13}" Foreground="{DynamicResource MutedBrush}"
-                               Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
-
+                    <Grid Grid.Row="1">
+                    <!-- 层 A：工作台（Bento 场景卡 + 操作区） -->
+                    <ScrollViewer x:Name="WorkbenchLayer" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer.RenderTransform>
+                            <TranslateTransform x:Name="WorkbenchSlide" Y="0" />
+                        </ScrollViewer.RenderTransform>
+                        <StackPanel VerticalAlignment="Top">
                     <!-- 作品与场景 Bento 双小卡 -->
-                    <Grid Margin="0,24,0,0">
+                    <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="14" />
@@ -329,12 +403,16 @@
                                         </StackPanel>
                                     </Button>
                                     <Button Style="{StaticResource GhostButton}" Padding="16,9" Margin="0,0,10,10"
-                                            Command="{Binding AutoMatchLyricsCommand}">
+                                            Click="OnLyricSourceClick">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
+                                            <TextBlock Text="&#xE8AB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
                                                        VerticalAlignment="Center" Margin="0,0,7,0"
                                                        Foreground="{DynamicResource AccentBrush}" />
-                                            <TextBlock Text="自动匹配歌词" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding LyricSourceLabel}" VerticalAlignment="Center" />
+                                            <TextBlock Text=" ▾" FontSize="{StaticResource Fs11_5}"
+                                                       Foreground="{DynamicResource MutedBrush}"
+                                                       VerticalAlignment="Center"
+                                                       Visibility="{Binding HasLyricSources, Converter={StaticResource BoolToVisibility}}" />
                                         </StackPanel>
                                     </Button>
                                     <Button Style="{StaticResource GhostButton}" Padding="16,9" Margin="0,0,10,10"
@@ -444,8 +522,41 @@
                             </StackPanel>
                         </Grid>
                     </Border>
-                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <!-- 层 B：全高无框通透滚动歌词墙（直接浮在封面毛玻璃背景上） -->
+                        <Grid x:Name="LyricsLayer" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False">
+                            <Grid.RenderTransform>
+                                <TranslateTransform x:Name="LyricsSlide" Y="0" />
+                            </Grid.RenderTransform>
+
+                            <Border x:Name="FullLyricsHost" ClipToBounds="True" Background="Transparent"
+                                    Margin="0,-56,0,0" IsHitTestVisible="False"
+                                    VerticalAlignment="Top" HorizontalAlignment="Stretch">
+                                <Border.OpacityMask>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Color="#00000000" Offset="0" />
+                                        <GradientStop Color="#FF000000" Offset="0.14" />
+                                        <GradientStop Color="#FF000000" Offset="0.86" />
+                                        <GradientStop Color="#00000000" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.OpacityMask>
+                            </Border>
+
+                            <StackPanel x:Name="FullLyricsMissing"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                                <TextBlock Text="未安装「歌词面板」扩展" FontSize="{StaticResource Fs14}" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" />
+                                <TextBlock Text="安装后可在此处展示逐字滚动歌词墙" Style="{StaticResource Caption}"
+                                           Margin="0,6,0,14" HorizontalAlignment="Center" />
+                                <Button Content="前往扩展中心" Style="{StaticResource PrimaryButton}"
+                                        HorizontalAlignment="Center" Padding="16,8"
+                                        Command="{Binding OpenLyricsPanelStoreCommand}" />
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+                </Grid>
             </Grid>
-        </ScrollViewer>
     </Grid>
 </UserControl>

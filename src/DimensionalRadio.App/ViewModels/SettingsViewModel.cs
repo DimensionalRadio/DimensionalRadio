@@ -46,6 +46,11 @@ public sealed record TrackToastClickActionOption(TrackToastClickAction Value, st
     public override string ToString() => Label;
 }
 
+public sealed record WallpaperScaleModeOption(WallpaperScaleMode Value, string Label)
+{
+    public override string ToString() => Label;
+}
+
 /// <summary>通知页多选显示器的单条勾选项。</summary>
 public partial class ToastMonitorOption(int index, string label, bool isSelected, Action? onChanged = null) : ObservableObject
 {
@@ -154,13 +159,25 @@ public sealed partial class HotkeyItemVm : ObservableObject
 
     public bool HasGesture => !string.IsNullOrWhiteSpace(Gesture);
 
+    public bool ShowKeycaps => !IsRecording && HasGesture;
+
+    public string[] KeyParts => string.IsNullOrWhiteSpace(Gesture)
+        ? []
+        : Gesture.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     partial void OnGestureChanged(string value)
     {
         OnPropertyChanged(nameof(ButtonText));
         OnPropertyChanged(nameof(HasGesture));
+        OnPropertyChanged(nameof(ShowKeycaps));
+        OnPropertyChanged(nameof(KeyParts));
     }
 
-    partial void OnIsRecordingChanged(bool value) => OnPropertyChanged(nameof(ButtonText));
+    partial void OnIsRecordingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ButtonText));
+        OnPropertyChanged(nameof(ShowKeycaps));
+    }
 }
 
 /// <summary>
@@ -217,6 +234,15 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     public bool SupportsNvidiaRtxHdr => GpuCapabilities.Current.SupportsNvidiaRtxHdr;
     public bool SupportsIntelVsr => GpuCapabilities.Current.SupportsIntelVsr;
     [ObservableProperty] private int _wallpaperMonitor;
+    [ObservableProperty] private WallpaperScaleModeOption _selectedWallpaperScaleMode = new(WallpaperScaleMode.Fill, "填充");
+
+    public IReadOnlyList<WallpaperScaleModeOption> WallpaperScaleModes { get; } =
+    [
+        new(WallpaperScaleMode.Fill, "填充"),
+        new(WallpaperScaleMode.Fit, "适应"),
+        new(WallpaperScaleMode.Stretch, "拉伸"),
+        new(WallpaperScaleMode.Center, "居中")
+    ];
     [ObservableProperty] private bool _autoSwitch = true;
     [ObservableProperty] private double _threshold = 0.7;
     [ObservableProperty] private int _cooldown = 20;
@@ -1089,6 +1115,16 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
             group.IsSelected = ReferenceEquals(group, value);
     }
 
+    /// <summary>全局搜索选中扩展或某条扩展设置时，通知宿主跳转到扩展中心并滑出对应抽屉。</summary>
+    public event EventHandler<string>? OpenExtensionDrawerRequested;
+
+    public PluginSettingsGroup? FindPluginGroup(string? pluginId)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId)) return null;
+        if (PluginGroups.Count == 0 && _host.Loaded.Count > 0) Refresh();
+        return PluginGroups.FirstOrDefault(g => string.Equals(g.Id, pluginId, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>从扩展中心点齿轮跳过来时，切到「插件」分区并选中目标插件。</summary>
     public void FocusPlugin(string pluginId)
     {
@@ -1130,6 +1166,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.EnableNis = EnableNis;
         settings.EnableDeband = EnableDeband;
         settings.WallpaperMonitor = WallpaperMonitor;
+        settings.WallpaperScaleMode = SelectedWallpaperScaleMode?.Value ?? WallpaperScaleMode.Fill;
         settings.AutoSwitchEnabled = AutoSwitch;
         settings.ConfidenceThreshold = Math.Clamp(Threshold, 0.5, 1.0);
         settings.CooldownSeconds = Cooldown;
@@ -1261,6 +1298,8 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         WallpaperMonitors = Monitors.All();
         WallpaperMonitor = settings.WallpaperMonitor;
         if (WallpaperMonitors.All(monitor => monitor.Index != WallpaperMonitor)) WallpaperMonitor = 0;
+        SelectedWallpaperScaleMode = WallpaperScaleModes.FirstOrDefault(m => m.Value == settings.WallpaperScaleMode)
+            ?? WallpaperScaleModes[0];
 
         AutoSwitch = settings.AutoSwitchEnabled;
         Threshold = settings.ConfidenceThreshold;
@@ -1642,6 +1681,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
     partial void OnEnableDebandChanged(bool value) => ScheduleSave();
     partial void OnWallpaperMonitorChanged(int value) => ScheduleSave();
+    partial void OnSelectedWallpaperScaleModeChanged(WallpaperScaleModeOption value) => ScheduleSave();
     partial void OnWallpaperMonitorsChanged(IReadOnlyList<MonitorBounds> value) =>
         OnPropertyChanged(nameof(HasMultipleMonitors));
     partial void OnDownloadDirectoryChanged(string value) => ScheduleSave();
@@ -1928,11 +1968,15 @@ private void OnToastMonitorToggled()
             new("开机自动启动", "常规 · 系统", "随 Windows 登录自动启动", "自启 startup", SelectGeneral),
             new("任务栏缩略图显示封面", "常规 · 系统", "鼠标悬停任务栏图标时显示专辑封面", "封面 缩略图 taskbar", SelectGeneral),
             new("切歌通知与位置预览", "通知", "设置通知位置、悬停行为、停留时长、多显示器与即时预览", "灵动岛 气泡 toast 通知 动画 位置 悬停 多屏 预览", SelectNotification),
-            new("壁纸播放与画质增强", "壁纸", "壁纸显示器、全屏暂停、RTX/Intel 视频超分、AMD FSR、Anime4K、SDR 转 HDR、NIS 锐化、画面去色带与画质对比", "mpv libmpv rtx intel amd fsr anime4k vsr hdr nis 锐化 去色带 deband 对比 1080p 全屏 暂停 壁纸 下载目录", SelectWallpaper),
+            new("桌面歌词", "常规 · 桌面歌词", "显示桌面歌词、翻译、罗马音、逐字扫描与自动反色", "歌词 翻译 罗马音 逐字 反色", SelectGeneral),
+            new("壁纸播放与画质增强", "壁纸", "壁纸显示器、填充方式、全屏暂停、RTX/Intel 视频超分、AMD FSR、Anime4K、SDR 转 HDR、NIS 锐化与去色带", "mpv libmpv rtx intel amd fsr anime4k vsr hdr nis 锐化 去色带 deband 1080p 全屏 暂停 壁纸 填充 拉伸 适应 居中", SelectWallpaper),
+            new("画质对比", "壁纸 · 画质增强", "用本地视频实时拉杆对比原画与超分增强效果", "vsr fsr anime4k hdr 对比 拉杆 预览", () => { SelectWallpaper(); _ = OpenQualityCompareAsync(); }),
+            new("桌面默认场景", "壁纸 · 壁纸播放", "没有曲目匹配到作品时展示的兜底动态壁纸", "默认壁纸 默认场景 兜底", SelectWallpaper),
+            new("壁纸声音与音量", "壁纸 · 壁纸播放", "开关动态壁纸音轨并调节音量百分比", "静音 音量 声音 音频", SelectWallpaper),
             new("跟播与曲目识别", "常规 · 跟播与识别", "自动跟播、忽略浏览器 SMTC、匹配灵敏度与切歌过渡", "smtc 识别 阈值 灵敏度 浏览器 chrome edge firefox", SelectGeneral),
-            new("仓库线路", "常规 · 网络", "切换插件与版本更新的仓库加速线路", "代理 镜像 github mirror 线路 加速", SelectGeneral),
-            new("全局快捷键", "快捷键", "自定义播放控制、显隐歌词与壁纸暂停快捷键", "热键 hotkey 绑定 组合键", SelectHotkeys),
-            new("存储空间与视频管理", "空间", "查看缓存占用、清理与按清晰度重下视频", "硬盘 清理 缓存 视频 下载 清晰度", SelectStorage),
+            new("仓库线路", "常规 · 网络", "切换扩展与版本更新的仓库加速线路", "代理 镜像 github mirror 线路 加速", SelectGeneral),
+            new("全局快捷键", "快捷键", "自定义主窗口、桌面演出、桌面歌词、壁纸与挂件快捷键", "热键 hotkey 绑定 组合键 演出 桌面演出 静音 退出壁纸 歌词", SelectHotkeys),
+            new("存储空间、目录与清理", "空间", "查看缓存占用、配置下载目录、打开数据与日志目录及按清晰度重下视频", "硬盘 清理 缓存 视频 下载 目录 日志 清晰度", SelectStorage),
             new("赞助我们", "关于", "支持次元电台持续开发", "打赏 支持 捐助 sponsor", () => { SelectAbout(); OpenSponsor(); }),
             new("检查更新", "关于", "检查 GitHub Releases 是否有新版本与更新亮点", "升级 新版本 update release", () => { SelectAbout(); _ = CheckForUpdateAsync(); }),
             new("更新日志", "关于", "查看 GitHub Releases 各版本更新亮点", "changelog 版本 历史 变更", () => { SelectAbout(); _ = OpenChangelogAsync(); }),
@@ -1955,14 +1999,10 @@ private void OnToastMonitorToggled()
                 var targetGroup = group;
                 hits.Add(new SettingsSearchEntry(
                     group.Name,
-                    $"插件 · v{group.Version}",
-                    "打开该插件设置页",
+                    $"扩展 · v{group.Version}",
+                    "打开该扩展设置页",
                     group.Id,
-                    () =>
-                    {
-                        SelectPlugins();
-                        SelectedPluginGroup = targetGroup;
-                    }));
+                    () => OpenExtensionDrawerRequested?.Invoke(this, targetGroup.Id)));
             }
 
             foreach (var section in group.Sections)
@@ -1979,14 +2019,13 @@ private void OnToastMonitorToggled()
                     var targetSection = section;
                     hits.Add(new SettingsSearchEntry(
                         label,
-                        string.IsNullOrEmpty(secTitle) ? $"插件 · {group.Name}" : $"插件 · {group.Name} / {secTitle}",
+                        string.IsNullOrEmpty(secTitle) ? $"扩展 · {group.Name}" : $"扩展 · {group.Name} / {secTitle}",
                         desc,
                         settingVm.Setting.Key,
                         () =>
                         {
-                            SelectPlugins();
-                            SelectedPluginGroup = targetGroup;
                             if (targetSection.HasTitle) targetSection.IsExpanded = true;
+                            OpenExtensionDrawerRequested?.Invoke(this, targetGroup.Id);
                         }));
                 }
             }

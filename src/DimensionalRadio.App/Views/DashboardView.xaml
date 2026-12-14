@@ -204,9 +204,25 @@
                             <StackPanel Grid.Column="2">
                                 <TextBlock Text="识别状态" Style="{StaticResource SectionTitle}" />
                                 <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
-                                    <TextBlock Text="{Binding MatchText}" FontSize="{StaticResource Fs14}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding MatchText}" FontSize="{StaticResource Fs14}" FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
                                     <TextBlock Text="{Binding ConfidenceText}" FontSize="{StaticResource Fs12}"
-                                               Foreground="{DynamicResource AccentBrush}" Margin="6,2,0,0" />
+                                               Foreground="{DynamicResource AccentBrush}" Margin="6,2,0,0"
+                                               VerticalAlignment="Center" />
+                                    <Button Content="去关联 ›" Margin="10,0,0,0"
+                                            Padding="8,2" FontSize="{StaticResource Fs11}" VerticalAlignment="Center"
+                                            Command="{Binding OpenNowPlayingCommand}">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding MatchText}" Value="未识别">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
                                 </StackPanel>
                             </StackPanel>
                         </Grid>
@@ -336,6 +352,100 @@
                         </Grid>
                     </Border>
                 </Grid>
+
+                <!-- 桌面挂件总控条 -->
+                <Border Style="{StaticResource Card}" Padding="18,12" Margin="0,12,0,0"
+                        Visibility="{Binding HasDesktopWidgets, Converter={StaticResource BoolToVisibility}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE74C;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs14}"
+                                       Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBlock Text="桌面挂件" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding WidgetsSummary}" Style="{StaticResource Caption}"
+                                       VerticalAlignment="Center" Margin="10,0,0,0" />
+                        </StackPanel>
+
+                        <ItemsControl Grid.Column="1" ItemsSource="{Binding DesktopWidgets}" Margin="16,0"
+                                      VerticalAlignment="Center">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <ToggleButton IsChecked="{Binding Enabled}" Cursor="Hand" Margin="0,2,8,2">
+                                        <ToggleButton.Template>
+                                            <ControlTemplate TargetType="ToggleButton">
+                                                <Border x:Name="Pill" CornerRadius="{StaticResource R8}"
+                                                        Background="{DynamicResource PanelAltBrush}"
+                                                        BorderBrush="{DynamicResource BorderBrush}"
+                                                        BorderThickness="1" Padding="10,4">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Ellipse x:Name="Dot" Width="6" Height="6"
+                                                                 Fill="{DynamicResource MutedBrush}"
+                                                                 VerticalAlignment="Center" Margin="0,0,6,0" />
+                                                        <TextBlock x:Name="Label" Text="{Binding Name}"
+                                                                   FontSize="{StaticResource Fs12}"
+                                                                   Foreground="{DynamicResource MutedBrush}"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsChecked" Value="True">
+                                                        <Setter TargetName="Pill" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                                        <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource TextBrush}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Pill" Property="Opacity" Value="0.88" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </ToggleButton.Template>
+                                    </ToggleButton>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Padding="10,4" FontSize="{StaticResource Fs11_5}"
+                                    Command="{Binding ToggleHideAllWidgetsCommand}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                                        <Setter Property="Content" Value="隐藏全部" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding PanelsHidden}" Value="True">
+                                                <Setter Property="Content" Value="恢复显示" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Margin="8,0,0,0" Padding="10,4" FontSize="{StaticResource Fs11_5}"
+                                    Command="{Binding ToggleLockAllWidgetsCommand}"
+                                    Visibility="{Binding CanToggleWidgetsLock, Converter={StaticResource BoolToVisibility}}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                                        <Setter Property="Content" Value="全部锁定" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding AllWidgetsLocked}" Value="True">
+                                                <Setter Property="Content" Value="全部解锁" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
             </StackPanel>
 
             <!-- ============ 第三层：快捷场景（左） × 电台概览（右） ============ -->

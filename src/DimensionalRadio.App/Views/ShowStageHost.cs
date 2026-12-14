@@ -100,13 +100,14 @@ internal sealed class ShowStageHost : IDisposable
             if (_visible) RenderFrame();
         };
 
-        // 鼓点和频谱每帧单独推，整帧 Push 走属性变化，跟不上节拍
+        // 鼓点和频谱按 30fps 推，暂停或隐藏时直接跳过，避免空转重绘全屏透明窗口
         _beatTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromMilliseconds(16)
+            Interval = TimeSpan.FromMilliseconds(33)
         };
         _beatTimer.Tick += (_, _) =>
         {
+            if (!_visible || !_viewModel.IsPlaying) return;
             // 舞台线程自己拿不到音频服务，频谱只能在这边读好再塞过去
             if (_viewModel.ReadSpectrum(_spectrumScratch)) _source?.PushSpectrum(_spectrumScratch);
             _source?.PushBeat(_viewModel.BeatPulse);

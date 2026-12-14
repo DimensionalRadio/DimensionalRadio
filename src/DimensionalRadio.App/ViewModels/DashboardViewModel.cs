@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -13,6 +15,38 @@ using DimensionalRadio.Core.Storage;
 using DimensionalRadio.Plugins;
 
 namespace DimensionalRadio.App.ViewModels;
+
+public sealed partial class DesktopWidgetToggle : ObservableObject
+{
+    private readonly Action<string, bool> _onToggle;
+    private bool _syncing;
+
+    public DesktopWidgetToggle(string pluginId, string name, bool enabled, Action<string, bool> onToggle)
+    {
+        PluginId = pluginId;
+        Name = name;
+        _enabled = enabled;
+        _onToggle = onToggle;
+    }
+
+    public string PluginId { get; }
+    public string Name { get; }
+
+    [ObservableProperty] private bool _enabled;
+
+    partial void OnEnabledChanged(bool value)
+    {
+        if (_syncing) return;
+        _onToggle(PluginId, value);
+    }
+
+    public void SyncEnabled(bool value)
+    {
+        _syncing = true;
+        Enabled = value;
+        _syncing = false;
+    }
+}
 
 public sealed partial class QuickSceneCard(Scene scene) : ObservableObject
 {
@@ -42,17 +76,28 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
         _plugins = plugins;
         _runtime.SettingsChanged += OnSettingsChanged;
         _show.PropertyChanged += OnShowPropertyChanged;
+        _plugins.Changed += OnPluginsOrPanelStateChanged;
+        _plugins.SettingChanged += OnPluginSettingChanged;
+        _plugins.PanelStateChanged += OnPluginsOrPanelStateChanged;
         SyncQuickControls();
         RefreshOverviewAndScenes();
+        RefreshDesktopWidgets();
     }
 
     public void Detach()
     {
         _runtime.SettingsChanged -= OnSettingsChanged;
         _show.PropertyChanged -= OnShowPropertyChanged;
+        _plugins.Changed -= OnPluginsOrPanelStateChanged;
+        _plugins.SettingChanged -= OnPluginSettingChanged;
+        _plugins.PanelStateChanged -= OnPluginsOrPanelStateChanged;
     }
 
-    public void Refresh() => RefreshOverviewAndScenes();
+    public void Refresh()
+    {
+        RefreshOverviewAndScenes();
+        RefreshDesktopWidgets();
+    }
 
     public event EventHandler? SceneManagerRequested;
     public event EventHandler? LibraryRequested;
@@ -89,6 +134,13 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _trackToastSummary = string.Empty;
     [ObservableProperty] private bool _wallpaperAudioEnabled;
     [ObservableProperty] private string _wallpaperAudioSummary = string.Empty;
+
+    public ObservableCollection<DesktopWidgetToggle> DesktopWidgets { get; } = [];
+    [ObservableProperty] private bool _hasDesktopWidgets;
+    [ObservableProperty] private string _widgetsSummary = string.Empty;
+    [ObservableProperty] private bool _panelsHidden;
+    [ObservableProperty] private bool _canToggleWidgetsLock;
+    [ObservableProperty] private bool _allWidgetsLocked;
 
     public ObservableCollection<QuickSceneCard> QuickScenes { get; } = [];
     [ObservableProperty] private bool _hasQuickScenes;
@@ -140,6 +192,17 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
         await _runtime.ApplySceneAsync(card.Id);
     }
 
+    [RelayCommand]
+    private void ToggleHideAllWidgets() => _plugins.ToggleAllPanelsHidden();
+
+    [RelayCommand]
+    private void ToggleLockAllWidgets()
+    {
+        var snapshots = _plugins.PanelWindowSnapshots();
+        if (snapshots.Count > 0)
+            _plugins.SetAllPanelsLocked(!snapshots.All(s => s.Locked));
+    }
+
     partial void OnShowEnabledChanged(bool value)
     {
         if (_syncingControls) return;
@@ -183,6 +246,57 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
         if (e.PropertyName is nameof(ShowViewModel.Enabled) or nameof(ShowViewModel.ShowName))
             SyncQuickControls();
     }
+
+    private void OnPluginSettingChanged(string pluginId, string key, string value) => OnPluginsOrPanelStateChanged();
+
+    private void OnPluginsOrPanelStateChanged() =>
+        Application.Current?.Dispatcher.BeginInvoke(RefreshDesktopWidgets);
+
+    private void RefreshDesktopWidgets()
+    {
+        var panels = _plugins.DesktopPanels
+            .Where(p => p.Settings.Any(s => string.Equals(s.Key, "enabled", StringComparison.Ordinal)))
+            .ToList();
+
+        var existing = DesktopWidgets.ToDictionary(w => w.PluginId, StringComparer.OrdinalIgnoreCase);
+        var needsRebuild = DesktopWidgets.Count != panels.Count ||
+                           panels.Any(p => !existing.ContainsKey(p.Id));
+
+        if (needsRebuild)
+        {
+            DesktopWidgets.Clear();
+            foreach (var panel in panels)
+            {
+                var enabled = IsEnabledFlag(_plugins.GetSetting(panel.Id, "enabled"));
+                DesktopWidgets.Add(new DesktopWidgetToggle(panel.Id, panel.Name, enabled, OnWidgetToggled));
+            }
+        }
+        else
+        {
+            foreach (var panel in panels)
+            {
+                var enabled = IsEnabledFlag(_plugins.GetSetting(panel.Id, "enabled"));
+                existing[panel.Id].SyncEnabled(enabled);
+            }
+        }
+
+        HasDesktopWidgets = DesktopWidgets.Count > 0;
+        PanelsHidden = _plugins.PanelsTemporarilyHidden;
+        var snapshots = _plugins.PanelWindowSnapshots();
+        CanToggleWidgetsLock = snapshots.Count > 0;
+        AllWidgetsLocked = snapshots.Count > 0 && snapshots.All(s => s.Locked);
+
+        WidgetsSummary = PanelsHidden
+            ? "已全部隐藏"
+            : snapshots.Count > 0
+                ? $"{snapshots.Count} 个显示中"
+                : "未开启挂件";
+    }
+
+    private void OnWidgetToggled(string pluginId, bool enabled) =>
+        _plugins.SetSetting(pluginId, "enabled", enabled ? "true" : "false");
+
+    private static bool IsEnabledFlag(string value) => value is "1" or "true" or "True";
 
     private void SyncQuickControls()
     {
@@ -315,7 +429,7 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
 
         if (scene.ResourceType != SceneResourceType.Video) return;
 
-        var thumbPath = Path.Combine(AppPaths.ThumbnailDirectory, $"scene-{scene.Id}.jpg");
+        var thumbPath = ThumbnailCachePath(scene.ResourcePath);
         if (File.Exists(thumbPath) && TryLoadBitmap(thumbPath) is { } cached)
         {
             card.Thumbnail = cached;
@@ -377,7 +491,7 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
 
         if (scene.ResourceType != SceneResourceType.Video) return;
 
-        var thumbPath = Path.Combine(AppPaths.ThumbnailDirectory, $"scene-{scene.Id}.jpg");
+        var thumbPath = ThumbnailCachePath(resourcePath);
         if (File.Exists(thumbPath))
         {
             LoadPreview(thumbPath, token);
@@ -403,6 +517,12 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
         };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+    }
+
+    private static string ThumbnailCachePath(string resourcePath)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(resourcePath.ToLowerInvariant()));
+        return Path.Combine(AppPaths.ThumbnailDirectory, $"video-{Convert.ToHexString(hash, 0, 8).ToLowerInvariant()}.jpg");
     }
 
     private static void SaveThumbnailCache(ImageSource source, string thumbPath)

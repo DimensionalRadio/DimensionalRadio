@@ -98,11 +98,19 @@ internal sealed class ShowStageSource : IDisposable
         Dispatch(() =>
         {
             if (_window is null) return;
-            _window.Left = monitor.Left;
-            _window.Top = monitor.Top;
-            _window.Width = monitor.Width;
-            _window.Height = monitor.Height;
+            ApplyMonitorBounds(_window, monitor);
         });
+    }
+
+    private static void ApplyMonitorBounds(Window window, MonitorBounds monitor)
+    {
+        var dpi = VisualTreeHelper.GetDpi(window);
+        var sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        var sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        window.Left = monitor.Left / sx;
+        window.Top = monitor.Top / sy;
+        window.Width = monitor.Width / sx;
+        window.Height = monitor.Height / sy;
     }
 
     public void Dispose()
@@ -160,6 +168,7 @@ internal sealed class ShowStageSource : IDisposable
             };
 
             _window.Show();
+            ApplyMonitorBounds(_window, monitor);
             _handle = new WindowInteropHelper(_window).Handle;
 
             var extendedStyle = GetWindowLongPtr(_handle, -20).ToInt64();

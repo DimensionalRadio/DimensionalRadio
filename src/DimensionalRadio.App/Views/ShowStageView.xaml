@@ -9,7 +9,7 @@
     <UserControl.Resources>
         <views:FractionToOffsetConverter x:Key="FractionToOffset" />
 
-        <Storyboard x:Key="StagePulse" RepeatBehavior="Forever" AutoReverse="True">
+        <Storyboard x:Key="StagePulse" RepeatBehavior="Forever" AutoReverse="True" Timeline.DesiredFrameRate="24">
             <DoubleAnimation Storyboard.TargetName="CoverScale" Storyboard.TargetProperty="ScaleX"
                              To="1.025" Duration="0:0:3.4">
                 <DoubleAnimation.EasingFunction>
@@ -296,10 +296,6 @@
                         <Border.Clip>
                             <RectangleGeometry Rect="0,0,380,380" RadiusX="28" RadiusY="28" />
                         </Border.Clip>
-                        <Border.Effect>
-                            <DropShadowEffect BlurRadius="42" ShadowDepth="0" Direction="270"
-                                              Color="#AA000000" Opacity="0.55" RenderingBias="Performance" />
-                        </Border.Effect>
 
                         <Grid>
                             <Rectangle>

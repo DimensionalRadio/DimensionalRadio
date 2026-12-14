@@ -99,6 +99,7 @@ public sealed class RadioRuntime : IDisposable
         var mpv = new MpvWallpaperProvider(dll, settings.WallpaperMonitor);
         mpv.UpdateQuality(MpvQualityOptions.FromSettings(settings));
         mpv.UpdateAudio(settings.WallpaperAudioEnabled, settings.WallpaperVolume);
+        mpv.UpdateScaleMode(settings.WallpaperScaleMode);
 
         RadioLog.Info(mpv.IsAvailable
             ? $"壁纸后端：libmpv（{dll}）"
@@ -747,7 +748,7 @@ public sealed class RadioRuntime : IDisposable
             CoverUrl = url,
             CoverEnhanced = true,
             SourceArtwork = playback.SourceArtwork ?? playback.Artwork,
-            CoverAlbumId = _coverEnhancer.AlbumIdOf(playback)
+            CoverAlbumId = _coverEnhancer.AlbumIdOf(playback with { CoverUrl = url })
         };
     }
 
@@ -794,7 +795,7 @@ public sealed class RadioRuntime : IDisposable
                     CoverUrl = url,
                     CoverEnhanced = true,
                     SourceArtwork = source,
-                    CoverAlbumId = _coverEnhancer.AlbumIdOf(playback)
+                    CoverAlbumId = _coverEnhancer.AlbumIdOf(playback with { CoverUrl = url })
                 }
             };
             Volatile.Write(ref _state, upgraded);
@@ -842,7 +843,7 @@ public sealed class RadioRuntime : IDisposable
                 CoverUrl = url,
                 CoverEnhanced = true,
                 SourceArtwork = source,
-                CoverAlbumId = _coverEnhancer.AlbumIdOf(current.Playback)
+                CoverAlbumId = _coverEnhancer.AlbumIdOf(current.Playback with { CoverUrl = url })
             }
         };
         Volatile.Write(ref _state, nextState);
@@ -1336,6 +1337,7 @@ public sealed class RadioRuntime : IDisposable
         var audioChanged =
             settings.WallpaperAudioEnabled != old.WallpaperAudioEnabled ||
             Math.Abs(settings.WallpaperVolume - old.WallpaperVolume) > 0.01;
+        var scaleModeChanged = settings.WallpaperScaleMode != old.WallpaperScaleMode;
         var browserFilterChanged = settings.IgnoreBrowserSmtc != old.IgnoreBrowserSmtc;
 
         _settings.Save(settings);
@@ -1361,6 +1363,12 @@ public sealed class RadioRuntime : IDisposable
             {
                 mpv.UpdateAudio(settings.WallpaperAudioEnabled, settings.WallpaperVolume);
                 RadioLog.Info($"壁纸声音：{(settings.WallpaperAudioEnabled ? $"开，音量 {settings.WallpaperVolume:0}" : "关")}");
+            }
+
+            if (scaleModeChanged)
+            {
+                mpv.UpdateScaleMode(settings.WallpaperScaleMode);
+                RadioLog.Info($"壁纸填充方式：{settings.WallpaperScaleMode}");
             }
 
             if (qualityChanged)
