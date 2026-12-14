@@ -6,8 +6,8 @@
 
 | Version / 版本 | Supported / 是否支持 |
 | :--- | :--- |
-| `1.1.x` | :white_check_mark: Supported（提供安全更新） |
-| `< 1.1.0` | :x: Unsupported（不再维护） |
+| `1.2.x` | :white_check_mark: Supported（提供安全更新） |
+| `< 1.2.0` | :x: Unsupported（不再维护） |
 
 ---
 
