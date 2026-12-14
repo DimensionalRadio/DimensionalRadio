@@ -122,15 +122,36 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:TAG_NAME
-          $exe = "dist/DimensionalRadio-Setup-v$($env:APP_VERSION).exe"
-          $zip = "dist/DimensionalRadio-v$($env:APP_VERSION)-win-x64.zip"
+          $ver = $env:APP_VERSION
+          $exe = "dist/DimensionalRadio-Setup-v$ver.exe"
+          $zip = "dist/DimensionalRadio-v$ver-win-x64.zip"
           $sums = "dist/SHA256SUMS.txt"
+
+          $notesFile = $null
+          if (Test-Path "CHANGELOG.md") {
+            $changelog = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
+            $escapedVer = [regex]::Escape($ver)
+            if ($changelog -match "(?ms)^##\s+v$escapedVer[^\r\n]*\r?\n(.*?)(?=^##\s+v|\z)") {
+              $body = $matches[1].Trim()
+              if (-not [string]::IsNullOrWhiteSpace($body)) {
+                $notesFile = "dist/release-notes.md"
+                Set-Content -Path $notesFile -Value $body -Encoding UTF8
+              }
+            }
+          }
 
           gh release view $tag --repo ${{ github.repository }} 2>$null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag already exists, uploading/updating assets..."
             gh release upload $tag $exe $zip $sums --repo ${{ github.repository }} --clobber
+            if ($notesFile) {
+              gh release edit $tag --repo ${{ github.repository }} --notes-file $notesFile
+            }
           } else {
             Write-Host "Creating Release $tag..."
-            gh release create $tag $exe $zip $sums --repo ${{ github.repository }} --title "次元电台 Dimensional Radio $tag" --generate-notes
+            if ($notesFile) {
+              gh release create $tag $exe $zip $sums --repo ${{ github.repository }} --title "次元电台 Dimensional Radio $tag" --notes-file $notesFile
+            } else {
+              gh release create $tag $exe $zip $sums --repo ${{ github.repository }} --title "次元电台 Dimensional Radio $tag" --generate-notes
+            }
           }
