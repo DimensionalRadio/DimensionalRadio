@@ -74,6 +74,8 @@ public partial class OnboardingWindow : Window
 
         IgnoreBrowserCheck.IsChecked = _settings.IgnoreBrowserSmtc;
         TrackToastCheck.IsChecked = _settings.TrackToastEnabled;
+        TaskbarControllerCheck.IsChecked = _settings.TaskbarControllerEnabled;
+        FollowCoverAccentCheck.IsChecked = _settings.FollowCoverAccent;
         TelemetryCheck.IsChecked = _settings.TelemetryEnabled;
         DownloadDirectoryBox.Text = _settings.DownloadDirectory;
     }
@@ -229,6 +231,8 @@ public partial class OnboardingWindow : Window
         _settings.PluginMirror = IndexToMirror(MirrorCombo.SelectedIndex);
         _settings.IgnoreBrowserSmtc = IgnoreBrowserCheck.IsChecked == true;
         _settings.TrackToastEnabled = TrackToastCheck.IsChecked == true;
+        _settings.TaskbarControllerEnabled = TaskbarControllerCheck.IsChecked == true;
+        _settings.FollowCoverAccent = FollowCoverAccentCheck.IsChecked == true;
         _settings.TelemetryEnabled = TelemetryCheck.IsChecked == true;
         _settings.DownloadDirectory = DownloadDirectoryBox.Text.Trim();
         _settings.OnboardingCompleted = true;

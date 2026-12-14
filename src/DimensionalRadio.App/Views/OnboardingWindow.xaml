@@ -328,7 +328,34 @@
 
                             <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,3" />
 
-                            <!-- 6. 发送匿名使用统计 -->
+                            <!-- 6. 任务栏控制器 -->
+                            <Grid Margin="0,9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="任务栏控制器" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
+                                    <TextBlock Text="在任务栏空白处显示迷你封面、歌词与播控" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <CheckBox x:Name="TaskbarControllerCheck" Grid.Column="1" Style="{StaticResource Check}" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,3" />
+
+                            <!-- 7. 强调色跟随封面主色 -->
+                            <Grid Margin="0,9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="强调色跟随封面主色" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <CheckBox x:Name="FollowCoverAccentCheck" Grid.Column="1" Style="{StaticResource Check}" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,3" />
+
+                            <!-- 8. 发送匿名使用统计 -->
                             <Grid Margin="0,9">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -407,7 +434,7 @@
                                 </Border>
                                 <TextBlock Text="在「扩展中心」按需装功能" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock Grid.Row="2" Text="安装 libmpv（视频壁纸引擎）、在线歌词、哔哩哔哩视频源，以及歌词面板、媒体卡片、动态天气等桌面挂件。"
+                            <TextBlock Grid.Row="2" Text="安装 libmpv（视频壁纸引擎）、在线歌词、远程遥控、哔哩哔哩视频源，以及歌词面板、媒体卡片、动态天气等桌面挂件。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
                         </Grid>
                     </Border>
@@ -512,7 +539,7 @@
                                 </Border>
                                 <TextBlock Text="灵动岛与扩展配置" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock Grid.Row="2" Text="灵动岛支持常驻歌词条与悬停展开播控面板；点开「扩展中心」里的已装扩展即可直接调节配置。"
+                            <TextBlock Grid.Row="2" Text="灵动岛与任务栏控制器支持歌词显示与播控；点开「扩展中心」里的已装扩展即可直接调节配置。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
                         </Grid>
                     </Border>
