@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="赞助我们"
-        Width="600" Height="590"
+        Width="580" Height="480"
         WindowStyle="None"
         ResizeMode="CanResize"
         WindowStartupLocation="CenterOwner"
@@ -39,41 +39,13 @@
         <ScrollViewer Grid.Row="1" Margin="24,0,24,22" VerticalScrollBarVisibility="Hidden"
                       HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
             <StackPanel>
-                <!-- 诚意开场 -->
-                <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R14}" Padding="20,18" Margin="0,0,0,14">
-                    <StackPanel>
-                        <TextBlock Text="给次元电台加一点燃料" FontSize="{StaticResource Fs17}" FontWeight="SemiBold" />
-                        <TextBlock TextWrapping="Wrap" Margin="0,10,0,0" LineHeight="22" FontSize="{StaticResource Fs13}"
-                                   Foreground="{DynamicResource MutedBrush}"
-                                   Text="次元电台是一个完全免费、无广告、以 Apache-2.0 协议开源的独立桌面项目。为了把「听歌、动态壁纸、逐字歌词与桌面挂件」真正打磨到顺手好看，背后其实踩过不少很少被人看到的硬坑：" />
-                    </StackPanel>
-                </Border>
-
-                <!-- 背后的硬骨头 -->
-                <TextBlock Text="我们一直在啃的硬骨头" Style="{StaticResource SectionTitle}" Margin="2,4,0,10" />
+                <!-- 精简开场 -->
                 <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R14}" Padding="20,16" Margin="0,0,0,14">
                     <StackPanel>
-                        <TextBlock Text="· Windows 桌面底层与硬件渲染" FontSize="{StaticResource Fs13}" FontWeight="SemiBold" />
-                        <TextBlock TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="10,4,0,12" LineHeight="19"
-                                   Text="打通桌面 WorkerW 底层挂壁纸、全屏应用自动暂停、DWM 窗口层级与 libmpv 硬件解码（RTX 视频超分 / HDR），在不同分辨率、DPI 与多屏环境下反复排雷。" />
-
-                        <TextBlock Text="· 各大音乐播放器的 SMTC 私有差异" FontSize="{StaticResource Fs13}" FontWeight="SemiBold" />
-                        <TextBlock TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="10,4,0,12" LineHeight="19"
-                                   Text="网易云、QQ 音乐、Apple Music 与浏览器端各自有不同的封面流格式、切歌时序与时间轴行为，每一处残缺封面解码、进度条跳变与歌词错配都需要抓帧对比、逐项适配。" />
-
-                        <TextBlock Text="· 独立隔离的插件生态与原生挂件" FontSize="{StaticResource Fs13}" FontWeight="SemiBold" />
-                        <TextBlock TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="10,4,0,0" LineHeight="19"
-                                   Text="从零搭建可热重载的插件隔离体系，持续打磨逐字歌词弹簧滚动、透明底屏幕反色采样、WASAPI 音频频谱、动态天气粒子与免权限硬件遥测等全部官方插件。" />
-                    </StackPanel>
-                </Border>
-
-                <!-- 赞助如何帮助开发 -->
-                <TextBlock Text="你的支持会带来什么" Style="{StaticResource SectionTitle}" Margin="2,4,0,10" />
-                <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R14}" Padding="20,16" Margin="0,0,0,16">
-                    <StackPanel>
-                        <TextBlock TextWrapping="Wrap" FontSize="{StaticResource Fs13}" LineHeight="22"
+                        <TextBlock Text="喜欢次元电台吗？" FontSize="{StaticResource Fs16}" FontWeight="SemiBold" />
+                        <TextBlock TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="22" FontSize="{StaticResource Fs13}"
                                    Foreground="{DynamicResource MutedBrush}"
-                                   Text="哪怕只是一杯咖啡或奶茶，都能直接分担开发环境、测试设备与插件仓库维护的精力成本，帮助次元电台更快推进新功能、适配更多播放器并做出更多好玩原创的桌面挂件。单笔或累计满 10 元可备注昵称，登记至「致谢与版权」赞助者名录。" />
+                                   Text="次元电台是免费、无广告、以 Apache-2.0 协议开源的独立项目。如果它让你的桌面和听歌体验变好了一点点，欢迎请作者喝杯咖啡，也可以去 GitHub 点颗 Star 支持一下。" />
                     </StackPanel>
                 </Border>
 
@@ -86,11 +58,10 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
-                        <!-- 白底圆角二维码卡，保证暗色与浅色主题下均易扫码 -->
                         <Border Grid.Column="0" Background="#FFFFFF" CornerRadius="{StaticResource R12}" Padding="8"
                                 Margin="0,0,20,0" VerticalAlignment="Center">
                             <Image Source="pack://application:,,,/Assets/sponsor-qr.png"
-                                   Width="168" Height="168" Stretch="Uniform"
+                                   Width="160" Height="160" Stretch="Uniform"
                                    RenderOptions.BitmapScalingMode="HighQuality" />
                         </Border>
 
@@ -98,7 +69,7 @@
                             <TextBlock Text="扫码赞赏支持" FontSize="{StaticResource Fs15}" FontWeight="SemiBold"
                                        Foreground="{DynamicResource AccentBrush}" />
                             <TextBlock TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="0,8,0,16" LineHeight="20"
-                                       Text="微信扫码赞赏（满 10 元可备注昵称，将登记至「致谢与版权」赞助者名录）。也可以前往 GitHub 给项目点一颗 Star，或分享给同好。" />
+                                       Text="微信扫码赞赏（满 10 元可备注昵称，将展示在下方赞助鸣谢名单）。" />
                             <StackPanel Orientation="Horizontal">
                                 <Button Content="前往 GitHub 仓库" Style="{StaticResource PrimaryButton}"
                                         Padding="14,8" Click="OpenRepoClicked" />
@@ -108,6 +79,29 @@
                         </StackPanel>
                     </Grid>
                 </Border>
+
+                <!-- 赞助鸣谢名单（无数据时不占位） -->
+                <StackPanel x:Name="SponsorsSection" Margin="0,16,0,0" Visibility="Collapsed">
+                    <TextBlock Text="赞助鸣谢" Style="{StaticResource SectionTitle}" Margin="2,0,0,10" />
+                    <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R12}" Padding="16,12">
+                        <ItemsControl x:Name="SponsorList">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R12}"
+                                            Padding="12,5" Margin="0,0,8,8"
+                                            ToolTip="{Binding TooltipText}">
+                                        <TextBlock Text="{Binding DisplayLabel}" FontSize="{StaticResource Fs12}" Foreground="{DynamicResource AccentBrush}" />
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
     </Grid>

@@ -16,6 +16,7 @@ internal sealed class AppleClockReader : IDisposable
 {
     private const uint ProcessVmRead = 0x0010;
     private const uint ProcessQueryInformation = 0x0400;
+    private const uint StillActive = 259;
 
     private const uint MemCommit = 0x1000;
     private const uint MemPrivate = 0x20000;
@@ -120,16 +121,30 @@ internal sealed class AppleClockReader : IDisposable
 
     private bool Attach()
     {
-        if (_process != 0) return true;
+        if (_process != 0)
+        {
+            if (GetExitCodeProcess(_process, out var exitCode) && exitCode == StillActive)
+                return true;
+
+            ResetProcess();
+        }
         if (DateTime.UtcNow < _attachAfter) return false;
 
         _attachAfter = DateTime.UtcNow.AddSeconds(2);
 
-        var process = Array.Find(Process.GetProcessesByName("AMPLibraryAgent"), item => item.Id > 0);
-        if (process is null) return false;
+        var processes = Process.GetProcessesByName("AMPLibraryAgent");
+        try
+        {
+            var process = Array.Find(processes, item => item.Id > 0);
+            if (process is null) return false;
 
-        _process = OpenProcess(ProcessVmRead | ProcessQueryInformation, false, process.Id);
-        return _process != 0;
+            _process = OpenProcess(ProcessVmRead | ProcessQueryInformation, false, process.Id);
+            return _process != 0;
+        }
+        finally
+        {
+            foreach (var p in processes) p.Dispose();
+        }
     }
 
     private void ResetProcess()
@@ -199,10 +214,19 @@ internal sealed class AppleClockReader : IDisposable
 
     private ulong Scan(double smtcPosition, double duration, ulong stale)
     {
-        var process = Array.Find(Process.GetProcessesByName("AMPLibraryAgent"), item => item.Id > 0);
-        if (process is null) return 0;
+        nint handle = 0;
+        var processes = Process.GetProcessesByName("AMPLibraryAgent");
+        try
+        {
+            var process = Array.Find(processes, item => item.Id > 0);
+            if (process is null) return 0;
 
-        var handle = OpenProcess(ProcessVmRead | ProcessQueryInformation, false, process.Id);
+            handle = OpenProcess(ProcessVmRead | ProcessQueryInformation, false, process.Id);
+        }
+        finally
+        {
+            foreach (var p in processes) p.Dispose();
+        }
         if (handle == 0) return 0;
 
         try
@@ -396,7 +420,12 @@ internal sealed class AppleClockReader : IDisposable
     private static extern nint OpenProcess(uint access, bool inherit, int processId);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(nint handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetExitCodeProcess(nint hProcess, out uint lpExitCode);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool ReadProcessMemory(

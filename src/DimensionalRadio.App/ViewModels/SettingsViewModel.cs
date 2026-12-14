@@ -277,6 +277,18 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private bool _desktopLyricsScan = true;
     [ObservableProperty] private bool _desktopLyricsAutoInverse = true;
 
+    /// <summary>任务栏控制器：贴合任务栏空白区的常驻迷你控制条。</summary>
+    [ObservableProperty] private bool _taskbarControllerEnabled;
+    [ObservableProperty] private bool _taskbarControllerShowLyrics = true;
+    [ObservableProperty] private bool _taskbarControllerLocked;
+    [ObservableProperty] private TaskbarControllerPosition _taskbarControllerPosition = TaskbarControllerPosition.Auto;
+
+    public bool IsTaskbarPositionAuto => TaskbarControllerPosition == TaskbarControllerPosition.Auto;
+    public bool IsTaskbarPositionRight => TaskbarControllerPosition == TaskbarControllerPosition.Right;
+    public bool IsTaskbarPositionLeft => TaskbarControllerPosition == TaskbarControllerPosition.Left;
+
+    private bool _resetTaskbarOffsetPending;
+
     /// <summary>检测到前台全屏应用或游戏时自动暂停壁纸。</summary>
     [ObservableProperty] private bool _pauseOnFullscreen = true;
 
@@ -587,6 +599,42 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
             var settings = _runtime.Settings.Clone();
             settings.CoverDebugToast = value;
+            _runtime.UpdateSettings(settings);
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>开发者选项：GPU 异常占用检测开关（默认开启，关闭时弹确认提示）。</summary>
+    public bool GpuOverloadGuardEnabled
+    {
+        get => _runtime.Settings.GpuOverloadGuardEnabled;
+        set
+        {
+            if (value == _runtime.Settings.GpuOverloadGuardEnabled) return;
+
+            if (!value)
+            {
+                Window? owner = Application.Current.Windows.OfType<Views.DeveloperWindow>().FirstOrDefault()
+                    ?? Application.Current.MainWindow;
+
+                var confirmed = Views.ConfirmWindow.Show(owner, "关闭 GPU 异常占用检测",
+                    "此项用于检测次元电台持续异常占用 GPU 并自动暂停壁纸与演出。关闭后将不再触发保护提示，确定关闭吗？",
+                    "确定关闭");
+                if (!confirmed)
+                {
+                    OnPropertyChanged();
+                    return;
+                }
+
+                RadioLog.Warn("开发者选项：GPU 异常占用检测已关闭");
+            }
+            else
+            {
+                RadioLog.Info("开发者选项：GPU 异常占用检测已开启");
+            }
+
+            var settings = _runtime.Settings.Clone();
+            settings.GpuOverloadGuardEnabled = value;
             _runtime.UpdateSettings(settings);
             OnPropertyChanged();
         }
@@ -1186,6 +1234,15 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.DesktopLyricsRomanization = DesktopLyricsRomanization;
         settings.DesktopLyricsScan = DesktopLyricsScan;
         settings.DesktopLyricsAutoInverse = DesktopLyricsAutoInverse;
+        settings.TaskbarControllerEnabled = TaskbarControllerEnabled;
+        settings.TaskbarControllerShowLyrics = TaskbarControllerShowLyrics;
+        settings.TaskbarControllerLocked = TaskbarControllerLocked;
+        settings.TaskbarControllerPosition = TaskbarControllerPosition;
+        if (_resetTaskbarOffsetPending)
+        {
+            settings.TaskbarControllerOffsetX = 0;
+            _resetTaskbarOffsetPending = false;
+        }
         settings.PauseOnFullscreen = PauseOnFullscreen;
         settings.WallpaperAudioEnabled = WallpaperAudioEnabled;
         settings.WallpaperVolume = Math.Clamp(WallpaperVolume, 0, 100);
@@ -1320,6 +1377,10 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         DesktopLyricsRomanization = settings.DesktopLyricsRomanization;
         DesktopLyricsScan = settings.DesktopLyricsScan;
         DesktopLyricsAutoInverse = settings.DesktopLyricsAutoInverse;
+        TaskbarControllerEnabled = settings.TaskbarControllerEnabled;
+        TaskbarControllerShowLyrics = settings.TaskbarControllerShowLyrics;
+        TaskbarControllerLocked = settings.TaskbarControllerLocked;
+        TaskbarControllerPosition = settings.TaskbarControllerPosition;
         PauseOnFullscreen = settings.PauseOnFullscreen;
         WallpaperAudioEnabled = settings.WallpaperAudioEnabled;
         WallpaperVolume = Math.Clamp(settings.WallpaperVolume, 0, 100);
@@ -1698,6 +1759,51 @@ partial void OnDesktopLyricsRomanizationChanged(bool value) => ScheduleSave();
 partial void OnDesktopLyricsScanChanged(bool value) => ScheduleSave();
 partial void OnDesktopLyricsAutoInverseChanged(bool value) => ScheduleSave();
 
+partial void OnTaskbarControllerEnabledChanged(bool value) => ScheduleSave();
+partial void OnTaskbarControllerShowLyricsChanged(bool value) => ScheduleSave();
+partial void OnTaskbarControllerLockedChanged(bool value) => ScheduleSave();
+
+partial void OnTaskbarControllerPositionChanged(TaskbarControllerPosition value)
+{
+    OnPropertyChanged(nameof(IsTaskbarPositionAuto));
+    OnPropertyChanged(nameof(IsTaskbarPositionRight));
+    OnPropertyChanged(nameof(IsTaskbarPositionLeft));
+}
+
+[RelayCommand]
+private void SelectTaskbarPositionAuto()
+{
+    if (TaskbarControllerPosition == TaskbarControllerPosition.Auto) return;
+    _resetTaskbarOffsetPending = true;
+    TaskbarControllerPosition = TaskbarControllerPosition.Auto;
+    Persist();
+}
+
+[RelayCommand]
+private void SelectTaskbarPositionRight()
+{
+    if (TaskbarControllerPosition == TaskbarControllerPosition.Right) return;
+    _resetTaskbarOffsetPending = true;
+    TaskbarControllerPosition = TaskbarControllerPosition.Right;
+    Persist();
+}
+
+[RelayCommand]
+private void SelectTaskbarPositionLeft()
+{
+    if (TaskbarControllerPosition == TaskbarControllerPosition.Left) return;
+    _resetTaskbarOffsetPending = true;
+    TaskbarControllerPosition = TaskbarControllerPosition.Left;
+    Persist();
+}
+
+[RelayCommand]
+private void ResetTaskbarPosition()
+{
+    _resetTaskbarOffsetPending = true;
+    Persist();
+}
+
 partial void OnTrackToastEnabledChanged(bool value) => ScheduleSave();
 partial void OnSelectedTrackToastDisplayModeChanged(ToastDisplayModeOption value) => ScheduleSave();
 partial void OnSelectedTrackToastClickActionChanged(TrackToastClickActionOption value) => Persist();
@@ -1959,30 +2065,77 @@ private void OnToastMonitorToggled()
             return true;
         }
 
-        // 1. 内置常规 / 快捷键 / 空间 / 关于入口
+        // 1. 内置常规 / 壁纸 / 外观 / 通知 / 快捷键 / 空间 / 关于全量索引
         var builtins = new SettingsSearchEntry[]
         {
-            new("配色方案与样式包", "外观", "切换内置配色、样式包背景图与自定义导航图标，桌面组件同步生效", "主题 皮肤 颜色 深色 浅色 外观 图标 背景", SelectAppearance),
-            new("强调色跟随音乐封面主色", "外观 · 动态配色", "程序强调色随当前播放歌曲封面主色自动变化", "封面 颜色 主题 强调色 动态 跟随", SelectAppearance),
-            new("正在播放页频谱跟随封面主色", "外观 · 动态配色", "正在播放页底部实时频谱按歌曲封面主色着彩", "频谱 封面 颜色 正在播放", SelectAppearance),
-            new("开机自动启动", "常规 · 系统", "随 Windows 登录自动启动", "自启 startup", SelectGeneral),
-            new("任务栏缩略图显示封面", "常规 · 系统", "鼠标悬停任务栏图标时显示专辑封面", "封面 缩略图 taskbar", SelectGeneral),
-            new("切歌通知与位置预览", "通知", "设置通知位置、悬停行为、停留时长、多显示器与即时预览", "灵动岛 气泡 toast 通知 动画 位置 悬停 多屏 预览", SelectNotification),
-            new("桌面歌词", "常规 · 桌面歌词", "显示桌面歌词、翻译、罗马音、逐字扫描与自动反色", "歌词 翻译 罗马音 逐字 反色", SelectGeneral),
-            new("壁纸播放与画质增强", "壁纸", "壁纸显示器、填充方式、全屏暂停、RTX/Intel 视频超分、AMD FSR、Anime4K、SDR 转 HDR、NIS 锐化与去色带", "mpv libmpv rtx intel amd fsr anime4k vsr hdr nis 锐化 去色带 deband 1080p 全屏 暂停 壁纸 填充 拉伸 适应 居中", SelectWallpaper),
-            new("画质对比", "壁纸 · 画质增强", "用本地视频实时拉杆对比原画与超分增强效果", "vsr fsr anime4k hdr 对比 拉杆 预览", () => { SelectWallpaper(); _ = OpenQualityCompareAsync(); }),
-            new("桌面默认场景", "壁纸 · 壁纸播放", "没有曲目匹配到作品时展示的兜底动态壁纸", "默认壁纸 默认场景 兜底", SelectWallpaper),
-            new("壁纸声音与音量", "壁纸 · 壁纸播放", "开关动态壁纸音轨并调节音量百分比", "静音 音量 声音 音频", SelectWallpaper),
-            new("跟播与曲目识别", "常规 · 跟播与识别", "自动跟播、忽略浏览器 SMTC、匹配灵敏度与切歌过渡", "smtc 识别 阈值 灵敏度 浏览器 chrome edge firefox", SelectGeneral),
+            // 常规 · 系统
+            new("开机自动启动", "常规 · 系统", "随 Windows 登录自动启动", "自启 startup boot", SelectGeneral),
+            new("任务栏缩略图显示封面", "常规 · 系统", "鼠标悬停任务栏图标时显示专辑封面", "封面 缩略图 taskbar thumbnail", SelectGeneral),
+            new("发送匿名使用统计", "常规 · 系统", "仅上报软件版本与系统语言，可随时关闭", "telemetry analytics umami 统计 遥测 匿名", SelectGeneral),
+
+            // 常规 · 桌面歌词
+            new("显示桌面歌词", "常规 · 桌面歌词", "控制桌面歌词开关，以及翻译、罗马音、逐字扫描与自动反色", "歌词 翻译 罗马音 逐字 扫描 反色 lyrics", SelectGeneral),
+
+            // 常规 · 任务栏控制器
+            new("任务栏控制器", "常规 · 任务栏控制器", "在任务栏显示迷你封面、歌词与播放控制按钮，支持自动避让与锁定位置", "任务栏 控制器 迷你 播放条 歌词 锁定 自动避让 taskbar controller", SelectGeneral),
+
+            // 常规 · 跟播与识别
+            new("启动时自动监听播放", "常规 · 跟播与识别", "开启后启动软件即自动监听系统媒体播放状态", "自动监听 跟播 启动 播放 smtc", SelectGeneral),
+            new("精准进度", "常规 · 跟播与识别", "网易云、酷狗、Apple Music 直接读播放器内存取位置，关掉改用系统上报", "内存 进度 同步 网易云 酷狗 apple music smtc", SelectGeneral),
+            new("高清封面增强", "常规 · 跟播与识别", "自动拉取高清专辑封面替代模糊缩略图", "封面 高清 增强 专辑 artwork cover", SelectGeneral),
+            new("进度补偿", "常规 · 跟播与识别", "调节播放器上报位置与实际出声之间的毫秒级时差", "补偿 延迟 偏移 提前 毫秒 lead", SelectGeneral),
+            new("忽略浏览器媒体", "常规 · 跟播与识别", "跳过浏览器标签页播放的媒体会话，避免误识别", "浏览器 chrome edge firefox smtc 忽略", SelectGeneral),
+            new("识别门槛", "常规 · 跟播与识别", "调整歌名匹配作品时的最低置信度阈值", "识别 阈值 灵敏度 匹配 置信度", SelectGeneral),
+
+            // 常规 · 仓库线路
             new("仓库线路", "常规 · 网络", "切换扩展与版本更新的仓库加速线路", "代理 镜像 github mirror 线路 加速", SelectGeneral),
-            new("全局快捷键", "快捷键", "自定义主窗口、桌面演出、桌面歌词、壁纸与挂件快捷键", "热键 hotkey 绑定 组合键 演出 桌面演出 静音 退出壁纸 歌词", SelectHotkeys),
-            new("存储空间、目录与清理", "空间", "查看缓存占用、配置下载目录、打开数据与日志目录及按清晰度重下视频", "硬盘 清理 缓存 视频 下载 目录 日志 清晰度", SelectStorage),
-            new("赞助我们", "关于", "支持次元电台持续开发", "打赏 支持 捐助 sponsor", () => { SelectAbout(); OpenSponsor(); }),
+
+            // 壁纸 · 壁纸播放
+            new("匹配时自动切换壁纸", "壁纸 · 壁纸播放", "播放已识别作品的歌曲时自动切换对应动态壁纸", "自动 切换 壁纸 跟播 场景", SelectWallpaper),
+            new("切换冷却", "壁纸 · 壁纸播放", "连续切歌时限制壁纸切换的最短间隔秒数", "冷却 间隔 秒数 切歌 防抖", SelectWallpaper),
+            new("壁纸显示器", "壁纸 · 壁纸播放", "选择动态壁纸播放所在的目标显示器", "显示器 屏幕 多屏 副屏 主屏 monitor", SelectWallpaper),
+            new("填充方式", "壁纸 · 壁纸播放", "调整视频壁纸的填充、适应、拉伸或居中显示方式", "填充 适应 拉伸 居中 裁剪 比例 scale", SelectWallpaper),
+            new("全屏应用时自动暂停壁纸", "壁纸 · 壁纸播放", "检测到前台全屏游戏或全屏视频时自动暂停壁纸", "全屏 暂停 游戏 省电 gpu", SelectWallpaper),
+            new("壁纸声音与音量", "壁纸 · 壁纸播放", "开关动态壁纸音轨并调节音量百分比", "静音 音量 声音 音频 mute volume", SelectWallpaper),
+            new("桌面默认场景", "壁纸 · 壁纸播放", "没有曲目匹配到作品时展示的兜底动态壁纸", "默认壁纸 默认场景 兜底", SelectWallpaper),
+
+            // 壁纸 · 画质增强
+            new("RTX 视频超分 (VSR)", "壁纸 · 画质增强", "依赖 RTX 显卡与驱动 VSR（需驱动 530+ 且低于 1080P）", "nvidia rtx vsr 超分 画质 清晰度", SelectWallpaper),
+            new("Intel 视频超分 (VSR)", "壁纸 · 画质增强", "依赖 Intel 10 代及以上核显或 Arc 独显与驱动 VSR", "intel 核显 arc vsr 超分 画质", SelectWallpaper),
+            new("AMD FSR 超分", "壁纸 · 画质增强", "FidelityFX 1.0 空间超分，全显卡可用", "amd fsr 超分 锐化 画质", SelectWallpaper),
+            new("Anime4K 动漫超分", "壁纸 · 画质增强", "二次元线条恢复与 2x 超分，全显卡可用", "anime4k 动漫 二次元 线条 超分", SelectWallpaper),
+            new("SDR 转 HDR", "壁纸 · 画质增强", "依赖 RTX 显卡、驱动 551.23+ 与 HDR 显示器", "hdr sdr rtx 色彩", SelectWallpaper),
+            new("NIS 锐化", "壁纸 · 画质增强", "NVIDIA Image Scaling 画面锐化增强", "nis 锐化 清晰", SelectWallpaper),
+            new("画面去色带", "壁纸 · 画质增强", "平滑暗部与渐变色块断层", "去色带 deband 断层 暗部 平滑", SelectWallpaper),
+            new("画质对比", "壁纸 · 画质增强", "用本地视频实时拉杆对比原画与增强效果", "vsr fsr anime4k hdr 对比 拉杆 预览", () => { SelectWallpaper(); _ = OpenQualityCompareAsync(); }),
+
+            // 外观
+            new("强调色跟随音乐封面主色", "外观 · 动态配色", "程序强调色随当前播放歌曲封面主色自动变化", "封面 颜色 主题 强调色 动态 跟随", SelectAppearance),
+            new("正在播放页频谱颜色跟随封面主色", "外观 · 动态配色", "正在播放页底部实时频谱按歌曲封面主色着彩", "频谱 封面 颜色 正在播放", SelectAppearance),
+            new("配色方案", "外观 · 配色方案", "切换内置深色/浅色等配色方案", "主题 皮肤 颜色 深色 浅色 外观", SelectAppearance),
+            new("样式包与导入本地样式包", "外观 · 样式包", "下载或导入 .zip 样式包，自定义背景图与导航图标", "样式包 主题包 zip 导入 背景图 图标", SelectAppearance),
+
+            // 通知
+            new("切歌通知与屏幕位置预览", "通知", "开关切歌通知、拖动预览屏幕位置与吸附定位", "灵动岛 气泡 toast 通知 位置 拖动 预览", SelectNotification),
+            new("显示方式与点击通知", "通知 · 通知行为", "设置灵动岛/卡片显示方式，以及点击通知时打开播放器或主页", "显示方式 点击 行为 灵动岛 卡片 播放器", SelectNotification),
+            new("通知停留时长与悬停行为", "通知 · 通知行为", "设置通知自动收起秒数及鼠标悬停时保持/展开控制", "停留 时长 悬停 秒数 控制", SelectNotification),
+            new("进度条样式与全屏显示通知", "通知 · 通知行为", "选择通知进度条样式并控制全屏应用时是否弹出", "进度条 样式 全屏 通知", SelectNotification),
+            new("显示屏幕与每屏不同位置", "通知 · 显示屏幕", "勾选显示通知的屏幕并支持每块屏幕单独设位置", "多屏 显示器 屏幕 位置 独立", SelectNotification),
+
+            // 快捷键
+            new("全局快捷键", "快捷键", "启用并自定义主窗口、桌面演出、桌面歌词、壁纸暂停/静音/退出、挂件显隐与锁定热键", "热键 hotkey 绑定 组合键 演出 桌面演出 静音 退出壁纸 歌词 挂件 锁定", SelectHotkeys),
+
+            // 空间
+            new("存储总览与占用清理", "空间 · 清理", "查看各目录缓存占用并一键清理可释放文件", "硬盘 清理 缓存 空间 占用", SelectStorage),
+            new("自动清理 3 天未使用的下载视频", "空间 · 自动清理", "定期清理超过 3 天未播放且未绑定场景的下载视频", "自动清理 视频 3天 未绑定", SelectStorage),
+            new("下载目录与数据日志目录", "空间 · 目录与日志", "自定义壁纸视频下载目录，打开应用数据与日志文件夹", "下载 目录 路径 数据 日志 folder", SelectStorage),
+
+            // 关于
             new("检查更新", "关于", "检查 GitHub Releases 是否有新版本与更新亮点", "升级 新版本 update release", () => { SelectAbout(); _ = CheckForUpdateAsync(); }),
             new("更新日志", "关于", "查看 GitHub Releases 各版本更新亮点", "changelog 版本 历史 变更", () => { SelectAbout(); _ = OpenChangelogAsync(); }),
-            new("致谢与版权 / 开源许可", "关于", "查看作者署名、插件版权与开源协议", "license notice 协议 版权 隐私", SelectAbout),
-        new("欢迎引导", "关于", "重新查看首次启动欢迎页与使用引导", "onboarding welcome guide 欢迎 引导 新手 上手", SelectAbout),
-        new("发送匿名使用统计", "常规", "启动时仅发送软件版本号、语言与匿名启动统计，可随时关闭", "telemetry analytics umami 统计 遥测 匿名", SelectGeneral),
+            new("欢迎引导", "关于", "重新查看首次启动欢迎页与使用引导", "onboarding welcome guide 欢迎 引导 新手 上手", SelectAbout),
+            new("赞助我们", "关于", "支持次元电台持续开发", "打赏 支持 捐助 sponsor", () => { SelectAbout(); OpenSponsor(); }),
+            new("致谢与版权 / 开源许可 / 隐私说明", "关于", "查看作者署名、插件版权、开源协议与隐私政策", "license notice privacy 协议 版权 隐私", SelectAbout),
         };
 
         foreach (var item in builtins)
@@ -2031,7 +2184,7 @@ private void OnToastMonitorToggled()
             }
         }
 
-        SearchResults = hits.Take(24).ToArray();
+        SearchResults = hits.Take(32).ToArray();
     }
 
     /// <summary>进入设置页时静默检查一次新版本（5 分钟内不重复请求），发现未忽略的新版本时点亮关于页小红点。</summary>

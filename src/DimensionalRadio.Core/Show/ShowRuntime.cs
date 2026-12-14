@@ -50,6 +50,8 @@ public sealed class ShowRuntime
         settings.ShowBackground = options.Background;
         settings.ShowCover = options.ShowCover;
         settings.ShowLyrics = options.ShowLyrics;
+        settings.ShowLyricsTranslation = options.ShowLyricsTranslation;
+        settings.ShowLyricsRomanization = options.ShowLyricsRomanization;
         settings.ShowProgress = options.ShowProgress;
         settings.ShowContentScale = Math.Clamp(options.ContentScale, 0.7, 1.3);
         settings.ShowOpacity = Math.Clamp(options.Opacity, 0.35, 1.0);

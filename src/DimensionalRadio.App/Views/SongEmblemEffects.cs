@@ -19,11 +19,11 @@ internal sealed class SongEmblemEffects : Canvas
     private const double StageWidth = 1600;
     private const double StageHeight = 900;
 
-    private enum Song { None, Eva, Butterfly, Railgun, GodKnows, SecretBase, Sparkle, HikaruNara, BadApple, Senbon, Renai, Unravel, Idol }
+    private enum Song { None, Eva, Butterfly, Railgun, GodKnows, SecretBase, Sparkle, HikaruNara, BadApple, Senbon, Renai, Unravel, Idol, MySong, CrowSong, YaniNeko, Yakeochinai, AlkaTale, Asterlore, Senren }
 
-    private enum Kind { Dot, Ring, Square, Diamond, Star4, Petal, AtField, Glow, EdgeDot, Heart }
+    private enum Kind { Dot, Ring, Square, Diamond, Star4, Petal, AtField, Glow, EdgeDot, Heart, Feather }
 
-    private enum Motion { Rise, Fall, Float, Still, Diagonal, Sakura, Counter }
+    private enum Motion { Rise, Fall, Float, Still, Diagonal, Sakura, Counter, Ascend }
 
     private static readonly Color Coral = Color.FromRgb(0xFB, 0x71, 0x85);
     private static readonly Color AtOrange = Color.FromRgb(0xFB, 0x92, 0x3C);
@@ -37,6 +37,13 @@ internal sealed class SongEmblemEffects : Canvas
     private static readonly Color Rose = Color.FromRgb(0xFB, 0x71, 0x85);
     private static readonly Color SakuraPale = Color.FromRgb(0xFB, 0xCF, 0xE8);
     private static readonly Color SpiderCrimson = Color.FromRgb(0xB9, 0x1C, 0x1C);
+    private static readonly Color AshDust = Color.FromRgb(0xD6, 0xD3, 0xD1);
+    private static readonly Color Silver = Color.FromRgb(0xE7, 0xE5, 0xE4);
+    private static readonly Color CrowBody = Color.FromRgb(0x17, 0x15, 0x1F);
+    private static readonly Color CrowBlack = Color.FromRgb(0x0B, 0x0A, 0x10);
+    private static readonly Color CrowRim = Color.FromRgb(0xE0, 0xF2, 0xFE);
+    private static readonly Color CrowPurple = Color.FromRgb(0x8B, 0x7C, 0xC9);
+    private static readonly Color HopeWarm = Color.FromRgb(0xFF, 0xF3, 0xD6);
 
     private static readonly Color[] NaraTints =
     [
@@ -84,6 +91,12 @@ internal sealed class SongEmblemEffects : Canvas
     private static readonly Geometry SlashGeometry = FreezeGeometry(
         "M 0,0.5 Q 0.5,0.08 1,0.5 Q 0.5,0.92 0,0.5 Z");
 
+    private static readonly Geometry SeamGeometry = FreezeGeometry(
+        "M 0.5,0 Q 0.94,0.5 0.5,1 Q 0.06,0.5 0.5,0 Z");
+
+    private static readonly Geometry TearGeometry = FreezeGeometry(
+        "M 0.50,0.02 C 0.56,0.22 0.88,0.56 0.86,0.74 C 0.84,0.90 0.69,0.98 0.50,0.98 C 0.31,0.98 0.16,0.90 0.14,0.74 C 0.12,0.56 0.44,0.22 0.50,0.02 Z");
+
     private static readonly Geometry SpiderLilyPetalGeometry = FreezeGeometry(
         "M 0.20,0.02 C 0.58,0.10 0.86,0.44 0.76,0.98 C 0.52,0.74 0.30,0.42 0.20,0.02 Z");
 
@@ -103,6 +116,10 @@ internal sealed class SongEmblemEffects : Canvas
     private static readonly ImageSource WhiteBlossomImage = BuildWhiteBlossomImage();
     private static readonly Brush WhiteSolid = FrozenBrush(Colors.White);
     private static readonly Brush BlackSolid = FrozenBrush(Color.FromRgb(0x0E, 0x0E, 0x12));
+    private static readonly ImageSource CrowColdFeather = BuildFeatherImage(Color.FromRgb(0x1E, 0x24, 0x3D), CrowRim, 0xAA);
+    private static readonly ImageSource CrowPurpleFeather = BuildFeatherImage(Color.FromRgb(0x2E, 0x25, 0x48), CrowPurple, 0x9C);
+    private static readonly ImageSource CrowBlackFeather = BuildFeatherImage(Color.FromRgb(0x16, 0x1A, 0x2E), CrowRim, 0xC4);
+    private static readonly ImageSource WhiteSkyFeather = BuildFeatherImage(Color.FromRgb(0xE0, 0xF2, 0xFE), Ice, 0xCC, light: true);
 
     private sealed class Mote
     {
@@ -122,6 +139,8 @@ internal sealed class SongEmblemEffects : Canvas
         public double SpinSpeed;
         public double Pulse;
         public double FlutterSpeed;
+        public double VanishBorn;
+        public double VanishLife;
         public Motion Mode;
     }
 
@@ -188,7 +207,7 @@ internal sealed class SongEmblemEffects : Canvas
     private void Refresh()
     {
         var (title, lyric, playing) = ReadState();
-        var song = playing ? SongOf(Normalize(title)) : Song.None;
+        var song = playing ? SongOf(title) : Song.None;
 
         if (song != _song || playing != _playing || (song != Song.None && !_mounted))
             Rebuild(song);
@@ -231,8 +250,9 @@ internal sealed class SongEmblemEffects : Canvas
         _song = Song.None;
     }
 
-    private static Song SongOf(string title)
+    private static Song SongOf(string rawTitle)
     {
+        var title = Normalize(rawTitle);
         if (title.Contains("残酷な天使のテーゼ", StringComparison.Ordinal)) return Song.Eva;
         if (title.Contains("butterfly", StringComparison.Ordinal)) return Song.Butterfly;
         if (title.Contains("onlymyrailgun", StringComparison.Ordinal)) return Song.Railgun;
@@ -245,7 +265,55 @@ internal sealed class SongEmblemEffects : Canvas
         if (title.Contains("恋愛サーキュレーション", StringComparison.Ordinal)) return Song.Renai;
         if (title.Contains("unravel", StringComparison.Ordinal)) return Song.Unravel;
         if (title.Contains("アイドル", StringComparison.Ordinal)) return Song.Idol;
+        if (title.Contains("crowsong", StringComparison.Ordinal)) return Song.CrowSong;
+        if (title.Contains("なんもねえ", StringComparison.Ordinal)) return Song.YaniNeko;
+        if (title.Contains("灼け落ちない翼", StringComparison.Ordinal) ||
+            title.Contains("燃烧未落的羽翼", StringComparison.Ordinal)) return Song.Yakeochinai;
+        if (title.Contains("アルカテイル", StringComparison.Ordinal) ||
+            title.Contains("alkatale", StringComparison.Ordinal)) return Song.AlkaTale;
+        if (title.Contains("アスタロア", StringComparison.Ordinal) ||
+            title.Contains("asterlore", StringComparison.Ordinal)) return Song.Asterlore;
+        if (title.Contains("恋ひ恋う縁", StringComparison.Ordinal) ||
+            title.Contains("恋ひ恋ふ縁", StringComparison.Ordinal) ||
+            title.Contains("以恋结缘", StringComparison.Ordinal)) return Song.Senren;
+        if (IsMySong(rawTitle, title)) return Song.MySong;
         return Song.None;
+    }
+
+    /// <summary>
+    /// My Song 只认整首同名或带版本后缀的写法，别把 "My Song Your Song" 这类杂曲捞进来。
+    /// Normalize 会吃掉括号和连字符，所以后缀判定走只去空白的原文。
+    /// </summary>
+    internal static bool IsMySongTitle(string rawTitle) => IsMySong(rawTitle, Normalize(rawTitle));
+
+    private static bool IsMySong(string rawTitle, string normalized)
+    {
+        if (normalized == "mysong") return true;
+
+        var head = Compact(rawTitle);
+        return head.StartsWith("mysong(", StringComparison.Ordinal)
+            || head.StartsWith("mysong-", StringComparison.Ordinal);
+    }
+
+    private static string Compact(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+
+        var buffer = new char[text.Length];
+        var length = 0;
+        foreach (var c in text)
+        {
+            if (char.IsWhiteSpace(c)) continue;
+            buffer[length++] = c switch
+            {
+                '（' => '(',
+                '）' => ')',
+                '－' or '–' or '—' => '-',
+                _ => char.ToLowerInvariant(c)
+            };
+        }
+
+        return new string(buffer, 0, length);
     }
 
     // ---------------------------------------------------------------- 常驻层
@@ -366,6 +434,100 @@ internal sealed class SongEmblemEffects : Canvas
                         0, 0, Motion.Still, 0, 2.2 + _random.NextDouble() * 1.2, 0, 0, 0.22);
                 }
                 break;
+
+            case Song.MySong:
+                for (var i = 0; i < 16; i++)
+                {
+                    var w = 3.0 + _random.NextDouble() * 3.4;
+                    AddMote(i % 3 == 0 ? Kind.Glow : Kind.Dot, w, w, i % 3 == 0 ? Silver : AshDust, 0.38,
+                        (_random.NextDouble() - 0.5) * 4, -(3.5 + _random.NextDouble() * 6),
+                        Motion.Float, 0, 1.1 + _random.NextDouble() * 0.9, 10, 0.3);
+                }
+                break;
+
+            case Song.CrowSong:
+                for (var i = 0; i < 10; i++)
+                {
+                    var depth = 0.72 + _random.NextDouble() * 0.56;
+                    var w = 18 * depth;
+                    AddMote(Kind.Feather, w, w * 1.78, Colors.White, 0.58 + 0.16 * depth,
+                        (_random.NextDouble() - 0.5) * 10, 6 + _random.NextDouble() * 10,
+                        Motion.Float, (_random.NextDouble() - 0.5) * 20, 0.45, 16, 0.32,
+                        flutterSpeed: 1.0 + _random.NextDouble() * 0.9);
+                }
+                break;
+
+            case Song.YaniNeko:
+                for (var i = 0; i < 9; i++)
+                {
+                    var w = 18 + _random.NextDouble() * 20;
+                    AddMote(Kind.Ring, w, w, Silver, 0.22,
+                        (_random.NextDouble() - 0.5) * 7, -(6 + _random.NextDouble() * 9),
+                        Motion.Rise, (_random.NextDouble() - 0.5) * 12, 0.7, 16, 0.38, pulse: 0.12);
+                }
+                for (var i = 0; i < 6; i++)
+                {
+                    var w = 3.5 + _random.NextDouble() * 2.5;
+                    AddMote(Kind.Glow, w, w, AtOrange, 0.58,
+                        (_random.NextDouble() - 0.5) * 5, -(3 + _random.NextDouble() * 5),
+                        Motion.Float, 0, 2.2, 8, 0.4);
+                }
+                break;
+
+            case Song.Yakeochinai:
+                for (var i = 0; i < 14; i++)
+                {
+                    var isStar = i % 3 == 0;
+                    var w = isStar ? 7 + _random.NextDouble() * 6 : 3 + _random.NextDouble() * 4;
+                    var tint = i % 4 == 0 ? Firefly : (i % 2 == 0 ? Ice : Mist);
+                    AddMote(isStar ? Kind.Star4 : Kind.Glow, w, w, tint, isStar ? 0.72 : 0.45,
+                        (_random.NextDouble() - 0.5) * 5, -(2 + _random.NextDouble() * 5),
+                        Motion.Float, isStar ? (_random.NextDouble() - 0.5) * 18 : 0,
+                        1.4 + _random.NextDouble() * 1.1, 10, 0.28);
+                }
+                break;
+
+            case Song.AlkaTale:
+                for (var i = 0; i < 14; i++)
+                {
+                    var w = 4 + _random.NextDouble() * 7;
+                    var tint = i % 3 == 0 ? Firefly : (i % 2 == 0 ? ElectricBlue : Mist);
+                    AddMote(Kind.Glow, w, w, tint, 0.42,
+                        (_random.NextDouble() - 0.5) * 6, -(3 + _random.NextDouble() * 6),
+                        Motion.Float, 0, 1.3 + _random.NextDouble(), 14, 0.34);
+                }
+                break;
+
+            case Song.Asterlore:
+                for (var i = 0; i < 15; i++)
+                {
+                    var isStar = i % 4 == 0;
+                    var w = isStar ? 7 + _random.NextDouble() * 5 : 3.2 + _random.NextDouble() * 4.8;
+                    var tint = i % 3 == 0 ? Color.FromRgb(0xC4, 0xB5, 0xFD) : (i % 2 == 0 ? Color.FromRgb(0x3B, 0x82, 0xF6) : Ice);
+                    AddMote(isStar ? Kind.Star4 : Kind.Glow, w, w, tint, isStar ? 0.72 : 0.46,
+                        (_random.NextDouble() - 0.5) * 6, -(3 + _random.NextDouble() * 6),
+                        Motion.Float, isStar ? (_random.NextDouble() - 0.5) * 20 : 0,
+                        1.5 + _random.NextDouble(), 12, 0.32);
+                }
+                break;
+
+            case Song.Senren:
+                for (var i = 0; i < 10; i++)
+                {
+                    var w = 12 + _random.NextDouble() * 8;
+                    var tint = i % 3 == 0 ? SakuraPale : (i % 2 == 0 ? Crimson : Rose);
+                    AddMote(Kind.Petal, w, w * 1.28, tint, 0.64,
+                        -(18 + _random.NextDouble() * 20), 14 + _random.NextDouble() * 18,
+                        Motion.Sakura, (_random.NextDouble() - 0.5) * 55, 0, 14, 0.45);
+                }
+                for (var i = 0; i < 6; i++)
+                {
+                    var w = 3.5 + _random.NextDouble() * 3.5;
+                    AddMote(Kind.Glow, w, w, Gold, 0.56,
+                        (_random.NextDouble() - 0.5) * 6, -(4 + _random.NextDouble() * 6),
+                        Motion.Float, 0, 1.8 + _random.NextDouble(), 10, 0.38);
+                }
+                break;
         }
     }
 
@@ -415,8 +577,9 @@ internal sealed class SongEmblemEffects : Canvas
     {
         var boost = now < _swayBoostUntil ? 2.4 : 1.0;
 
-        foreach (var mote in _motes)
+        for (var i = _motes.Count - 1; i >= 0; i--)
         {
+            var mote = _motes[i];
             if (mote.Mode != Motion.Still)
             {
                 mote.X += mote.Vx * dt;
@@ -429,6 +592,25 @@ internal sealed class SongEmblemEffects : Canvas
             mote.Move.Y = mote.Y + bob - mote.Visual.Height / 2;
 
             if (mote.SpinSpeed != 0) mote.Spin.Angle += mote.SpinSpeed * dt;
+
+            // 消逝段：转金后缓缓上飘淡尽，到点摘掉，不再补位
+            if (mote.Mode == Motion.Ascend)
+            {
+                if (now < mote.VanishBorn)
+                {
+                    mote.Visual.Opacity = 0;
+                    continue;
+                }
+
+                var age = Math.Clamp((now - mote.VanishBorn) / mote.VanishLife, 0, 1);
+                mote.Visual.Opacity = mote.Alpha * (1 - age * age);
+                if (age >= 1)
+                {
+                    _ambient.Children.Remove(mote.Visual);
+                    _motes.RemoveAt(i);
+                }
+                continue;
+            }
 
             if (mote.Twinkle > 0)
             {
@@ -599,6 +781,16 @@ internal sealed class SongEmblemEffects : Canvas
                     IsHitTestVisible = false
                 };
 
+            case Kind.Feather:
+                // 深色羽身靠冷白/暗紫勾边在暗背景上显形，勾边色按序号轮换
+                return new Image
+                {
+                    Width = w,
+                    Height = h,
+                    Source = _random.Next(2) == 0 ? CrowColdFeather : CrowPurpleFeather,
+                    IsHitTestVisible = false
+                };
+
             default:
                 return new Ellipse
                 {
@@ -686,6 +878,62 @@ internal sealed class SongEmblemEffects : Canvas
             case Song.Idol:
                 if (text.Contains("無敵の笑顔", StringComparison.Ordinal)) StarEyePops();
                 if (text.Contains("一番星の生まれ変わり", StringComparison.Ordinal)) ConfettiFall();
+                break;
+
+            case Song.MySong:
+                if (text.Contains("落とした涙", StringComparison.Ordinal)) SilverTears();
+                if (text.Contains("扉はある", StringComparison.Ordinal)) DoorSeam();
+                if (text.Contains("出会えた奇跡", StringComparison.Ordinal)) MiracleVanish();
+                break;
+
+            case Song.CrowSong:
+                if (text.Contains("星空が最高の舞台", StringComparison.Ordinal)) CrowStars();
+                if (text.Contains("漆黒の羽", StringComparison.Ordinal)) BlackFeatherSweep();
+                if (text.Contains("希望照らす光", StringComparison.Ordinal)) HopeSweep();
+                break;
+
+            case Song.YaniNeko:
+                if (text.Contains("笑ったら殺すぞ", StringComparison.Ordinal)) YaniAngerPop();
+                if (text.Contains("サンサンゼロワン", StringComparison.Ordinal) ||
+                    text.Contains("ゼロワン", StringComparison.Ordinal)) YaniCallPop();
+                if (text.Contains("終わってる", StringComparison.Ordinal) ||
+                    text.Contains("ポンコツの森", StringComparison.Ordinal)) YaniSoulDrift();
+                break;
+
+            case Song.Yakeochinai:
+                if (text.Contains("風が強く吹いたら", StringComparison.Ordinal)) CharlotteStarTrails();
+                if (text.Contains("世界の果てさえ", StringComparison.Ordinal)) CharlotteMeteorShower();
+                if (text.Contains("空が変わり果て", StringComparison.Ordinal) ||
+                    text.Contains("明日への架け橋", StringComparison.Ordinal)) CharlotteWingBridge();
+                break;
+
+            case Song.AlkaTale:
+                if (text.Contains("空を舞う羽", StringComparison.Ordinal)) AlkaWings();
+                if (text.Contains("夏を刻む花火", StringComparison.Ordinal)) AlkaFireworks();
+                if (text.Contains("夏の面影", StringComparison.Ordinal) ||
+                    text.Contains("風が涙をさらった", StringComparison.Ordinal)) AlkaPaperPlane();
+                break;
+
+            case Song.Asterlore:
+                if (text.Contains("青の果てへと羽ばたく", StringComparison.Ordinal)) AsterBlueButterflies();
+                if (text.Contains("懐かしい海", StringComparison.Ordinal) ||
+                    text.Contains("海に帰る", StringComparison.Ordinal) ||
+                    text.Contains("懐かしい夏", StringComparison.Ordinal) ||
+                    text.Contains("夏に還る", StringComparison.Ordinal)) AsterSeaShimmer();
+                if (text.Contains("夏に迷う", StringComparison.Ordinal) ||
+                    text.Contains("覚えているから", StringComparison.Ordinal)) AsterReflectionGlow();
+                break;
+
+            case Song.Senren:
+                if (text.Contains("蝶と舞ひ", StringComparison.Ordinal) ||
+                    text.Contains("蝶と舞い", StringComparison.Ordinal) ||
+                    text.Contains("花ひとひら", StringComparison.Ordinal)) SenrenPetalsAndButterflies();
+                if (text.Contains("刀となり", StringComparison.Ordinal) ||
+                    text.Contains("祓いましょう", StringComparison.Ordinal)) SenrenBladeSlash();
+                if (text.Contains("縁に選ばれた", StringComparison.Ordinal) ||
+                    text.Contains("袂触合う", StringComparison.Ordinal) ||
+                    text.Contains("夜風に願ふ", StringComparison.Ordinal) ||
+                    text.Contains("夜風に願う", StringComparison.Ordinal)) SenrenEnishiThread();
                 break;
         }
     }
@@ -2207,6 +2455,1719 @@ internal sealed class SongEmblemEffects : Canvas
         group.BeginAnimation(OpacityProperty, fade);
     }
 
+    /// <summary>My Song：7~8 滴真实水滴泪痕 + 银白拖尾光丝垂落，落点漾开双层水平水波涟漪环。</summary>
+    private void SilverTears()
+    {
+        var count = 7 + _random.Next(2);
+        var tearFill = Freeze(new LinearGradientBrush
+        {
+            StartPoint = new Point(0.5, 0),
+            EndPoint = new Point(0.5, 1),
+            GradientStops =
+            {
+                new GradientStop(Color.FromArgb(0x28, Silver.R, Silver.G, Silver.B), 0),
+                new GradientStop(Color.FromArgb(0xB8, 0xF5, 0xF5, 0xF7), 0.55),
+                new GradientStop(Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF), 1)
+            }
+        });
+        var trailFill = FrozenLinearGradient(Color.FromArgb(0x00, Silver.R, Silver.G, Silver.B),
+            Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF), 1);
+
+        for (var i = 0; i < count; i++)
+        {
+            var w = 6.5 + _random.NextDouble() * 2.5;
+            var h = 15 + _random.NextDouble() * 7;
+            var x = 220 + _random.NextDouble() * (StageWidth - 440);
+            var y = 100 + _random.NextDouble() * 210;
+            var fall = 390 + _random.NextDouble() * 210;
+            var life = 1.15 + _random.NextDouble() * 0.45;
+            var delay = i * 0.13;
+
+            var unit = new Canvas { Width = w, Height = h + 26, Opacity = 0, IsHitTestVisible = false };
+            unit.Children.Add(new Rectangle
+            {
+                Width = 1.2,
+                Height = 26,
+                Fill = trailFill,
+                IsHitTestVisible = false
+            });
+            Canvas.SetLeft(unit.Children[0], w / 2 - 0.6);
+
+            var drop = new Path
+            {
+                Width = w,
+                Height = h,
+                Data = TearGeometry,
+                Stretch = Stretch.Fill,
+                Fill = tearFill,
+                Stroke = Freeze(new SolidColorBrush(Color.FromArgb(0xAA, 0xFF, 0xFF, 0xFF))),
+                StrokeThickness = 0.6,
+                IsHitTestVisible = false
+            };
+            Canvas.SetTop(drop, 22);
+            unit.Children.Add(drop);
+
+            Canvas.SetLeft(unit, x - w / 2);
+            Canvas.SetTop(unit, y - 22);
+            var move = new TranslateTransform();
+            var scale = new ScaleTransform(1, 1);
+            unit.RenderTransformOrigin = new Point(0.5, 0.8);
+            unit.RenderTransform = new TransformGroup { Children = { scale, move } };
+            _fx.Children.Add(unit);
+
+            move.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, fall, TimeSpan.FromSeconds(life))
+                {
+                    BeginTime = TimeSpan.FromSeconds(delay),
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+                });
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                new DoubleAnimation(0.95, 1.32, TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.9, KeyTime.FromPercent(0.16)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.75, KeyTime.FromPercent(0.76)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(unit);
+            unit.BeginAnimation(OpacityProperty, fade);
+
+            // 落点：柔和微晕 + 双层水平椭圆水波涟漪环
+            var bloomDelay = delay + life * 0.88;
+            var bloomSize = 54 + _random.NextDouble() * 28;
+            var bloom = new Ellipse
+            {
+                Width = bloomSize,
+                Height = bloomSize * 0.42,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                Fill = FrozenRadialGlow(Silver, centerWhite: true, peakAlpha: 0x64),
+                RenderTransformOrigin = new Point(0.5, 0.5)
+            };
+            Canvas.SetLeft(bloom, x - bloomSize / 2);
+            Canvas.SetTop(bloom, y + fall - bloomSize * 0.21);
+            var bloomScale = new ScaleTransform(0.35, 0.35);
+            bloom.RenderTransform = bloomScale;
+            _fx.Children.Add(bloom);
+
+            var grow = new DoubleAnimation(0.35, 1.45, TimeSpan.FromSeconds(0.75))
+            {
+                BeginTime = TimeSpan.FromSeconds(bloomDelay),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            bloomScale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+            bloomScale.BeginAnimation(ScaleTransform.ScaleYProperty, Clone(grow));
+            var bloomFade = Keys(0.75, bloomDelay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.42, KeyTime.FromPercent(0.2)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            bloomFade.Completed += (_, _) => _fx.Children.Remove(bloom);
+            bloom.BeginAnimation(OpacityProperty, bloomFade);
+
+            for (var r = 0; r < 2; r++)
+            {
+                var ringW = 46 + r * 14 + _random.NextDouble() * 14;
+                var ring = new Ellipse
+                {
+                    Width = ringW,
+                    Height = ringW * 0.34,
+                    Stroke = Freeze(new SolidColorBrush(Color.FromArgb(0xC8, 0xF5, 0xF5, 0xF7))),
+                    StrokeThickness = r == 0 ? 1.0 : 0.7,
+                    Opacity = 0,
+                    IsHitTestVisible = false,
+                    RenderTransformOrigin = new Point(0.5, 0.5)
+                };
+                Canvas.SetLeft(ring, x - ringW / 2);
+                Canvas.SetTop(ring, y + fall - ringW * 0.17);
+                var rScale = new ScaleTransform(0.2, 0.2);
+                ring.RenderTransform = rScale;
+                _fx.Children.Add(ring);
+
+                var rDelay = bloomDelay + r * 0.12;
+                var rLife = 0.82;
+                var rGrow = new DoubleAnimation(0.2, 1.65, TimeSpan.FromSeconds(rLife))
+                {
+                    BeginTime = TimeSpan.FromSeconds(rDelay),
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                rScale.BeginAnimation(ScaleTransform.ScaleXProperty, rGrow);
+                rScale.BeginAnimation(ScaleTransform.ScaleYProperty, Clone(rGrow));
+                var rFade = Keys(rLife, rDelay, f =>
+                {
+                    f.KeyFrames.Add(new LinearDoubleKeyFrame(0.52 - r * 0.14, KeyTime.FromPercent(0.18)));
+                    f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+                });
+                rFade.Completed += (_, _) => _fx.Children.Remove(ring);
+                ring.BeginAnimation(OpacityProperty, rFade);
+            }
+        }
+    }
+
+    /// <summary>My Song：中上部细窄柔和光柱先淡入后向两侧展宽，边缘透出微斜光扇，再合拢淡出。</summary>
+    private void DoorSeam()
+    {
+        const double seamW = 54;
+        const double seamH = 340;
+        var x = StageWidth / 2;
+        var y = 84;
+
+        var halo = new Ellipse
+        {
+            Width = 220,
+            Height = seamH + 90,
+            Opacity = 0,
+            IsHitTestVisible = false,
+            Fill = FrozenRadialGlow(HopeWarm, centerWhite: false, peakAlpha: 0x5A)
+        };
+        Canvas.SetLeft(halo, x - 110);
+        Canvas.SetTop(halo, y - 45);
+        _fx.Children.Add(halo);
+
+        // 左右两道极淡微斜光扇，随光缝推开轻轻透出
+        for (var side = -1; side <= 1; side += 2)
+        {
+            var ray = new Rectangle
+            {
+                Width = 90,
+                Height = seamH + 40,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                Fill = Freeze(new LinearGradientBrush
+                {
+                    StartPoint = new Point(0.5, 0),
+                    EndPoint = new Point(0.5, 1),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x00, HopeWarm.R, HopeWarm.G, HopeWarm.B), 0),
+                        new GradientStop(Color.FromArgb(0xD0, HopeWarm.R, HopeWarm.G, HopeWarm.B), 0.35),
+                        new GradientStop(Color.FromArgb(0x80, HopeWarm.R, HopeWarm.G, HopeWarm.B), 0.72),
+                        new GradientStop(Color.FromArgb(0x00, HopeWarm.R, HopeWarm.G, HopeWarm.B), 1)
+                    }
+                }),
+                RenderTransformOrigin = new Point(0.5, 0)
+            };
+            Canvas.SetLeft(ray, x - 45 + side * 14);
+            Canvas.SetTop(ray, y);
+            ray.RenderTransform = new RotateTransform(side * 10);
+            _fx.Children.Add(ray);
+
+            var rayFade = Keys(2.2, 0.35, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.11, KeyTime.FromPercent(0.28)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.08, KeyTime.FromPercent(0.62)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            rayFade.Completed += (_, _) => _fx.Children.Remove(ray);
+            ray.BeginAnimation(OpacityProperty, rayFade);
+        }
+
+        // 上下羽化 + 左右柔化的光柱，告别尖梭硬边
+        var pillar = new Rectangle
+        {
+            Width = seamW,
+            Height = seamH,
+            Opacity = 0,
+            IsHitTestVisible = false,
+            Fill = Freeze(new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0.5),
+                EndPoint = new Point(1, 0.5),
+                GradientStops =
+                {
+                    new GradientStop(Color.FromArgb(0x00, HopeWarm.R, HopeWarm.G, HopeWarm.B), 0),
+                    new GradientStop(Color.FromArgb(0x70, HopeWarm.R, HopeWarm.G, HopeWarm.B), 0.32),
+                    new GradientStop(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF), 0.5),
+                    new GradientStop(Color.FromArgb(0x70, HopeWarm.R, HopeWarm.G, HopeWarm.B), 0.68),
+                    new GradientStop(Color.FromArgb(0x00, HopeWarm.R, HopeWarm.G, HopeWarm.B), 1)
+                }
+            }),
+            OpacityMask = Freeze(new LinearGradientBrush
+            {
+                StartPoint = new Point(0.5, 0),
+                EndPoint = new Point(0.5, 1),
+                GradientStops =
+                {
+                    new GradientStop(Color.FromArgb(0x00, 0, 0, 0), 0),
+                    new GradientStop(Color.FromArgb(0xFF, 0, 0, 0), 0.22),
+                    new GradientStop(Color.FromArgb(0xFF, 0, 0, 0), 0.78),
+                    new GradientStop(Color.FromArgb(0x00, 0, 0, 0), 1)
+                }
+            }),
+            RenderTransformOrigin = new Point(0.5, 0.5)
+        };
+        Canvas.SetLeft(pillar, x - seamW / 2);
+        Canvas.SetTop(pillar, y);
+        var widen = new ScaleTransform(0.24, 1);
+        pillar.RenderTransform = widen;
+        _fx.Children.Add(pillar);
+
+        const double life = 2.4;
+        var widthKeys = Keys(life, 0, f =>
+        {
+            f.KeyFrames.Add(new EasingDoubleKeyFrame(0.28, KeyTime.FromPercent(0.24)));
+            f.KeyFrames.Add(new EasingDoubleKeyFrame(1.45, KeyTime.FromPercent(0.54),
+                new CubicEase { EasingMode = EasingMode.EaseOut }));
+            f.KeyFrames.Add(new EasingDoubleKeyFrame(0.65, KeyTime.FromPercent(1),
+                new CubicEase { EasingMode = EasingMode.EaseIn }));
+        });
+        widen.BeginAnimation(ScaleTransform.ScaleXProperty, widthKeys);
+
+        var seamFade = Keys(life, 0, f =>
+        {
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0.68, KeyTime.FromPercent(0.26)));
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0.54, KeyTime.FromPercent(0.6)));
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+        });
+        seamFade.Completed += (_, _) => _fx.Children.Remove(pillar);
+        pillar.BeginAnimation(OpacityProperty, seamFade);
+
+        var haloFade = Keys(life, 0, f =>
+        {
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0.2, KeyTime.FromPercent(0.32)));
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0.14, KeyTime.FromPercent(0.62)));
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+        });
+        haloFade.Completed += (_, _) => _fx.Children.Remove(halo);
+        halo.BeginAnimation(OpacityProperty, haloFade);
+    }
+
+    /// <summary>My Song：满屏微尘转暖金并错峰补发 36 颗光斑与星芒，缓缓摇曳升腾直到完全消逝。</summary>
+    private void MiracleVanish()
+    {
+        var now = Now;
+        var gold = FrozenRadialGlow(Gold, centerWhite: true, peakAlpha: 0xF4);
+
+        foreach (var mote in _motes)
+        {
+            if (mote.Visual is Shape shape)
+            {
+                shape.Fill = gold;
+                shape.Stroke = null;
+            }
+
+            mote.Mode = Motion.Ascend;
+            mote.Vx = (_random.NextDouble() - 0.5) * 12;
+            mote.Vy = -(18 + _random.NextDouble() * 28);
+            mote.Twinkle = 0;
+            mote.SwayAmp = 18;
+            mote.SwayFreq = 0.55;
+            mote.Alpha = Math.Min(0.94, mote.Alpha + 0.44);
+            mote.VanishBorn = now;
+            mote.VanishLife = 4.2 + _random.NextDouble() * 1.4;
+        }
+
+        for (var i = 0; i < 36; i++)
+        {
+            var isStar = i % 5 == 0;
+            var w = isStar ? 7 + _random.NextDouble() * 6 : 3.2 + _random.NextDouble() * 6.5;
+            AddMote(isStar ? Kind.Star4 : Kind.Glow, w, w, i % 3 == 0 ? Firefly : Gold,
+                isStar ? 0.8 : 0.66,
+                (_random.NextDouble() - 0.5) * 16, -(22 + _random.NextDouble() * 34),
+                Motion.Ascend, isStar ? (_random.NextDouble() - 0.5) * 28 : 0, 0, 20, 0.48);
+
+            var spark = _motes[^1];
+            spark.VanishBorn = now + i * 0.045;
+            spark.VanishLife = 3.6 + _random.NextDouble() * 1.8;
+        }
+    }
+
+    /// <summary>Crow Song：上半区 14~16 颗双层十字星芒 + 柔晕星核错峰双闪。</summary>
+    private void CrowStars()
+    {
+        var count = 14 + _random.Next(3);
+        for (var i = 0; i < count; i++)
+        {
+            var size = 10 + _random.NextDouble() * 11;
+            var unit = new Canvas { Width = size * 2, Height = size * 2, Opacity = 0, IsHitTestVisible = false };
+
+            var halo = new Ellipse
+            {
+                Width = size * 1.9,
+                Height = size * 1.9,
+                Fill = FrozenRadialGlow(CrowRim, centerWhite: true, peakAlpha: 0x70),
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(halo, size * 0.05);
+            Canvas.SetTop(halo, size * 0.05);
+            unit.Children.Add(halo);
+
+            var sub = new Path
+            {
+                Width = size * 0.68,
+                Height = size * 0.68,
+                Data = Star4Geometry,
+                Stretch = Stretch.Fill,
+                Fill = Freeze(new SolidColorBrush(Color.FromArgb(0xB8, CrowRim.R, CrowRim.G, CrowRim.B))),
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new RotateTransform(45),
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(sub, size - size * 0.34);
+            Canvas.SetTop(sub, size - size * 0.34);
+            unit.Children.Add(sub);
+
+            var main = BuildSparkleStar(size, Colors.White, isEye: false);
+            Canvas.SetLeft(main, size / 2);
+            Canvas.SetTop(main, size / 2);
+            unit.Children.Add(main);
+
+            var x = 110 + _random.NextDouble() * (StageWidth - 220);
+            var y = 36 + _random.NextDouble() * (StageHeight * 0.44);
+            Canvas.SetLeft(unit, x - size);
+            Canvas.SetTop(unit, y - size);
+
+            var scale = new ScaleTransform(0.35, 0.35);
+            var spin = new RotateTransform(_random.NextDouble() * 60);
+            unit.RenderTransformOrigin = new Point(0.5, 0.5);
+            unit.RenderTransform = new TransformGroup { Children = { scale, spin } };
+            _fx.Children.Add(unit);
+
+            var delay = i * 0.07;
+            var life = 2.3 + _random.NextDouble() * 1.2;
+            var pop = new DoubleAnimation(0.35, 1.05, TimeSpan.FromSeconds(life * 0.32))
+            {
+                BeginTime = TimeSpan.FromSeconds(delay),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, Clone(pop));
+            spin.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(spin.Angle, spin.Angle + 36, TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.94, KeyTime.FromPercent(0.12)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.24, KeyTime.FromPercent(0.35)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.88, KeyTime.FromPercent(0.55)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.26, KeyTime.FromPercent(0.78)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(unit);
+            unit.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    /// <summary>Crow Song：14 片景深错落的真实乌鸦羽毛 + 3 条银紫气流弧线沿对角线高速掠过。</summary>
+    private void BlackFeatherSweep()
+    {
+        var angleDeg = 28 + _random.NextDouble() * 10;
+        var angle = angleDeg * Math.PI / 180;
+        var cos = Math.Cos(angle);
+        var sin = Math.Sin(angle);
+        const double distance = 2460;
+
+        for (var i = 0; i < 3; i++)
+        {
+            var streak = new Path
+            {
+                Width = 420 + i * 110,
+                Height = 36,
+                Data = SlashGeometry,
+                Stretch = Stretch.Fill,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                Fill = Freeze(new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.5),
+                    EndPoint = new Point(1, 0.5),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x00, CrowRim.R, CrowRim.G, CrowRim.B), 0),
+                        new GradientStop(Color.FromArgb(0x36, CrowPurple.R, CrowPurple.G, CrowPurple.B), 0.45),
+                        new GradientStop(Color.FromArgb(0x52, CrowRim.R, CrowRim.G, CrowRim.B), 0.72),
+                        new GradientStop(Color.FromArgb(0x00, CrowRim.R, CrowRim.G, CrowRim.B), 1)
+                    }
+                })
+            };
+            Canvas.SetLeft(streak, -460);
+            Canvas.SetTop(streak, 120 + i * 190);
+            var sMove = new TranslateTransform();
+            streak.RenderTransformOrigin = new Point(0.5, 0.5);
+            streak.RenderTransform = new TransformGroup { Children = { new RotateTransform(angleDeg), sMove } };
+            _fx.Children.Add(streak);
+
+            var sLife = 0.85 + i * 0.12;
+            var sDelay = i * 0.09;
+            sMove.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(0, cos * distance, TimeSpan.FromSeconds(sLife))
+                { BeginTime = TimeSpan.FromSeconds(sDelay) });
+            sMove.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, sin * distance, TimeSpan.FromSeconds(sLife))
+                { BeginTime = TimeSpan.FromSeconds(sDelay) });
+            var sFade = Keys(sLife, sDelay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.32, KeyTime.FromPercent(0.24)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            sFade.Completed += (_, _) => _fx.Children.Remove(streak);
+            streak.BeginAnimation(OpacityProperty, sFade);
+        }
+
+        for (var i = 0; i < 14; i++)
+        {
+            var depth = 0.72 + _random.NextDouble() * 0.65;
+            var w = 22 * depth;
+            var feather = new Image
+            {
+                Width = w,
+                Height = w * 1.78,
+                Source = i % 3 == 0 ? CrowPurpleFeather : CrowBlackFeather,
+                Opacity = 0,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(feather, -180 - _random.NextDouble() * 440);
+            Canvas.SetTop(feather, -130 + _random.NextDouble() * 450);
+
+            var move = new TranslateTransform();
+            var spin = new RotateTransform(angleDeg + 90 + (_random.NextDouble() - 0.5) * 24);
+            var scale = new ScaleTransform(1, 1);
+            feather.RenderTransformOrigin = new Point(0.5, 0.5);
+            feather.RenderTransform = new TransformGroup { Children = { scale, spin, move } };
+            _fx.Children.Add(feather);
+
+            var speed = (980 + _random.NextDouble() * 520) * (0.85 + depth * 0.25);
+            var life = distance / speed;
+            var delay = i * 0.04;
+            move.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(0, cos * distance, TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+            move.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, sin * distance, TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+            spin.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(spin.Angle, spin.Angle + (_random.NextDouble() > 0.3 ? 115 : -95),
+                    TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(1, 0.35, TimeSpan.FromSeconds(0.18 + _random.NextDouble() * 0.08))
+                {
+                    BeginTime = TimeSpan.FromSeconds(delay),
+                    AutoReverse = true,
+                    RepeatBehavior = new RepeatBehavior(TimeSpan.FromSeconds(life))
+                });
+
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.95, KeyTime.FromPercent(0.08)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.88, KeyTime.FromPercent(0.72)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(feather);
+            feather.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    /// <summary>Crow Song：宽柔暖白追光束 + 纤细亮芯光丝斜扫舞台，伴随 12 颗带柔晕的上升光点。</summary>
+    private void HopeSweep()
+    {
+        const double width = 320;
+        const double height = 1580;
+        var band = new Grid { Width = width, Height = height, Opacity = 0, IsHitTestVisible = false };
+        band.Children.Add(new Rectangle
+        {
+            Width = width,
+            Height = height,
+            Fill = FrozenHorizontalFade(HopeWarm),
+            IsHitTestVisible = false
+        });
+        band.Children.Add(new Rectangle
+        {
+            Width = 28,
+            Height = height,
+            Opacity = 0.55,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Fill = FrozenHorizontalFade(Colors.White),
+            IsHitTestVisible = false
+        });
+        Canvas.SetLeft(band, -width - 340);
+        Canvas.SetTop(band, -340);
+        var move = new TranslateTransform();
+        band.RenderTransformOrigin = new Point(0.5, 0.5);
+        band.RenderTransform = new TransformGroup { Children = { new RotateTransform(-22), move } };
+        _fx.Children.Add(band);
+
+        var life = 1.8;
+        move.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(0, StageWidth + width + 680, TimeSpan.FromSeconds(life))
+            { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut } });
+
+        var fade = Keys(life, 0, f =>
+        {
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0.16, KeyTime.FromPercent(0.3)));
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0.11, KeyTime.FromPercent(0.64)));
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+        });
+        fade.Completed += (_, _) => _fx.Children.Remove(band);
+        band.BeginAnimation(OpacityProperty, fade);
+
+        for (var i = 0; i < 12; i++)
+        {
+            var size = 5 + _random.NextDouble() * 6;
+            var dot = new Ellipse
+            {
+                Width = size,
+                Height = size,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                Fill = FrozenRadialGlow(i % 3 == 0 ? Firefly : HopeWarm, centerWhite: true, peakAlpha: 0xE8)
+            };
+            var x = 180 + _random.NextDouble() * (StageWidth - 360);
+            var y = 410 + _random.NextDouble() * (StageHeight - 450);
+            Canvas.SetLeft(dot, x - size / 2);
+            Canvas.SetTop(dot, y - size / 2);
+            var rise = new TranslateTransform();
+            dot.RenderTransform = rise;
+            _fx.Children.Add(dot);
+
+            var dotLife = 2.5 + _random.NextDouble() * 1.4;
+            var delay = 0.16 + i * 0.1;
+            rise.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, -(230 + _random.NextDouble() * 250), TimeSpan.FromSeconds(dotLife))
+                {
+                    BeginTime = TimeSpan.FromSeconds(delay),
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                });
+            rise.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(0, (_random.NextDouble() - 0.5) * 90, TimeSpan.FromSeconds(dotLife))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+
+            var dotFade = Keys(dotLife, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.76, KeyTime.FromPercent(0.2)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.42, KeyTime.FromPercent(0.64)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            dotFade.Completed += (_, _) => _fx.Children.Remove(dot);
+            dot.BeginAnimation(OpacityProperty, dotFade);
+        }
+    }
+
+    private static readonly Geometry YaniVeinGeometry = FreezeGeometry(
+        "M 14,2 Q 16,12 6,16 M 26,2 Q 24,12 34,16 M 6,24 Q 16,28 14,38 M 34,24 Q 24,28 26,38");
+
+    /// <summary>尼古猫猫：边缘弹出经典红十字怒筋 + 死鱼眼叼烟猫猫简笔轮廓，猛弹抖动后淡出。</summary>
+    private void YaniAngerPop()
+    {
+        var veinBrush = FrozenBrush(Color.FromRgb(0xEF, 0x44, 0x44));
+        for (var i = 0; i < 5; i++)
+        {
+            var size = 34 + _random.NextDouble() * 14;
+            var vein = new Path
+            {
+                Width = size,
+                Height = size,
+                Data = YaniVeinGeometry,
+                Stretch = Stretch.Fill,
+                Stroke = veinBrush,
+                StrokeThickness = 3.2,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                RenderTransformOrigin = new Point(0.5, 0.5)
+            };
+
+            // 只在左右两侧与顶部边缘活动，避开中心歌词
+            var leftSide = i % 2 == 0;
+            var x = leftSide ? 70 + _random.NextDouble() * 200 : StageWidth - 290 + _random.NextDouble() * 190;
+            var y = 80 + _random.NextDouble() * (StageHeight - 220);
+            Canvas.SetLeft(vein, x);
+            Canvas.SetTop(vein, y);
+            var scale = new ScaleTransform(0.2, 0.2);
+            var spin = new RotateTransform((_random.NextDouble() - 0.5) * 32);
+            vein.RenderTransform = new TransformGroup { Children = { scale, spin } };
+            _fx.Children.Add(vein);
+
+            var delay = i * 0.08;
+            const double life = 1.25;
+            var pop = new DoubleAnimation(0.2, 1.18, TimeSpan.FromSeconds(0.18))
+            {
+                BeginTime = TimeSpan.FromSeconds(delay),
+                EasingFunction = new BackEase { Amplitude = 0.6, EasingMode = EasingMode.EaseOut }
+            };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, Clone(pop));
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.92, KeyTime.FromPercent(0.14)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.84, KeyTime.FromPercent(0.7)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(vein);
+            vein.BeginAnimation(OpacityProperty, fade);
+        }
+
+        // 左右角各冒出一只死鱼眼叼烟猫猫头
+        for (var i = 0; i < 2; i++)
+        {
+            var cat = BuildYaniCat();
+            cat.Opacity = 0;
+            var x = i == 0 ? 110 + _random.NextDouble() * 90 : StageWidth - 230 + _random.NextDouble() * 80;
+            var y = 140 + _random.NextDouble() * 480;
+            Canvas.SetLeft(cat, x);
+            Canvas.SetTop(cat, y);
+            var scale = new ScaleTransform(0.3, 0.3);
+            var tilt = new RotateTransform(i == 0 ? -12 : 12);
+            cat.RenderTransformOrigin = new Point(0.5, 0.5);
+            cat.RenderTransform = new TransformGroup { Children = { scale, tilt } };
+            _fx.Children.Add(cat);
+
+            var delay = 0.12 + i * 0.18;
+            var pop = new DoubleAnimation(0.3, 1.0, TimeSpan.FromSeconds(0.22))
+            {
+                BeginTime = TimeSpan.FromSeconds(delay),
+                EasingFunction = new BackEase { Amplitude = 0.5, EasingMode = EasingMode.EaseOut }
+            };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, Clone(pop));
+            var fade = Keys(1.6, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.86, KeyTime.FromPercent(0.14)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.75, KeyTime.FromPercent(0.72)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(cat);
+            cat.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    /// <summary>尼古猫猫：サン・サン・ゼロワン！四周边缘蹦出霓虹撞色 3 / 3 / 0 / 1 弹跳字与闪星。</summary>
+    private void YaniCallPop()
+    {
+        var tokens = new[] { "3", "3", "0", "1" };
+        var colors = new[]
+        {
+            Color.FromRgb(0xF4, 0x3F, 0x5E),
+            Color.FromRgb(0xFA, 0xCC, 0x15),
+            Color.FromRgb(0x38, 0xBD, 0xF8),
+            Color.FromRgb(0xA3, 0xE6, 0x35)
+        };
+        var slots = new Point[]
+        {
+            new(140, 140),
+            new(StageWidth - 220, 150),
+            new(150, StageHeight - 230),
+            new(StageWidth - 230, StageHeight - 220)
+        };
+
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            var badge = new Border
+            {
+                Padding = new Thickness(14, 4, 14, 4),
+                CornerRadius = new CornerRadius(12),
+                Background = Freeze(new SolidColorBrush(Color.FromArgb(0x28, colors[i].R, colors[i].G, colors[i].B))),
+                BorderBrush = FrozenBrush(colors[i]),
+                BorderThickness = new Thickness(1.6),
+                Opacity = 0,
+                IsHitTestVisible = false,
+                Child = new TextBlock
+                {
+                    Text = tokens[i],
+                    FontSize = 36,
+                    FontWeight = FontWeights.Black,
+                    Foreground = FrozenBrush(colors[i])
+                }
+            };
+
+            var pt = slots[i];
+            Canvas.SetLeft(badge, pt.X + (_random.NextDouble() - 0.5) * 40);
+            Canvas.SetTop(badge, pt.Y + (_random.NextDouble() - 0.5) * 40);
+            var scale = new ScaleTransform(0.2, 0.2);
+            var spin = new RotateTransform((_random.NextDouble() - 0.5) * 26);
+            badge.RenderTransformOrigin = new Point(0.5, 0.5);
+            badge.RenderTransform = new TransformGroup { Children = { scale, spin } };
+            _fx.Children.Add(badge);
+
+            var delay = i * 0.14;
+            const double life = 1.15;
+            var pop = new DoubleAnimation(0.2, 1.05, TimeSpan.FromSeconds(0.2))
+            {
+                BeginTime = TimeSpan.FromSeconds(delay),
+                EasingFunction = new BackEase { Amplitude = 0.65, EasingMode = EasingMode.EaseOut }
+            };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, Clone(pop));
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.92, KeyTime.FromPercent(0.16)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.8, KeyTime.FromPercent(0.68)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(badge);
+            badge.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    /// <summary>尼古猫猫：摆烂灵魂出窍——8 只半透明猫耳白魂缓缓飘向天际。</summary>
+    private void YaniSoulDrift()
+    {
+        for (var i = 0; i < 8; i++)
+        {
+            var ghost = BuildYaniGhost();
+            ghost.Opacity = 0;
+            var x = 140 + _random.NextDouble() * (StageWidth - 280);
+            var y = 520 + _random.NextDouble() * 240;
+            Canvas.SetLeft(ghost, x);
+            Canvas.SetTop(ghost, y);
+
+            var move = new TranslateTransform();
+            var sway = new RotateTransform((_random.NextDouble() - 0.5) * 14);
+            ghost.RenderTransformOrigin = new Point(0.5, 0.5);
+            ghost.RenderTransform = new TransformGroup { Children = { sway, move } };
+            _fx.Children.Add(ghost);
+
+            var delay = i * 0.16;
+            var life = 2.8 + _random.NextDouble() * 1.1;
+            move.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, -(260 + _random.NextDouble() * 200), TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay), EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
+            move.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(0, (_random.NextDouble() - 0.5) * 90, TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.42, KeyTime.FromPercent(0.2)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.32, KeyTime.FromPercent(0.65)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(ghost);
+            ghost.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    private static Canvas BuildYaniCat()
+    {
+        var canvas = new Canvas { Width = 92, Height = 84, IsHitTestVisible = false };
+        var outline = FrozenBrush(Color.FromArgb(0xDC, 0xF4, 0xF4, 0xF5));
+        var head = FreezeGeometry("M 16,32 L 22,10 L 38,24 L 54,24 L 70,10 L 76,32 C 80,54 70,74 46,74 C 22,74 12,54 16,32 Z");
+        canvas.Children.Add(new Path
+        {
+            Data = head,
+            Fill = FrozenBrush(Color.FromArgb(0xB8, 0x18, 0x18, 0x1B)),
+            Stroke = outline,
+            StrokeThickness = 1.8,
+            IsHitTestVisible = false
+        });
+        // 死鱼眼
+        var eyes = FreezeGeometry("M 26,42 L 40,42 M 52,42 L 66,42 M 31,42 L 31,46 M 57,42 L 57,46");
+        canvas.Children.Add(new Path { Data = eyes, Stroke = outline, StrokeThickness = 1.8, IsHitTestVisible = false });
+        // 叼着的一根烟 + 橙红烟头
+        canvas.Children.Add(new Line
+        {
+            X1 = 48,
+            Y1 = 58,
+            X2 = 82,
+            Y2 = 66,
+            Stroke = WhiteSolid,
+            StrokeThickness = 2.6,
+            StrokeEndLineCap = PenLineCap.Round,
+            IsHitTestVisible = false
+        });
+        var ember = new Ellipse
+        {
+            Width = 5,
+            Height = 5,
+            Fill = FrozenBrush(AtOrange),
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(ember, 80);
+        Canvas.SetTop(ember, 63.5);
+        canvas.Children.Add(ember);
+        return canvas;
+    }
+
+    private static Canvas BuildYaniGhost()
+    {
+        var canvas = new Canvas { Width = 44, Height = 54, IsHitTestVisible = false };
+        var body = FreezeGeometry("M 8,24 L 10,8 L 19,17 L 25,17 L 34,8 L 36,24 C 38,38 35,48 31,46 C 28,44 25,49 22,49 C 19,49 16,44 13,46 C 9,48 6,38 8,24 Z");
+        canvas.Children.Add(new Path
+        {
+            Data = body,
+            Fill = FrozenBrush(Color.FromArgb(0x58, 0xFF, 0xFF, 0xFF)),
+            Stroke = FrozenBrush(Color.FromArgb(0xA0, 0xE4, 0xE4, 0xE7)),
+            StrokeThickness = 1.2,
+            IsHitTestVisible = false
+        });
+        var eyes = FreezeGeometry("M 16,28 L 19,28 M 25,28 L 28,28");
+        canvas.Children.Add(new Path
+        {
+            Data = eyes,
+            Stroke = FrozenBrush(Color.FromArgb(0xC0, 0x18, 0x18, 0x1B)),
+            StrokeThickness = 1.8,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            IsHitTestVisible = false
+        });
+        return canvas;
+    }
+
+    /// <summary>灼け落ちない翼：4 条同心渐隐星轨光弧缓缓旋转展开，避开中心歌词。</summary>
+    private void CharlotteStarTrails()
+    {
+        var palette = new[] { Mist, Ice, Firefly, ElectricBlue };
+        for (var i = 0; i < 4; i++)
+        {
+            var radius = 290 + i * 76;
+            var angleSpan = 105 + _random.NextDouble() * 50;
+            var rad = angleSpan * Math.PI / 180;
+            var endX = radius + Math.Sin(rad) * radius;
+            var endY = radius - Math.Cos(rad) * radius;
+
+            var arcGeo = new PathGeometry();
+            var fig = new PathFigure { StartPoint = new Point(radius, 0), IsClosed = false };
+            fig.Segments.Add(new ArcSegment(
+                new Point(endX, endY),
+                new Size(radius, radius),
+                0,
+                angleSpan > 180,
+                SweepDirection.Clockwise,
+                true));
+            arcGeo.Figures.Add(fig);
+            arcGeo.Freeze();
+
+            var tint = palette[i % palette.Length];
+            var arc = new Path
+            {
+                Width = radius * 2,
+                Height = radius * 2,
+                Data = arcGeo,
+                Stroke = Freeze(new LinearGradientBrush
+                {
+                    StartPoint = new Point(0.5, 0),
+                    EndPoint = new Point(1, 0.7),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x00, tint.R, tint.G, tint.B), 0),
+                        new GradientStop(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF), 0.35),
+                        new GradientStop(Color.FromArgb(0x90, tint.R, tint.G, tint.B), 0.75),
+                        new GradientStop(Color.FromArgb(0x00, tint.R, tint.G, tint.B), 1)
+                    }
+                }),
+                StrokeThickness = 1.4 - i * 0.15,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Opacity = 0,
+                IsHitTestVisible = false
+            };
+
+            // 偏移圆心到偏右上或偏左上夜空，避免压中心歌词
+            var cx = StageWidth * (i % 2 == 0 ? 0.58 : 0.42);
+            var cy = StageHeight * 0.38;
+            Canvas.SetLeft(arc, cx - radius);
+            Canvas.SetTop(arc, cy - radius);
+
+            var spin = new RotateTransform(i * 42 - 30, radius, radius);
+            arc.RenderTransform = spin;
+            _fx.Children.Add(arc);
+
+            var delay = i * 0.14;
+            const double life = 3.8;
+            spin.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(spin.Angle, spin.Angle + 28, TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.54, KeyTime.FromPercent(0.24)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.42, KeyTime.FromPercent(0.7)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(arc);
+            arc.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    /// <summary>灼け落ちない翼：8 颗带冰蓝/暖白拖尾与星芒核的斜向流星掠过夜空。</summary>
+    private void CharlotteMeteorShower()
+    {
+        for (var i = 0; i < 8; i++)
+            LaunchCharlotteMeteor(i * 0.16);
+    }
+
+    private void LaunchCharlotteMeteor(double delay)
+    {
+        var angleDeg = 26 + _random.NextDouble() * 12;
+        var rad = angleDeg * Math.PI / 180;
+        var length = 140 + _random.NextDouble() * 110;
+        var tint = _random.Next(3) == 0 ? Firefly : Ice;
+
+        var unit = new Grid { Width = length + 14, Height = 14, Opacity = 0, IsHitTestVisible = false };
+        unit.Children.Add(new Rectangle
+        {
+            Width = length,
+            Height = 2.0,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            RadiusX = 1,
+            RadiusY = 1,
+            Fill = FrozenLinearGradient(Color.FromArgb(0x00, tint.R, tint.G, tint.B), Colors.White, 1, horizontal: true),
+            IsHitTestVisible = false
+        });
+        var head = BuildSparkleStar(13, tint, isEye: false);
+        head.HorizontalAlignment = HorizontalAlignment.Right;
+        head.VerticalAlignment = VerticalAlignment.Center;
+        unit.Children.Add(head);
+
+        var startX = 80 + _random.NextDouble() * (StageWidth * 0.65);
+        var startY = -40 + _random.NextDouble() * (StageHeight * 0.35);
+        Canvas.SetLeft(unit, startX);
+        Canvas.SetTop(unit, startY);
+
+        var move = new TranslateTransform();
+        unit.RenderTransformOrigin = new Point(1, 0.5);
+        unit.RenderTransform = new TransformGroup { Children = { new RotateTransform(angleDeg), move } };
+        _fx.Children.Add(unit);
+
+        var distance = 680 + _random.NextDouble() * 440;
+        var life = 0.85 + _random.NextDouble() * 0.35;
+        move.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(0, Math.Cos(rad) * distance, TimeSpan.FromSeconds(life))
+            { BeginTime = TimeSpan.FromSeconds(delay), EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
+        move.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(0, Math.Sin(rad) * distance, TimeSpan.FromSeconds(life))
+            { BeginTime = TimeSpan.FromSeconds(delay), EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
+
+        var fade = Keys(life, delay, f =>
+        {
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0.92, KeyTime.FromPercent(0.14)));
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0.75, KeyTime.FromPercent(0.6)));
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+        });
+        fade.Completed += (_, _) => _fx.Children.Remove(unit);
+        unit.BeginAnimation(OpacityProperty, fade);
+    }
+
+    /// <summary>灼け落ちない翼：冰蓝/暖金双色星尘光弧 + 上升星火余烬。</summary>
+    private void CharlotteWingBridge()
+    {
+        for (var side = 0; side < 2; side++)
+        {
+            var tint = side == 0 ? Ice : Firefly;
+            var band = new Rectangle
+            {
+                Width = 1100,
+                Height = 64,
+                RadiusX = 32,
+                RadiusY = 32,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                Fill = Freeze(new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.5),
+                    EndPoint = new Point(1, 0.5),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x00, tint.R, tint.G, tint.B), 0),
+                        new GradientStop(Color.FromArgb(0x9A, tint.R, tint.G, tint.B), 0.36),
+                        new GradientStop(Color.FromArgb(0xDC, 0xFF, 0xFF, 0xFF), 0.5),
+                        new GradientStop(Color.FromArgb(0x9A, tint.R, tint.G, tint.B), 0.64),
+                        new GradientStop(Color.FromArgb(0x00, tint.R, tint.G, tint.B), 1)
+                    }
+                })
+            };
+            Canvas.SetLeft(band, StageWidth / 2 - 550);
+            Canvas.SetTop(band, side == 0 ? 150 : 680);
+            var drift = new TranslateTransform();
+            band.RenderTransformOrigin = new Point(0.5, 0.5);
+            band.RenderTransform = new TransformGroup { Children = { new RotateTransform(side == 0 ? -7 : 7), drift } };
+            _fx.Children.Add(band);
+
+            drift.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(-60, 60, TimeSpan.FromSeconds(2.8)));
+            var fade = Keys(2.8, side * 0.18, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.24, KeyTime.FromPercent(0.25)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.16, KeyTime.FromPercent(0.68)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(band);
+            band.BeginAnimation(OpacityProperty, fade);
+        }
+
+        for (var i = 0; i < 14; i++)
+        {
+            var size = 5 + _random.NextDouble() * 5;
+            var dot = new Ellipse
+            {
+                Width = size,
+                Height = size,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                Fill = FrozenRadialGlow(i % 2 == 0 ? Firefly : Ice, centerWhite: true, peakAlpha: 0xE6)
+            };
+            var x = 180 + _random.NextDouble() * (StageWidth - 360);
+            var y = 440 + _random.NextDouble() * (StageHeight - 480);
+            Canvas.SetLeft(dot, x - size / 2);
+            Canvas.SetTop(dot, y - size / 2);
+            var rise = new TranslateTransform();
+            dot.RenderTransform = rise;
+            _fx.Children.Add(dot);
+
+            var life = 2.4 + _random.NextDouble() * 1.4;
+            var delay = i * 0.085;
+            rise.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, -(220 + _random.NextDouble() * 240), TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay), EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
+            rise.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(0, (_random.NextDouble() - 0.5) * 90, TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.76, KeyTime.FromPercent(0.2)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(dot);
+            dot.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    /// <summary>アルカテイル：8 片洁白晴空羽斜掠 + 3 只淡蓝七影蝶翩跹飞过。</summary>
+    private void AlkaWings()
+    {
+        const double angleDeg = 22;
+        var rad = angleDeg * Math.PI / 180;
+        var cos = Math.Cos(rad);
+        var sin = Math.Sin(rad);
+        const double distance = 2200;
+
+        for (var i = 0; i < 8; i++)
+        {
+            var depth = 0.78 + _random.NextDouble() * 0.55;
+            var w = 20 * depth;
+            var feather = new Image
+            {
+                Width = w,
+                Height = w * 1.78,
+                Source = WhiteSkyFeather,
+                Opacity = 0,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(feather, -160 - _random.NextDouble() * 340);
+            Canvas.SetTop(feather, 60 + _random.NextDouble() * 440);
+
+            var move = new TranslateTransform();
+            var spin = new RotateTransform(angleDeg + 78 + (_random.NextDouble() - 0.5) * 28);
+            var scale = new ScaleTransform(1, 1);
+            feather.RenderTransformOrigin = new Point(0.5, 0.5);
+            feather.RenderTransform = new TransformGroup { Children = { scale, spin, move } };
+            _fx.Children.Add(feather);
+
+            var life = 2.6 + _random.NextDouble() * 0.9;
+            var delay = i * 0.09;
+            move.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(0, cos * distance, TimeSpan.FromSeconds(life)) { BeginTime = TimeSpan.FromSeconds(delay) });
+            move.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, sin * distance * 0.55, TimeSpan.FromSeconds(life)) { BeginTime = TimeSpan.FromSeconds(delay) });
+            spin.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(spin.Angle, spin.Angle + (_random.NextDouble() > 0.5 ? 90 : -90), TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(1, 0.35, TimeSpan.FromSeconds(0.24))
+                {
+                    BeginTime = TimeSpan.FromSeconds(delay),
+                    AutoReverse = true,
+                    RepeatBehavior = new RepeatBehavior(TimeSpan.FromSeconds(life))
+                });
+
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.88, KeyTime.FromPercent(0.14)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.76, KeyTime.FromPercent(0.72)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(feather);
+            feather.BeginAnimation(OpacityProperty, fade);
+        }
+
+        LaunchSevenShadowButterflies(3, Mist, Ice, 4.4);
+    }
+
+    /// <summary>アルカテイル：上侧左右错峰绽放 3 朵夏日祭典细丝放射状轻盈花火。</summary>
+    private void AlkaFireworks()
+    {
+        var spots = new Point[] { new(290, 170), new(StageWidth - 300, 190), new(StageWidth * 0.62, 130) };
+        var palette = new[] { Firefly, Ice, Coral };
+
+        for (var b = 0; b < spots.Length; b++)
+        {
+            var center = spots[b];
+            var tint = palette[b];
+            var baseDelay = b * 0.28;
+            for (var i = 0; i < 16; i++)
+            {
+                var angle = Math.PI * 2 * i / 16 + (_random.NextDouble() - 0.5) * 0.14;
+                var len = 24 + _random.NextDouble() * 14;
+                var streak = new Line
+                {
+                    X1 = 0,
+                    Y1 = 0,
+                    X2 = Math.Cos(angle) * len,
+                    Y2 = Math.Sin(angle) * len,
+                    Stroke = FrozenLinearGradient(Color.FromArgb(0x00, tint.R, tint.G, tint.B), Colors.White, 1),
+                    StrokeThickness = 1.6,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    Opacity = 0,
+                    IsHitTestVisible = false
+                };
+                Canvas.SetLeft(streak, center.X);
+                Canvas.SetTop(streak, center.Y);
+                var move = new TranslateTransform();
+                streak.RenderTransform = move;
+                _fx.Children.Add(streak);
+
+                var dist = 70 + _random.NextDouble() * 55;
+                const double life = 1.15;
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                move.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(0, Math.Cos(angle) * dist, TimeSpan.FromSeconds(life))
+                    { BeginTime = TimeSpan.FromSeconds(baseDelay), EasingFunction = ease });
+                move.BeginAnimation(TranslateTransform.YProperty,
+                    new DoubleAnimation(0, Math.Sin(angle) * dist + 28, TimeSpan.FromSeconds(life))
+                    { BeginTime = TimeSpan.FromSeconds(baseDelay), EasingFunction = ease });
+
+                var fade = Keys(life, baseDelay, f =>
+                {
+                    f.KeyFrames.Add(new LinearDoubleKeyFrame(0.88, KeyTime.FromPercent(0.16)));
+                    f.KeyFrames.Add(new LinearDoubleKeyFrame(0.62, KeyTime.FromPercent(0.62)));
+                    f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+                });
+                fade.Completed += (_, _) => _fx.Children.Remove(streak);
+                streak.BeginAnimation(OpacityProperty, fade);
+            }
+        }
+    }
+
+    /// <summary>アルカテイル：一架白色纸飞机沿优雅弧线滑翔掠过，身后飘落金白回忆光尘。</summary>
+    private void AlkaPaperPlane()
+    {
+        var plane = new Canvas { Width = 58, Height = 36, Opacity = 0, IsHitTestVisible = false };
+        var wingFill = FrozenBrush(Color.FromArgb(0xEB, 0xFF, 0xFF, 0xFF));
+        var foldFill = FrozenBrush(Color.FromArgb(0xC8, 0xBA, 0xE6, 0xFD));
+        var stroke = FrozenBrush(Color.FromArgb(0xD8, Ice.R, Ice.G, Ice.B));
+
+        plane.Children.Add(new Path
+        {
+            Data = FreezeGeometry("M 2,16 L 56,14 L 18,32 Z"),
+            Fill = wingFill,
+            Stroke = stroke,
+            StrokeThickness = 0.9,
+            IsHitTestVisible = false
+        });
+        plane.Children.Add(new Path
+        {
+            Data = FreezeGeometry("M 18,32 L 56,14 L 22,22 Z"),
+            Fill = foldFill,
+            Stroke = stroke,
+            StrokeThickness = 0.8,
+            IsHitTestVisible = false
+        });
+        plane.Children.Add(new Path
+        {
+            Data = FreezeGeometry("M 6,6 L 56,14 L 22,22 Z"),
+            Fill = wingFill,
+            Stroke = stroke,
+            StrokeThickness = 0.9,
+            IsHitTestVisible = false
+        });
+
+        Canvas.SetLeft(plane, -120);
+        Canvas.SetTop(plane, 220);
+        var move = new TranslateTransform();
+        var tilt = new RotateTransform(-10, 29, 18);
+        plane.RenderTransform = new TransformGroup { Children = { tilt, move } };
+        _fx.Children.Add(plane);
+
+        const double life = 3.2;
+        move.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(0, StageWidth + 240, TimeSpan.FromSeconds(life))
+            { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } });
+        move.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimationUsingKeyFrames
+            {
+                Duration = TimeSpan.FromSeconds(life),
+                KeyFrames =
+                {
+                    new LinearDoubleKeyFrame(-70, KeyTime.FromPercent(0.45)),
+                    new LinearDoubleKeyFrame(-160, KeyTime.FromPercent(1))
+                }
+            });
+        var fade = Keys(life, 0, f =>
+        {
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0.92, KeyTime.FromPercent(0.1)));
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0.86, KeyTime.FromPercent(0.82)));
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+        });
+        fade.Completed += (_, _) => _fx.Children.Remove(plane);
+        plane.BeginAnimation(OpacityProperty, fade);
+
+        for (var i = 0; i < 10; i++)
+        {
+            var size = 5 + _random.NextDouble() * 5;
+            var dot = new Ellipse
+            {
+                Width = size,
+                Height = size,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                Fill = FrozenRadialGlow(i % 2 == 0 ? Firefly : Mist, centerWhite: true, peakAlpha: 0xE6)
+            };
+            var x = 140 + i * 135;
+            var y = 190 - i * 11 + (_random.NextDouble() - 0.5) * 32;
+            Canvas.SetLeft(dot, x);
+            Canvas.SetTop(dot, y);
+            _fx.Children.Add(dot);
+
+            var delay = 0.25 + i * 0.24;
+            var dFade = Keys(1.6, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.75, KeyTime.FromPercent(0.2)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            dFade.Completed += (_, _) => _fx.Children.Remove(dot);
+            dot.BeginAnimation(OpacityProperty, dFade);
+        }
+    }
+
+    /// <summary>アスタロア：6 只蓝紫虹彩发光七影蝶斜向飞向苍穹。</summary>
+    private void AsterBlueButterflies()
+    {
+        LaunchSevenShadowButterflies(6, Color.FromRgb(0xC4, 0xB5, 0xFD), Color.FromRgb(0x3B, 0x82, 0xF6), 5.0);
+    }
+
+    /// <summary>アスタロア：底部 3 层低透明蔚蓝海面波光横纹荡漾 + 16 颗海面星光波点闪烁。</summary>
+    private void AsterSeaShimmer()
+    {
+        var seaColors = new[]
+        {
+            Color.FromRgb(0x38, 0xBD, 0xF8),
+            Color.FromRgb(0x3B, 0x82, 0xF6),
+            Color.FromRgb(0x7D, 0xD3, 0xFC)
+        };
+        for (var i = 0; i < 3; i++)
+        {
+            var band = new Rectangle
+            {
+                Width = StageWidth * 0.86,
+                Height = 16 + i * 8,
+                RadiusX = 12,
+                RadiusY = 12,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                Fill = Freeze(new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.5),
+                    EndPoint = new Point(1, 0.5),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x00, seaColors[i].R, seaColors[i].G, seaColors[i].B), 0),
+                        new GradientStop(Color.FromArgb(0xB8, seaColors[i].R, seaColors[i].G, seaColors[i].B), 0.5),
+                        new GradientStop(Color.FromArgb(0x00, seaColors[i].R, seaColors[i].G, seaColors[i].B), 1)
+                    }
+                })
+            };
+            Canvas.SetLeft(band, StageWidth * 0.07);
+            Canvas.SetTop(band, StageHeight - 135 + i * 32);
+            var drift = new TranslateTransform();
+            band.RenderTransform = drift;
+            _fx.Children.Add(band);
+
+            var delay = i * 0.22;
+            drift.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(i % 2 == 0 ? -45 : 45, i % 2 == 0 ? 45 : -45, TimeSpan.FromSeconds(3.2))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+            var fade = Keys(3.2, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.15, KeyTime.FromPercent(0.28)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.11, KeyTime.FromPercent(0.72)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(band);
+            band.BeginAnimation(OpacityProperty, fade);
+        }
+
+        for (var i = 0; i < 16; i++)
+        {
+            var size = 5 + _random.NextDouble() * 6;
+            var star = BuildSparkleStar(size, i % 2 == 0 ? Ice : Mist, isEye: false);
+            star.Opacity = 0;
+            Canvas.SetLeft(star, 140 + _random.NextDouble() * (StageWidth - 280));
+            Canvas.SetTop(star, StageHeight - 160 + _random.NextDouble() * 120);
+            _fx.Children.Add(star);
+
+            var delay = i * 0.1;
+            var fade = Keys(1.6, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.84, KeyTime.FromPercent(0.22)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.25, KeyTime.FromPercent(0.54)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.74, KeyTime.FromPercent(0.74)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(star);
+            star.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    /// <summary>アスタロア：上下呼应的冰蓝/淡紫双色星海光弧 + 12 颗闪烁四角星芒。</summary>
+    private void AsterReflectionGlow()
+    {
+        var tints = new[] { Ice, Color.FromRgb(0xC4, 0xB5, 0xFD) };
+        for (var side = 0; side < 2; side++)
+        {
+            var tint = tints[side];
+            var band = new Rectangle
+            {
+                Width = 1080,
+                Height = 68,
+                RadiusX = 34,
+                RadiusY = 34,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                Fill = Freeze(new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.5),
+                    EndPoint = new Point(1, 0.5),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x00, tint.R, tint.G, tint.B), 0),
+                        new GradientStop(Color.FromArgb(0xA4, tint.R, tint.G, tint.B), 0.4),
+                        new GradientStop(Color.FromArgb(0xDC, 0xFF, 0xFF, 0xFF), 0.5),
+                        new GradientStop(Color.FromArgb(0xA4, tint.R, tint.G, tint.B), 0.6),
+                        new GradientStop(Color.FromArgb(0x00, tint.R, tint.G, tint.B), 1)
+                    }
+                })
+            };
+            Canvas.SetLeft(band, StageWidth / 2 - 540);
+            Canvas.SetTop(band, side == 0 ? 120 : 710);
+            _fx.Children.Add(band);
+
+            var fade = Keys(2.8, side * 0.16, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.22, KeyTime.FromPercent(0.26)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.14, KeyTime.FromPercent(0.68)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(band);
+            band.BeginAnimation(OpacityProperty, fade);
+        }
+
+        for (var i = 0; i < 12; i++)
+        {
+            var size = 8 + _random.NextDouble() * 8;
+            var star = BuildSparkleStar(size, i % 2 == 0 ? Ice : Color.FromRgb(0xC4, 0xB5, 0xFD), isEye: false);
+            star.Opacity = 0;
+            Canvas.SetLeft(star, 140 + _random.NextDouble() * (StageWidth - 280));
+            Canvas.SetTop(star, 70 + _random.NextDouble() * (StageHeight - 160));
+            _fx.Children.Add(star);
+
+            var delay = i * 0.08;
+            var fade = Keys(2.2, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.86, KeyTime.FromPercent(0.2)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.32, KeyTime.FromPercent(0.6)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(star);
+            star.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    /// <summary>Summer Pockets 共用七影蝶飞行群：双翅真实扇动 + 弧线穿屏。</summary>
+    private void LaunchSevenShadowButterflies(int count, Color outerTint, Color innerTint, double maxDuration)
+    {
+        var start = Now;
+        var list = new List<(Canvas Body, ScaleTransform L, ScaleTransform R, RotateTransform Tilt, TranslateTransform Move,
+            double Delay, double Duration, double BaseY, double Amp, double Freq, double Phase, double FlapFreq)>();
+
+        var wingBrush = FrozenLinearGradient(Color.FromArgb(0xE8, outerTint.R, outerTint.G, outerTint.B),
+            Color.FromArgb(0xC8, innerTint.R, innerTint.G, innerTint.B), 1);
+        var wingStroke = FrozenBrush(Color.FromArgb(0xD4, 0xFF, 0xFF, 0xFF));
+
+        for (var i = 0; i < count; i++)
+        {
+            var body = new Canvas { Width = 48, Height = 48, Opacity = 0, IsHitTestVisible = false };
+            var ls = new ScaleTransform(1, 1, 24, 24);
+            var rs = new ScaleTransform(1, 1, 24, 24);
+
+            body.Children.Add(new Path { Data = ButterflyLeftWing, Fill = wingBrush, Stroke = wingStroke, StrokeThickness = 0.8, RenderTransform = ls });
+            body.Children.Add(new Path { Data = ButterflyRightWing, Fill = wingBrush, Stroke = wingStroke, StrokeThickness = 0.8, RenderTransform = rs });
+            body.Children.Add(new Line
+            {
+                X1 = 24, Y1 = 15, X2 = 24, Y2 = 34,
+                Stroke = WhiteSolid, StrokeThickness = 1.5,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+            });
+
+            var s = 0.68 + _random.NextDouble() * 0.42;
+            var tilt = new RotateTransform(0, 24, 24);
+            var move = new TranslateTransform(-100, 0);
+            body.RenderTransform = new TransformGroup { Children = { new ScaleTransform(s, s, 24, 24), tilt, move } };
+            _fx.Children.Add(body);
+
+            list.Add((body, ls, rs, tilt, move,
+                i * 0.22,
+                maxDuration - 0.8 + _random.NextDouble() * 0.8,
+                180 + _random.NextDouble() * (StageHeight - 340),
+                32 + _random.NextDouble() * 38,
+                1.8 + _random.NextDouble() * 1.1,
+                _random.NextDouble() * Math.PI * 2,
+                10 + _random.NextDouble() * 4));
+        }
+
+        _tickers.Add(new Ticker
+        {
+            Until = start + maxDuration + 1.5,
+            Step = (now, _) =>
+            {
+                foreach (var b in list)
+                {
+                    var t = now - start - b.Delay;
+                    if (t < 0 || t > b.Duration)
+                    {
+                        b.Body.Opacity = 0;
+                        continue;
+                    }
+                    var p = t / b.Duration;
+                    var x = -90 + (StageWidth + 180) * p;
+                    var y = b.BaseY - p * 120 + Math.Sin(t * b.Freq + b.Phase) * b.Amp;
+                    var dy = -120 / b.Duration + Math.Cos(t * b.Freq + b.Phase) * b.Amp * b.Freq;
+                    var flap = 0.16 + 0.84 * Math.Abs(Math.Cos(t * b.FlapFreq + b.Phase));
+                    b.L.ScaleX = flap;
+                    b.R.ScaleX = flap;
+                    b.Tilt.Angle = 60 + Math.Clamp(dy * 0.08, -22, 22);
+                    b.Move.X = x - 24;
+                    b.Move.Y = y - 24;
+                    b.Body.Opacity = 0.88 * Math.Sin(p * Math.PI);
+                }
+            },
+            Done = () =>
+            {
+                foreach (var b in list) _fx.Children.Remove(b.Body);
+            }
+        });
+    }
+
+    /// <summary>恋ひ恋う縁：14 片绯红与樱粉花瓣随风斜掠 + 4 只朱红金边和风蝴蝶翩跹飞舞。</summary>
+    private void SenrenPetalsAndButterflies()
+    {
+        for (var i = 0; i < 14; i++)
+        {
+            var size = 12 + _random.NextDouble() * 9;
+            var tint = i % 3 == 0 ? SakuraPale : (i % 2 == 0 ? Crimson : Rose);
+            var petal = new Path
+            {
+                Width = size,
+                Height = size * 1.28,
+                Data = PetalGeometry,
+                Stretch = Stretch.Fill,
+                Fill = FrozenLinearGradient(SakuraPale, tint, 0.92),
+                Opacity = 0,
+                IsHitTestVisible = false
+            };
+
+            Canvas.SetLeft(petal, StageWidth + 40 + _random.NextDouble() * 140);
+            Canvas.SetTop(petal, -40 + _random.NextDouble() * (StageHeight * 0.65));
+            var move = new TranslateTransform();
+            var spin = new RotateTransform(_random.NextDouble() * 360, size / 2, size * 0.64);
+            petal.RenderTransform = new TransformGroup { Children = { spin, move } };
+            _fx.Children.Add(petal);
+
+            var delay = i * 0.075;
+            var life = 2.6 + _random.NextDouble() * 1.1;
+            move.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(0, -(StageWidth + 280), TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay), EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
+            move.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, 220 + _random.NextDouble() * 240, TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+            spin.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(spin.Angle, spin.Angle + 280, TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.84, KeyTime.FromPercent(0.14)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.72, KeyTime.FromPercent(0.72)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(petal);
+            petal.BeginAnimation(OpacityProperty, fade);
+        }
+
+        LaunchSevenShadowButterflies(4, Crimson, Gold, 4.6);
+    }
+
+    /// <summary>恋ひ恋う縁：太刀弯月斩光弧斜掠舞台 + 沿刀痕散开绯红花瓣与神乐金粉。</summary>
+    private void SenrenBladeSlash()
+    {
+        var slash = new Path
+        {
+            Width = 1040,
+            Height = 22,
+            Data = SlashGeometry,
+            Stretch = Stretch.Fill,
+            Opacity = 0,
+            IsHitTestVisible = false,
+            Fill = FrozenLinearGradient(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Gold, 1, horizontal: true)
+        };
+        Canvas.SetLeft(slash, StageWidth / 2 - 520);
+        Canvas.SetTop(slash, StageHeight / 2 - 11);
+        var scale = new ScaleTransform(0.12, 1, 520, 11);
+        var rot = new RotateTransform(-24, 520, 11);
+        slash.RenderTransform = new TransformGroup { Children = { scale, rot } };
+        _fx.Children.Add(slash);
+
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(0.12, 1.45, TimeSpan.FromSeconds(0.36))
+            { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        var sFade = Keys(0.58, 0, f =>
+        {
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0.88, KeyTime.FromPercent(0.18)));
+            f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+        });
+        sFade.Completed += (_, _) => _fx.Children.Remove(slash);
+        slash.BeginAnimation(OpacityProperty, sFade);
+
+        for (var i = 0; i < 14; i++)
+        {
+            var isGold = i % 2 == 0;
+            var size = isGold ? 6 + _random.NextDouble() * 6 : 11 + _random.NextDouble() * 7;
+            FrameworkElement node = isGold
+                ? new Ellipse
+                {
+                    Width = size,
+                    Height = size,
+                    Opacity = 0,
+                    IsHitTestVisible = false,
+                    Fill = FrozenRadialGlow(Gold, centerWhite: true, peakAlpha: 0xEE)
+                }
+                : new Path
+                {
+                    Width = size,
+                    Height = size * 1.28,
+                    Data = PetalGeometry,
+                    Stretch = Stretch.Fill,
+                    Fill = FrozenLinearGradient(SakuraPale, Crimson, 0.92),
+                    Opacity = 0,
+                    IsHitTestVisible = false
+                };
+
+            var t = (i / 13.0) - 0.5;
+            var x = StageWidth / 2 + t * 880;
+            var y = StageHeight / 2 - t * 390;
+            Canvas.SetLeft(node, x);
+            Canvas.SetTop(node, y);
+            var move = new TranslateTransform();
+            node.RenderTransform = move;
+            _fx.Children.Add(node);
+
+            var delay = 0.08 + i * 0.025;
+            var life = 1.6 + _random.NextDouble() * 0.7;
+            move.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(0, (_random.NextDouble() - 0.5) * 140, TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay), EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
+            move.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, (_random.NextDouble() - 0.5) * 140 + 40, TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay) });
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.86, KeyTime.FromPercent(0.18)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(node);
+            node.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    /// <summary>恋ひ恋う縁：上下边缘优雅蜿蜒的朱红结缘丝线 + 暖金上升微尘。</summary>
+    private void SenrenEnishiThread()
+    {
+        for (var side = 0; side < 2; side++)
+        {
+            var y = side == 0 ? 115 : 735;
+            var curve = new PathGeometry();
+            var fig = new PathFigure { StartPoint = new Point(0, 40), IsClosed = false };
+            fig.Segments.Add(new BezierSegment(
+                new Point(StageWidth * 0.28, side == 0 ? 95 : -15),
+                new Point(StageWidth * 0.68, side == 0 ? -10 : 95),
+                new Point(StageWidth, 40),
+                true));
+            curve.Figures.Add(fig);
+            curve.Freeze();
+
+            var thread = new Path
+            {
+                Width = StageWidth,
+                Height = 90,
+                Data = curve,
+                Stroke = Freeze(new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.5),
+                    EndPoint = new Point(1, 0.5),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x00, Crimson.R, Crimson.G, Crimson.B), 0),
+                        new GradientStop(Color.FromArgb(0xD8, Crimson.R, Crimson.G, Crimson.B), 0.3),
+                        new GradientStop(Color.FromArgb(0xF0, 0xFF, 0x9E, 0xB5), 0.5),
+                        new GradientStop(Color.FromArgb(0xD8, Crimson.R, Crimson.G, Crimson.B), 0.7),
+                        new GradientStop(Color.FromArgb(0x00, Crimson.R, Crimson.G, Crimson.B), 1)
+                    }
+                }),
+                StrokeThickness = 1.6,
+                Opacity = 0,
+                IsHitTestVisible = false
+            };
+            Canvas.SetTop(thread, y);
+            _fx.Children.Add(thread);
+
+            var fade = Keys(3.2, side * 0.16, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.58, KeyTime.FromPercent(0.24)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.46, KeyTime.FromPercent(0.68)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(thread);
+            thread.BeginAnimation(OpacityProperty, fade);
+        }
+
+        for (var i = 0; i < 10; i++)
+        {
+            var size = 5 + _random.NextDouble() * 5;
+            var dot = new Ellipse
+            {
+                Width = size,
+                Height = size,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                Fill = FrozenRadialGlow(i % 2 == 0 ? Gold : Rose, centerWhite: true, peakAlpha: 0xE2)
+            };
+            Canvas.SetLeft(dot, 200 + _random.NextDouble() * (StageWidth - 400));
+            Canvas.SetTop(dot, 480 + _random.NextDouble() * 320);
+            var rise = new TranslateTransform();
+            dot.RenderTransform = rise;
+            _fx.Children.Add(dot);
+
+            var life = 2.4 + _random.NextDouble() * 1.2;
+            var delay = i * 0.1;
+            rise.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, -(200 + _random.NextDouble() * 200), TimeSpan.FromSeconds(life))
+                { BeginTime = TimeSpan.FromSeconds(delay), EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
+            var fade = Keys(life, delay, f =>
+            {
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0.75, KeyTime.FromPercent(0.22)));
+                f.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            });
+            fade.Completed += (_, _) => _fx.Children.Remove(dot);
+            dot.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
     // ---------------------------------------------------------------- 通用绘制与动画工具
 
     private double Now => _clock.Elapsed.TotalSeconds;
@@ -2227,6 +4188,11 @@ internal sealed class SongEmblemEffects : Canvas
         {
             _nextArcAt = now + 1.8 + _random.NextDouble() * 2.4;
             LaunchEdgeArc();
+        }
+        else if (_song == Song.Yakeochinai && now >= _freezeUntil && now >= _nextArcAt)
+        {
+            _nextArcAt = now + 5.5 + _random.NextDouble() * 3.0;
+            LaunchCharlotteMeteor(0);
         }
     }
 
@@ -2363,6 +4329,85 @@ internal sealed class SongEmblemEffects : Canvas
         return canvas;
     }
 
+    /// <summary>真·羽毛（36×64）：非对称羽片分叉缺口、渐变羽身、微弯羽轴与顺曲率细羽枝。</summary>
+    private static ImageSource BuildFeatherImage(Color midTone, Color rim, byte rimAlpha, bool light = false)
+    {
+        var group = new DrawingGroup();
+        using (var dc = group.Open())
+        {
+            // 非对称鸟羽外轮廓：左窄右宽，带两处真实羽片分叉缺口，底部收进细羽根
+            var vane = Geometry.Parse(
+                "M 16.5,2.5 " +
+                "C 22.0,6.0 27.5,14.5 27.8,24.5 L 24.4,26.2 L 27.4,28.8 " +
+                "C 26.8,36.5 25.0,42.0 23.0,45.8 L 20.6,46.4 L 22.1,48.6 " +
+                "C 20.8,51.2 19.6,53.2 18.6,54.2 " +
+                "L 16.2,54.0 " +
+                "C 14.2,50.5 11.8,45.0 10.6,38.0 L 12.6,36.2 L 10.0,34.5 " +
+                "C 9.4,23.0 11.4,11.0 16.5,2.5 Z");
+            vane.Freeze();
+
+            var bodyBrush = Freeze(new LinearGradientBrush
+            {
+                StartPoint = new Point(0.18, 0.05),
+                EndPoint = new Point(0.88, 0.92),
+                GradientStops = light
+                    ? new GradientStopCollection
+                    {
+                        new(Color.FromRgb(0xFF, 0xFF, 0xFF), 0),
+                        new(midTone, 0.56),
+                        new(Color.FromRgb(0xBA, 0xE6, 0xFD), 1)
+                    }
+                    : new GradientStopCollection
+                    {
+                        new(Color.FromRgb(0x0B, 0x0B, 0x14), 0),
+                        new(midTone, 0.48),
+                        new(Color.FromRgb(0x12, 0x12, 0x1E), 1)
+                    }
+            });
+            dc.DrawGeometry(bodyBrush,
+                new Pen(FrozenBrush(Color.FromArgb(rimAlpha, rim.R, rim.G, rim.B)), 0.85), vane);
+
+            // 顺曲率弧弯的细羽枝，左右非对称错开
+            var barbs = Geometry.Parse(
+                "M 16.6,9 Q 21.5,11.5 24.4,15.5 M 16.7,15 Q 22.8,18.0 26.2,22.2 " +
+                "M 16.9,22 Q 22.4,25.5 25.6,30.0 M 17.2,29 Q 22.2,32.5 25.2,37.0 " +
+                "M 17.5,36 Q 21.4,39.5 23.4,43.5 M 17.7,43 Q 20.2,46.0 21.4,49.0 " +
+                "M 16.6,10 Q 13.0,12.5 11.5,16.5 M 16.7,17 Q 12.6,19.5 10.7,23.8 " +
+                "M 16.9,24 Q 12.8,26.8 10.4,31.0 M 17.2,32 Q 13.4,34.5 11.4,38.5 " +
+                "M 17.5,40 Q 14.8,42.5 13.6,46.2");
+            barbs.Freeze();
+            dc.DrawGeometry(null,
+                new Pen(FrozenBrush(Color.FromArgb((byte)(rimAlpha * 0.42), rim.R, rim.G, rim.B)), 0.55), barbs);
+
+            // 底部几根微散羽根绒丝
+            var fluff = Geometry.Parse("M 17.4,54 Q 14.5,56.5 12.6,55.5 M 18.0,55 Q 20.8,57.5 22.2,56.2");
+            fluff.Freeze();
+            dc.DrawGeometry(null,
+                new Pen(FrozenBrush(Color.FromArgb((byte)(rimAlpha * 0.5), rim.R, rim.G, rim.B)), 0.55), fluff);
+
+            // 微弯羽轴：从羽尖延伸至 62 处羽根
+            var shaft = Geometry.Parse("M 16.5,4.0 Q 16.8,28.0 18.8,62.0");
+            shaft.Freeze();
+            var shaftBrush = Freeze(new LinearGradientBrush
+            {
+                StartPoint = new Point(0.5, 0),
+                EndPoint = new Point(0.5, 1),
+                GradientStops =
+                {
+                    new GradientStop(Color.FromArgb((byte)(rimAlpha * 0.65), rim.R, rim.G, rim.B), 0),
+                    new GradientStop(Color.FromArgb((byte)(rimAlpha * 0.92), 0xFF, 0xFF, 0xFF), 0.58),
+                    new GradientStop(Color.FromArgb((byte)(rimAlpha * 0.45), rim.R, rim.G, rim.B), 1)
+                }
+            });
+            dc.DrawGeometry(null, new Pen(shaftBrush, 0.9), shaft);
+        }
+
+        group.Freeze();
+        var image = new DrawingImage(group);
+        image.Freeze();
+        return image;
+    }
+
     private static ImageSource BuildWhiteBlossomImage()
     {
         var group = new DrawingGroup();
@@ -2428,6 +4473,12 @@ internal sealed class SongEmblemEffects : Canvas
         };
         fill(anim);
         return anim;
+    }
+
+    private static T Freeze<T>(T obj) where T : Freezable
+    {
+        obj.Freeze();
+        return obj;
     }
 
     private static Geometry FreezeGeometry(string pathData)

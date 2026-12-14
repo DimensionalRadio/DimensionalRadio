@@ -161,6 +161,21 @@ public sealed class RadioSettings
     /// <summary>桌面歌词按背景亮度自动换深浅字色。</summary>
     public bool DesktopLyricsAutoInverse { get; set; } = true;
 
+    /// <summary>在任务栏空白处常驻显示迷你播放控制条。</summary>
+    public bool TaskbarControllerEnabled { get; set; } = false;
+
+    /// <summary>任务栏控制器优先显示当前实时歌词。</summary>
+    public bool TaskbarControllerShowLyrics { get; set; } = true;
+
+    /// <summary>任务栏控制器停靠基准（自动避让、靠右贴托盘或靠左）。</summary>
+    public TaskbarControllerPosition TaskbarControllerPosition { get; set; } = TaskbarControllerPosition.Auto;
+
+    /// <summary>任务栏控制器相对基准位置的水平拖动偏移（DIP）。</summary>
+    public double TaskbarControllerOffsetX { get; set; } = 0;
+
+    /// <summary>锁定任务栏控制器位置，禁止拖动。</summary>
+    public bool TaskbarControllerLocked { get; set; } = false;
+
     /// <summary>是否把演出铺到桌面。</summary>
     public bool ShowEnabled { get; set; } = false;
 
@@ -175,6 +190,12 @@ public sealed class RadioSettings
 
     /// <summary>演出里显示歌词。</summary>
     public bool ShowLyrics { get; set; } = true;
+
+    /// <summary>演出里显示歌词译文。</summary>
+    public bool ShowLyricsTranslation { get; set; } = true;
+
+    /// <summary>演出里显示歌词罗马音。</summary>
+    public bool ShowLyricsRomanization { get; set; } = true;
 
     /// <summary>演出里显示进度条。</summary>
     public bool ShowProgress { get; set; } = true;
@@ -327,6 +348,9 @@ public sealed class RadioSettings
     /// </summary>
     public bool CoverDebugToast { get; set; }
 
+    /// <summary>GPU 持续异常占用检测保护开关，默认开启。</summary>
+    public bool GpuOverloadGuardEnabled { get; set; } = true;
+
     /// <summary>
     /// 插件设置项的值，键是「插件id.设置项key」。
     /// 插件只认自己的键，主程序不解释里面的内容。
@@ -407,4 +431,12 @@ public enum WallpaperScaleMode
     Fit,
     Stretch,
     Center
+}
+
+/// <summary>任务栏控制器停靠位置。数值按存盘用，只能追加不能重排。</summary>
+public enum TaskbarControllerPosition
+{
+    Right,
+    Left,
+    Auto
 }

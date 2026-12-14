@@ -39,6 +39,7 @@ public sealed class AudioSpectrumService : IDisposable
     private WasapiRecorder? _capture;
     private bool _starting;
     private bool _disposed;
+    private long _retryNotBeforeTick;
     private volatile int _channels = 2;
 
     private float[] _ring = [];
@@ -159,6 +160,7 @@ public sealed class AudioSpectrumService : IDisposable
         lock (_gate)
         {
             if (_disposed || _starting || _capture is not null) return;
+            if (Environment.TickCount64 < _retryNotBeforeTick) return;
             _starting = true;
         }
 
@@ -174,6 +176,8 @@ public sealed class AudioSpectrumService : IDisposable
                 {
                     if (_disposed || _capture is not null)
                     {
+                        capture.DataAvailable -= OnDataAvailable;
+                        capture.RecordingStopped -= OnRecordingStopped;
                         capture.Dispose();
                         return;
                     }
@@ -187,6 +191,7 @@ public sealed class AudioSpectrumService : IDisposable
             }
             catch (Exception exception)
             {
+                lock (_gate) _retryNotBeforeTick = Environment.TickCount64 + 1000;
                 RadioLog.Warn("共享音频频谱采集启动失败", exception);
             }
             finally
@@ -224,6 +229,8 @@ public sealed class AudioSpectrumService : IDisposable
 
         try
         {
+            capture.DataAvailable -= OnDataAvailable;
+            capture.RecordingStopped -= OnRecordingStopped;
             capture.StopRecording();
             capture.Dispose();
         }
@@ -262,7 +269,37 @@ public sealed class AudioSpectrumService : IDisposable
     private void OnRecordingStopped(object? sender, StoppedEventArgs args)
     {
         if (args.Exception is not null)
-            RadioLog.Warn("共享音频频谱采集异常停止", args.Exception);
+            RadioLog.Warn("共享音频频谱采集异常停止，将在下次读取时重连", args.Exception);
+
+        WasapiRecorder? stopped = null;
+        lock (_gate)
+        {
+            if (sender is WasapiRecorder capture && ReferenceEquals(_capture, capture))
+            {
+                _capture = null;
+                ClearSamples();
+                stopped = capture;
+                if (args.Exception is not null)
+                    _retryNotBeforeTick = Environment.TickCount64 + 1000;
+            }
+        }
+
+        if (stopped is null) return;
+
+        // 避免在采集回调线程内同步 Dispose 引发死锁
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                stopped.DataAvailable -= OnDataAvailable;
+                stopped.RecordingStopped -= OnRecordingStopped;
+                stopped.Dispose();
+            }
+            catch
+            {
+                // 忽略已停止设备的清理异常
+            }
+        });
     }
 
     private void AdvanceReference(double peakMagnitude, long now)

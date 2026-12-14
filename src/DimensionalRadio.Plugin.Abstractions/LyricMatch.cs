@@ -53,10 +53,28 @@ public static partial class LyricMatch
     /// 网易云曲名「いけないボーダーライン」不带译名，播放器标题带「(禁绝边境线)」，
     /// 不剥的话相似度被译名拖到门槛下。括号里是版本词（Live/伴奏这类）就不剥 —— 版本信息还要留着分辨同名曲。
     /// </summary>
-    public static string Normalize(string? value) =>
-        string.IsNullOrWhiteSpace(value)
-            ? string.Empty
-            : StripTranslationSuffix(value).Normalize(NormalizationForm.FormKC).ToLowerInvariant().Trim();
+    public static string Normalize(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+
+        var lowered = StripTranslationBrackets(value).Normalize(NormalizationForm.FormKC).ToLowerInvariant().Trim();
+
+        // TV Version / TV size / TV edit 是同一种剪短版标记，各平台写法不一，归一成一种再比相似度
+        return ShortVersionUnify().Replace(lowered, "tv size");
+    }
+
+    /// <summary>
+    /// 剥掉标题里所有带汉字的译名括号，不管在中间还是末尾；
+    /// 开头括号（艺名自带括号）和版本括号（Live / TV Version 这类）保留。
+    /// 「光るなら (若能绽放光芒) (TV Version)」夹在中间的译名也要剥，否则和站内原名对不上。
+    /// </summary>
+    public static string StripTranslationBrackets(string value)
+    {
+        var result = TranslationBracket().Replace(value, match =>
+            match.Index == 0 || VersionWord().IsMatch(match.Value) ? match.Value : string.Empty).Trim();
+
+        return result.Length > 0 ? result : value.Trim();
+    }
 
     /// <summary>剥掉标题尾部的译名括号；括号里是版本词就原样返回。</summary>
     public static string StripTranslationSuffix(string value)
@@ -329,6 +347,15 @@ public static partial class LyricMatch
     /// <summary>标题尾部的括号，里面带汉字才可能是译名。</summary>
     [GeneratedRegex(@"\s*[（(][^（）()]*[\p{IsCJKUnifiedIdeographs}][^（）()]*[）)]\s*$")]
     private static partial Regex TranslationSuffix();
+
+    /// <summary>标题里任意位置的括号，里面带汉字才可能是译名。</summary>
+    [GeneratedRegex(@"\s*[（(][^（）()]*[\p{IsCJKUnifiedIdeographs}][^（）()]*[）)]")]
+    private static partial Regex TranslationBracket();
+
+    /// <summary>剪短版标记的各种写法，归一时统一替换成 tv size。</summary>
+    [GeneratedRegex(@"(?<![a-z])tv[\s._-]*(?:size|ver(?:sion)?|edit)(?![a-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ShortVersionUnify();
 
     /// <summary>这些词说明括号里是版本信息，不是译名。</summary>
     [GeneratedRegex("现场|現場|伴奏|翻唱|混音|重制|重製|倍速|live|remix|cover|acoustic|instrumental",

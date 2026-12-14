@@ -256,21 +256,27 @@ internal static class LyricsSources
         CancellationToken token, int maxAttempts = 3)
     {
         var searcher = source.GetSearcher();
-        List<ISearchResult>? results = null;
+        List<ISearchResult>? all = null;
         var attempts = 0;
 
         foreach (var query in LyricCleaning.SearchQueries(request))
         {
             if (attempts++ >= maxAttempts) break;
 
-            results = await searcher.SearchForResults(query);
+            var results = await searcher.SearchForResults(query);
 
             token.ThrowIfCancellationRequested();
 
-            if (results is { Count: > 0 }) break;
+            if (results is not { Count: > 0 }) continue;
+
+            all ??= [];
+            all.AddRange(results);
+
+            // 有候选不代表有能用的：搜回来全是完整版或别的歌时，换下一个查询词再试，别在这儿停
+            if (LyricsMatcher.PickBest(request, all).Result is not null) break;
         }
 
-        return results;
+        return all;
     }
 
     private static string Query(LyricRequest request) =>

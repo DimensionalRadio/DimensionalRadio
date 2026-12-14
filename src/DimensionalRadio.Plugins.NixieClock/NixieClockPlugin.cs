@@ -8,6 +8,8 @@ public sealed class NixieClockPlugin : IDesktopPanelPlugin, ILockablePanelPlugin
 {
     private IPluginContext? _context;
     private NixieClockWindow? _window;
+    private bool _autoSummoned;
+    private string _dismissedSongKey = string.Empty;
 
     /// <summary>窗口注册表：当前摆上桌面的时钟窗。收起时就是空数组，宿主全体锁定指令只发给在桌上的。</summary>
     public IReadOnlyList<IManagedPanelWindow> ManagedWindows => _window is null ? [] : [_window];
@@ -54,27 +56,61 @@ public sealed class NixieClockPlugin : IDesktopPanelPlugin, ILockablePanelPlugin
 
     public void Initialize(IPluginContext context) => _context = context;
 
-    /// <summary>宿主在启动、重载、设置保存后调：按当前设置决定摆上桌面、收走还是重摆。</summary>
+    /// <summary>宿主在启动、重载、设置保存及播放状态变更后调：决定常驻开启、曲目临时拉起或收走。</summary>
     public void RefreshPanel()
     {
         var enabled = ReadBool("enabled");
-        if (enabled && _window is null)
+        var playback = _context?.GetPlayback();
+        var steinsSong = playback is { HasSession: true, IsPlaying: true }
+            ? NixieClockWindow.MatchSteinsSong(playback.Title)
+            : null;
+        var currentKey = steinsSong?.Key ?? string.Empty;
+
+        // 切歌或停播后解除对上一首的手动关闭屏蔽，下次再播同一首仍可自动拉起
+        if (!string.Equals(currentKey, _dismissedSongKey, StringComparison.Ordinal))
+            _dismissedSongKey = string.Empty;
+
+        var autoWanted = !enabled && steinsSong is not null &&
+            !string.Equals(currentKey, _dismissedSongKey, StringComparison.Ordinal);
+        var shouldShow = enabled || autoWanted;
+
+        if (shouldShow && _window is null)
         {
-            _window = new NixieClockWindow(ReadConfig, WriteSetting)
+            _autoSummoned = autoWanted;
+            _window = new NixieClockWindow(ReadConfig, WriteSetting, () => _context?.GetPlayback(), RequestExit)
             {
                 Title = Name
             };
             _window.Show();
         }
-        else if (!enabled && _window is not null)
+        else if (!shouldShow && _window is not null)
         {
             _window.Close();
             _window = null;
+            _autoSummoned = false;
         }
-        else if (enabled)
+        else if (shouldShow && _window is not null)
         {
-            _window?.ApplyConfig(ReadConfig());
+            _autoSummoned = autoWanted;
+            _window.ApplyConfig(ReadConfig());
         }
+    }
+
+    private void RequestExit()
+    {
+        if (_autoSummoned)
+        {
+            var playback = _context?.GetPlayback();
+            _dismissedSongKey = playback is { HasSession: true, IsPlaying: true }
+                ? NixieClockWindow.MatchSteinsSong(playback.Title)?.Key ?? string.Empty
+                : string.Empty;
+            _window?.Close();
+            _window = null;
+            _autoSummoned = false;
+            return;
+        }
+
+        WriteSetting("enabled", "false");
     }
 
     /// <summary>宿主卸载、重载前收尾：关窗口，计时器和动画随窗口 OnClosed 停。可能被调多次，这里天然幂等。</summary>
@@ -82,6 +118,8 @@ public sealed class NixieClockPlugin : IDesktopPanelPlugin, ILockablePanelPlugin
     {
         _window?.Close();
         _window = null;
+        _autoSummoned = false;
+        _dismissedSongKey = string.Empty;
         _context = null;
     }
 

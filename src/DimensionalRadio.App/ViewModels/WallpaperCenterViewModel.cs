@@ -108,6 +108,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
     private static readonly HttpClient Http = CreateClient();
     private static readonly HttpClient DownloadHttp = CreateDownloadClient();
+    private static readonly SemaphoreSlim ThumbnailGate = new(4, 4);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private sealed record DownloadedWallpaperRecord(string Path, string? Md5);
@@ -119,6 +120,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     private readonly PluginHost _plugins;
     private readonly QqShareClient _qq = new();
     private readonly List<WallpaperCard> _allWallpapers = [];
+    private readonly object _indexLock = new();
     private readonly Dictionary<string, DownloadedWallpaperRecord> _downloadIndex = LoadDownloadIndex();
     private CancellationTokenSource _localCts = new();
 
@@ -184,6 +186,13 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     [RelayCommand]
     private Task RefreshAsync() => IsLocalTab ? RefreshLocalAsync() : LoadOnlineAsync();
 
+    [RelayCommand]
+    private void OpenSubmit()
+    {
+        var win = new WallpaperSubmitWindow { Owner = Application.Current?.MainWindow };
+        win.ShowDialog();
+    }
+
     /// <summary>不在下载目录里的视频、图片，直接挑一个设成桌面。</summary>
     [RelayCommand]
     private async Task PickDefaultSceneAsync()
@@ -228,10 +237,21 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             var document = JsonSerializer.Deserialize<WallpaperFeedDocument>(json, JsonOptions);
             var items = document?.Items ?? [];
 
+            var activeDownloads = _allWallpapers
+                .Where(card => card.IsDownloading)
+                .ToDictionary(card => IndexKey(card.Entry), StringComparer.OrdinalIgnoreCase);
+
             _allWallpapers.Clear();
             foreach (var item in items)
             {
                 item.Tags ??= [];
+                var key = IndexKey(item);
+                if (!string.IsNullOrEmpty(key) && activeDownloads.TryGetValue(key, out var downloadingCard))
+                {
+                    _allWallpapers.Add(downloadingCard);
+                    continue;
+                }
+
                 _allWallpapers.Add(new WallpaperCard(item));
             }
 
@@ -288,6 +308,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         if (IsLocalLoading) return;
 
         _localCts.Cancel();
+        _localCts.Dispose();
         _localCts = new CancellationTokenSource();
         var token = _localCts.Token;
 
@@ -592,8 +613,11 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             var key = IndexKey(entry);
             if (!string.IsNullOrEmpty(key))
             {
-                _downloadIndex[key] = new DownloadedWallpaperRecord(path, NormalizeMd5(entry.Md5 ?? string.Empty));
-                SaveDownloadIndex();
+                lock (_indexLock)
+                {
+                    _downloadIndex[key] = new DownloadedWallpaperRecord(path, NormalizeMd5(entry.Md5 ?? string.Empty));
+                    SaveDownloadIndex();
+                }
             }
             RefreshDesktopFlags();
             _downloads.Finish(task, "完成");
@@ -666,6 +690,10 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
 
+        const long MaxWallpaperBytes = 4L * 1024 * 1024 * 1024;
+        if (response.Content.Headers.ContentLength is > MaxWallpaperBytes)
+            throw new InvalidDataException("壁纸文件体积异常过大，已取消下载");
+
         var mediaType = response.Content.Headers.ContentType?.MediaType;
         if (entry.Kind != "web" && mediaType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
             throw new InvalidDataException("下载到的不是文件");
@@ -691,9 +719,12 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 int read;
                 while ((read = await remote.ReadAsync(buffer.AsMemory())) > 0)
                 {
+                    copied += read;
+                    if (copied > MaxWallpaperBytes)
+                        throw new InvalidDataException("壁纸文件体积异常过大，已取消下载");
+
                     await local.WriteAsync(buffer.AsMemory(0, read));
                     md5?.AppendData(buffer, 0, read);
-                    copied += read;
                     if (total > 0) progress.Report(Math.Clamp((double)copied / total, 0, 1));
                 }
             }
@@ -744,17 +775,30 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         string finalUrl)
     {
         var hintedName = ContentDispositionName(response) ?? FileNameFromUrl(finalUrl) ?? suggestedName;
-        var raw = !string.IsNullOrWhiteSpace(entry.Title) ? entry.Title : hintedName;
+        var hasTitle = !string.IsNullOrWhiteSpace(entry.Title);
+        var raw = hasTitle ? entry.Title : hintedName;
         if (string.IsNullOrWhiteSpace(raw)) raw = entry.Id;
         if (string.IsNullOrWhiteSpace(raw)) raw = "wallpaper";
 
         raw = Path.GetFileName(raw.Replace('\\', '/'));
 
-        var extension = Path.GetExtension(raw);
+        // 标题里可能带版本号（如「崩坏3 2.0壁纸」），不能对标题直接切扩展名，只从真实文件名/URL/ContentType 提取
+        string? extension = null;
+        if (!hasTitle)
+        {
+            var rawExt = Path.GetExtension(raw);
+            if (IsValidMediaExtension(rawExt)) extension = rawExt;
+        }
         if (string.IsNullOrWhiteSpace(extension) && !string.IsNullOrWhiteSpace(hintedName))
-            extension = Path.GetExtension(Path.GetFileName(hintedName.Replace('\\', '/')));
-        if (string.IsNullOrWhiteSpace(extension))
-            extension = Path.GetExtension(new Uri(url).AbsolutePath);
+        {
+            var hintedExt = Path.GetExtension(Path.GetFileName(hintedName.Replace('\\', '/')));
+            if (IsValidMediaExtension(hintedExt)) extension = hintedExt;
+        }
+        if (string.IsNullOrWhiteSpace(extension) && Uri.TryCreate(url, UriKind.Absolute, out var parsedUri))
+        {
+            var uriExt = Path.GetExtension(parsedUri.AbsolutePath);
+            if (IsValidMediaExtension(uriExt)) extension = uriExt;
+        }
         if (string.IsNullOrWhiteSpace(extension))
             extension = ExtensionFromContentType(response.Content.Headers.ContentType?.MediaType);
         if (string.IsNullOrWhiteSpace(extension))
@@ -768,9 +812,16 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         }
 
         var fallback = string.IsNullOrWhiteSpace(entry.Id) ? "wallpaper" : entry.Id;
-        var stem = AppPaths.SanitizeName(Path.GetFileNameWithoutExtension(raw), fallback);
+        var stemRaw = hasTitle ? raw : Path.GetFileNameWithoutExtension(raw);
+        var stem = AppPaths.SanitizeName(stemRaw, fallback);
         return stem + extension.ToLowerInvariant();
     }
+
+    private static bool IsValidMediaExtension(string? ext) =>
+        !string.IsNullOrWhiteSpace(ext) &&
+        ext.Length is >= 2 and <= 6 &&
+        ext[0] == '.' &&
+        ext.Skip(1).All(char.IsAsciiLetterOrDigit);
 
     private static string? ContentDispositionName(HttpResponseMessage response)
     {
@@ -837,51 +888,56 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         var existingFiles = EnumerateVideoFiles();
         var dirty = false;
 
-        foreach (var card in _allWallpapers)
+        lock (_indexLock)
         {
-            var entry = card.Entry;
-            var key = IndexKey(entry);
-            var expectedMd5 = NormalizeMd5(entry.Md5 ?? string.Empty);
-
-            if (!string.IsNullOrEmpty(key) && _downloadIndex.TryGetValue(key, out var rec))
+            foreach (var card in _allWallpapers)
             {
-                if (File.Exists(rec.Path))
+                if (card.IsDownloading) continue;
+
+                var entry = card.Entry;
+                var key = IndexKey(entry);
+                var expectedMd5 = NormalizeMd5(entry.Md5 ?? string.Empty);
+
+                if (!string.IsNullOrEmpty(key) && _downloadIndex.TryGetValue(key, out var rec))
                 {
-                    var md5Matches = expectedMd5 is null || string.IsNullOrEmpty(rec.Md5) ||
-                                     string.Equals(expectedMd5, rec.Md5, StringComparison.OrdinalIgnoreCase);
-                    if (md5Matches)
+                    if (File.Exists(rec.Path))
                     {
-                        card.LocalPath = rec.Path;
-                        card.IsDownloaded = true;
-                        continue;
+                        var md5Matches = expectedMd5 is null || string.IsNullOrEmpty(rec.Md5) ||
+                                         string.Equals(expectedMd5, rec.Md5, StringComparison.OrdinalIgnoreCase);
+                        if (md5Matches)
+                        {
+                            card.LocalPath = rec.Path;
+                            card.IsDownloaded = true;
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        _downloadIndex.Remove(key);
+                        dirty = true;
+                    }
+                }
+
+                var matched = FindExistingMatch(entry, existingFiles);
+                if (matched is not null)
+                {
+                    card.LocalPath = matched;
+                    card.IsDownloaded = true;
+                    if (!string.IsNullOrEmpty(key))
+                    {
+                        _downloadIndex[key] = new DownloadedWallpaperRecord(matched, expectedMd5);
+                        dirty = true;
                     }
                 }
                 else
                 {
-                    _downloadIndex.Remove(key);
-                    dirty = true;
+                    card.LocalPath = null;
+                    card.IsDownloaded = false;
                 }
             }
 
-            var matched = FindExistingMatch(entry, existingFiles);
-            if (matched is not null)
-            {
-                card.LocalPath = matched;
-                card.IsDownloaded = true;
-                if (!string.IsNullOrEmpty(key))
-                {
-                    _downloadIndex[key] = new DownloadedWallpaperRecord(matched, expectedMd5);
-                    dirty = true;
-                }
-            }
-            else
-            {
-                card.LocalPath = null;
-                card.IsDownloaded = false;
-            }
+            if (dirty) SaveDownloadIndex();
         }
-
-        if (dirty) SaveDownloadIndex();
     }
 
     private List<(string FullPath, string Stem, long Size)> EnumerateVideoFiles()
@@ -967,7 +1023,9 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         try
         {
             Directory.CreateDirectory(AppPaths.Root);
-            File.WriteAllText(DownloadIndexPath, JsonSerializer.Serialize(_downloadIndex, JsonOptions));
+            var tempPath = DownloadIndexPath + ".tmp";
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(_downloadIndex, JsonOptions));
+            File.Move(tempPath, DownloadIndexPath, overwrite: true);
         }
         catch (Exception exception)
         {
@@ -987,15 +1045,17 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(card.Entry.Cover)) return;
 
+        await ThumbnailGate.WaitAsync();
         try
         {
             var bytes = await Http.GetByteArrayAsync(card.Entry.Cover);
 
+            using var stream = new MemoryStream(bytes);
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
             image.DecodePixelWidth = 720;
-            image.StreamSource = new MemoryStream(bytes);
+            image.StreamSource = stream;
             image.EndInit();
             image.Freeze();
 
@@ -1007,6 +1067,10 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         catch
         {
             // 单张封面挂了就空着，别的照常显示
+        }
+        finally
+        {
+            ThumbnailGate.Release();
         }
     }
 

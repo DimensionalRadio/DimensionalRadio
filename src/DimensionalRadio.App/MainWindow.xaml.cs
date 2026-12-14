@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -139,8 +140,39 @@ public partial class MainWindow : Window
 
         WindowAppearance.Apply(this, !App.IsLightTheme);
 
+        var handle = new WindowInteropHelper(this).Handle;
+        HwndSource.FromHwnd(handle)?.AddHook(OnWindowMessage);
+
         // 任务栏缩略图要窗口句柄，挂在这里之后开关和封面就能往里推了。
-        TaskbarThumbnail.Attach(new WindowInteropHelper(this).Handle);
+        TaskbarThumbnail.Attach(handle);
+    }
+
+    private const int WmGetMinMaxInfo = 0x0024;
+    private const uint MonitorDefaultToNearest = 0x00000002;
+
+    private static IntPtr OnWindowMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg != WmGetMinMaxInfo) return IntPtr.Zero;
+
+        var monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+        if (monitor != IntPtr.Zero)
+        {
+            var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+            if (GetMonitorInfo(monitor, ref info))
+            {
+                var work = info.rcWork;
+                var full = info.rcMonitor;
+                var mmi = Marshal.PtrToStructure<MinMaxInfo>(lParam);
+                mmi.ptMaxPosition.X = Math.Abs(work.Left - full.Left);
+                mmi.ptMaxPosition.Y = Math.Abs(work.Top - full.Top);
+                mmi.ptMaxSize.X = Math.Abs(work.Right - work.Left);
+                mmi.ptMaxSize.Y = Math.Abs(work.Bottom - work.Top);
+                Marshal.StructureToPtr(mmi, lParam, true);
+                handled = true;
+            }
+        }
+
+        return IntPtr.Zero;
     }
 
     protected override void OnStateChanged(EventArgs e)
@@ -506,5 +538,47 @@ public partial class MainWindow : Window
         catch (OperationCanceledException)
         {
         }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PointNative
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RectNative
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    private struct MonitorInfo
+    {
+        public int cbSize;
+        public RectNative rcMonitor;
+        public RectNative rcWork;
+        public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo
+    {
+        public PointNative ptReserved;
+        public PointNative ptMaxSize;
+        public PointNative ptMaxPosition;
+        public PointNative ptMinTrackSize;
+        public PointNative ptMaxTrackSize;
     }
 }

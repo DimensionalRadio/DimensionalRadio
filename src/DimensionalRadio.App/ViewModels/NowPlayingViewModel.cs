@@ -56,7 +56,21 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         if (!playback.CoverEnhanced) return null;
 
         var albumId = string.IsNullOrWhiteSpace(playback.CoverAlbumId) ? "—" : playback.CoverAlbumId;
-        return $"增强前 {ImageSize(playback.SourceArtwork)} → 增强后 {ImageSize(playback.Artwork)} · 专辑 {albumId}";
+        var source = DescribeCoverSource(playback.CoverUrl);
+        return $"增强前 {ImageSize(playback.SourceArtwork)} → 增强后 {ImageSize(playback.Artwork)} · {source} · 专辑 {albumId}";
+    }
+
+    private static string DescribeCoverSource(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return "其他";
+        if (url.Contains("y.gtimg.cn", StringComparison.OrdinalIgnoreCase)) return "QQ 音乐";
+        if (url.Contains("music.126.net", StringComparison.OrdinalIgnoreCase)) return "网易云";
+        if (url.Contains("kugou.com", StringComparison.OrdinalIgnoreCase)) return "酷狗";
+        if (url.Contains("mzstatic.com", StringComparison.OrdinalIgnoreCase)) return "Apple Music";
+        if (url.Contains("byteimg.com", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("douyinpic.com", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("qishui", StringComparison.OrdinalIgnoreCase)) return "汽水音乐";
+        return "其他";
     }
 
     /// <summary>只读图片头拿像素尺寸，不把整张图解出来。</summary>

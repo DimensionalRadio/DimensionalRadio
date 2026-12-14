@@ -164,33 +164,26 @@ internal sealed class DesktopWallpaperWindow : IDisposable
     {
         if (_thread is null) StartThread();
 
-        T result = default!;
-        Exception? error = null;
-        using var done = new ManualResetEventSlim();
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         _jobs.Enqueue(() =>
         {
             try
             {
-                result = work();
+                tcs.TrySetResult(work());
             }
             catch (Exception exception)
             {
-                error = exception;
-            }
-            finally
-            {
-                done.Set();
+                tcs.TrySetException(exception);
             }
         });
 
         PostThreadMessage(_threadId, WM_WAKE, IntPtr.Zero, IntPtr.Zero);
 
-        if (!done.Wait(timeoutMs))
+        if (!tcs.Task.Wait(timeoutMs))
             throw new WallpaperException("壁纸窗口线程卡住了，没能及时响应");
 
-        if (error is not null) throw error;
-        return result;
+        return tcs.Task.GetAwaiter().GetResult();
     }
 
     private bool CreateCore(int screenIndex, IntPtr workerW)

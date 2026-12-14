@@ -172,8 +172,9 @@ internal sealed class ShowStageSource : IDisposable
             _handle = new WindowInteropHelper(_window).Handle;
 
             var extendedStyle = GetWindowLongPtr(_handle, -20).ToInt64();
+            // WS_EX_TOOLWINDOW (0x80) | WS_EX_TRANSPARENT (0x20) | WS_EX_NOACTIVATE (0x08000000)
             SetWindowLongPtr(_handle, -20,
-                (IntPtr)(extendedStyle | 0x00000080 | 0x00000010 | 0x00000020));
+                (IntPtr)(extendedStyle | 0x00000080L | 0x00000020L | 0x08000000L));
 
             var cloaked = 1;
             DwmSetWindowAttribute(_handle, 13, ref cloaked, sizeof(int));
@@ -242,6 +243,7 @@ internal sealed class StageSceneFrame
     public bool IsCoverVisible { get; init; }
     public bool IsLyricVisible { get; init; }
     public bool IsTranslationVisible { get; init; }
+    public bool IsRomanizationVisible { get; init; }
     public bool IsProgressVisible { get; init; }
     public bool IsPlaying { get; init; }
     public bool IsVinyl { get; init; }
@@ -259,6 +261,7 @@ internal sealed class StageSceneFrame
     public string Artist { get; init; } = "等待音乐开始";
     public string LyricText { get; init; } = string.Empty;
     public string LyricTranslation { get; init; } = string.Empty;
+    public string LyricRomanization { get; init; } = string.Empty;
     public double ProgressFraction { get; init; }
     public string ProgressPosition { get; init; } = "0:00";
     public string ProgressDuration { get; init; } = "0:00";
@@ -278,6 +281,7 @@ internal sealed partial class StageSnapshot : ObservableObject
     [ObservableProperty] private bool _isCoverVisible;
     [ObservableProperty] private bool _isLyricVisible;
     [ObservableProperty] private bool _isTranslationVisible;
+    [ObservableProperty] private bool _isRomanizationVisible;
     [ObservableProperty] private bool _isProgressVisible;
     [ObservableProperty] private bool _isPlaying;
     [ObservableProperty] private bool _isVinyl;
@@ -296,6 +300,7 @@ internal sealed partial class StageSnapshot : ObservableObject
     [ObservableProperty] private string _artist = "等待音乐开始";
     [ObservableProperty] private string _lyricText = string.Empty;
     [ObservableProperty] private string _lyricTranslation = string.Empty;
+    [ObservableProperty] private string _lyricRomanization = string.Empty;
 
     public StageProgress Progress { get; } = new();
 
@@ -317,6 +322,7 @@ internal sealed partial class StageSnapshot : ObservableObject
         IsCoverVisible = frame.IsCoverVisible;
         IsLyricVisible = frame.IsLyricVisible;
         IsTranslationVisible = frame.IsTranslationVisible;
+        IsRomanizationVisible = frame.IsRomanizationVisible;
         IsProgressVisible = frame.IsProgressVisible;
         IsPlaying = frame.IsPlaying;
         IsVinyl = frame.IsVinyl;
@@ -335,6 +341,7 @@ internal sealed partial class StageSnapshot : ObservableObject
         Artist = frame.Artist;
         LyricText = frame.LyricText;
         LyricTranslation = frame.LyricTranslation;
+        LyricRomanization = frame.LyricRomanization;
         Progress.Fraction = frame.ProgressFraction;
         Progress.PositionText = frame.ProgressPosition;
         Progress.DurationText = frame.ProgressDuration;

@@ -34,12 +34,14 @@ public sealed class PluginHost : IDisposable
         Rejected = result.Rejected;
 
         // 换歌/播放状态变化就喊面板重摆：跟随封面主色的频谱要跟着换颜色。
-        runtime.StateChanged += (_, _) => RefreshPanels();
+        runtime.StateChanged += OnRuntimeStateChanged;
         // 换主题或样式包时同步广播桌面面板，让跟随程序主题的组件实时换装。
         App.ThemeChanged += OnThemeChanged;
 
         InitializePlugins();
     }
+
+    private void OnRuntimeStateChanged(object? sender, DimensionalRadio.Core.Models.RadioState e) => RefreshPanels();
 
     private void OnThemeChanged() => RefreshPanels();
 
@@ -486,8 +488,11 @@ public sealed class PluginHost : IDisposable
         return hash;
     }
 
-    private static string Md5Of(string path) =>
-        Convert.ToHexString(MD5.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+    private static string Md5Of(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(MD5.HashData(stream)).ToLowerInvariant();
+    }
 
     /// <summary>文件 MD5 按修改时间缓一下，省得每次筛列表都重读一遍几十 MB 的依赖。</summary>
     private readonly Dictionary<string, CachedHash> _md5Cache = new(StringComparer.OrdinalIgnoreCase);
@@ -644,6 +649,18 @@ public sealed class PluginHost : IDisposable
     /// <summary>重新扫描目录并加载。装完、卸完都走这里。</summary>
     public void Reload()
     {
+        var hostedIds = Loaded.OfType<IShowPanelPlugin>()
+            .Where(p => p.ShowHosted)
+            .Select(p => p.Id)
+            .ToHashSet(StringComparer.Ordinal);
+
+        if (Loaded.Count > 0)
+        {
+            OnBeforeUnload?.Invoke();
+            foreach (var old in Loaded) TryShutdown(old);
+            Loaded = [];
+        }
+
         _pendingDelete = ReadPendingDelete();
         var result = PluginLoader.LoadAll(Directory, _trusted, _pendingDelete,
             skipVerification: _runtime.Settings.AllowUnverifiedPlugins);
@@ -651,6 +668,14 @@ public sealed class PluginHost : IDisposable
         Rejected = result.Rejected;
 
         InitializePlugins();
+
+        if (hostedIds.Count > 0)
+        {
+            foreach (var showPanel in Loaded.OfType<IShowPanelPlugin>())
+            {
+                if (hostedIds.Contains(showPanel.Id)) showPanel.ShowHosted = true;
+            }
+        }
 
         // 面板插件重载后按设置重新上桌（旧实例的窗口随进程内旧引用一起被丢弃）。
         foreach (var panel in DesktopPanels)
@@ -690,6 +715,7 @@ public sealed class PluginHost : IDisposable
 
     public void Dispose()
     {
+        _runtime.StateChanged -= OnRuntimeStateChanged;
         App.ThemeChanged -= OnThemeChanged;
         _audioSpectrum.Dispose();
     }
@@ -763,6 +789,84 @@ public sealed class PluginHost : IDisposable
         }
 
         public bool ReadAudioSpectrum(Span<float> destination) => host._audioSpectrum.ReadLevels(destination);
+
+        public HostControlState? GetHostControlState()
+        {
+            var console = runtime.ReadWallpaperConsole();
+            var sceneName = runtime.State.CurrentScene?.Name ?? string.Empty;
+            var (showEnabled, showPaused) = ReadShowState();
+
+            return new HostControlState(
+                WallpaperActive: console is not null || !string.IsNullOrEmpty(sceneName),
+                WallpaperPaused: runtime.IsWallpaperManuallyPaused,
+                WallpaperAudioEnabled: runtime.Settings.WallpaperAudioEnabled,
+                WallpaperTitle: sceneName,
+                ShowEnabled: showEnabled,
+                ShowPaused: showPaused,
+                CanSeek: runtime.State.Playback.CanSeek);
+        }
+
+        public void SendHostCommand(HostControlCommand command)
+        {
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+
+            if (dispatcher.CheckAccess())
+                ExecuteHostCommand(command);
+            else
+                dispatcher.BeginInvoke(() => ExecuteHostCommand(command));
+        }
+
+        private (bool Enabled, bool Paused) ReadShowState()
+        {
+            var app = System.Windows.Application.Current;
+            if (app is null || app.Dispatcher.HasShutdownStarted) return (false, false);
+
+            if (app.Dispatcher.CheckAccess())
+                return app.MainWindow?.DataContext is ViewModels.MainViewModel vm
+                    ? (vm.Show.Enabled, vm.Show.IsShowPaused)
+                    : (false, false);
+
+            return app.Dispatcher.Invoke(() =>
+                app.MainWindow?.DataContext is ViewModels.MainViewModel vm
+                    ? (vm.Show.Enabled, vm.Show.IsShowPaused)
+                    : (false, false));
+        }
+
+        private void ExecuteHostCommand(HostControlCommand command)
+        {
+            try
+            {
+                var show = System.Windows.Application.Current?.MainWindow?.DataContext is ViewModels.MainViewModel vm
+                    ? vm.Show
+                    : null;
+
+                switch (command)
+                {
+                    case HostControlCommand.ToggleWallpaperPause:
+                        runtime.ToggleWallpaperPaused();
+                        break;
+                    case HostControlCommand.ToggleWallpaperAudio:
+                        var updated = runtime.Settings.Clone();
+                        updated.WallpaperAudioEnabled = !updated.WallpaperAudioEnabled;
+                        runtime.UpdateSettings(updated);
+                        break;
+                    case HostControlCommand.ExitWallpaper:
+                        _ = runtime.ExitWallpaperAsync();
+                        break;
+                    case HostControlCommand.ToggleShow:
+                        if (show is not null) show.Enabled = !show.Enabled;
+                        break;
+                    case HostControlCommand.ToggleShowPause:
+                        show?.ToggleShowPaused();
+                        break;
+                }
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn($"[{plugin.Id}] 宿主控制指令 {command} 失败", exception);
+            }
+        }
 
         private async Task SendMediaCommandAsync(MediaCommand command, double? seekSeconds)
         {

@@ -208,7 +208,7 @@ public sealed class QqFlashParser
             throw new QqShareException("该文件已被和谐");
 
         if (!string.IsNullOrWhiteSpace(fileName))
-            url += "&filename=" + Uri.EscapeDataString(fileName);
+            url += (url.Contains('?') ? "&filename=" : "?filename=") + Uri.EscapeDataString(fileName);
 
         return url;
     }

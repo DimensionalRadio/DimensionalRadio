@@ -26,6 +26,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     private readonly PlaybackProgress _progress;
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(320) };
     private readonly DispatcherTimer _beatTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    private readonly DispatcherTimer _coverClearTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private byte[]? _lastArtworkBytes;
     private ShowStageHost? _stage;
     private bool _loading;
@@ -61,6 +62,14 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
             OnPropertyChanged(nameof(BeatPulse));
         };
         _beatTimer.Start();
+        _coverClearTimer.Tick += (_, _) =>
+        {
+            _coverClearTimer.Stop();
+            if (_lastArtworkBytes is not null) return;
+            Cover = null;
+            HasCover = false;
+            CoverAccentHex = null;
+        };
 
         Monitors = DimensionalRadio.Core.Wallpaper.Monitors.All();
         _lyricsBoard.Updated += OnLyricFrameUpdated;
@@ -72,6 +81,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         Background = options.Background;
         ShowCover = options.ShowCover;
         ShowLyrics = options.ShowLyrics;
+        ShowLyricsTranslation = options.ShowLyricsTranslation;
+        ShowLyricsRomanization = options.ShowLyricsRomanization;
         ShowProgress = options.ShowProgress;
         ContentScale = options.ContentScale;
         StageOpacity = options.Opacity;
@@ -82,6 +93,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         ActivePresetId = _show.Definition.Id;
         if (Monitors.All(monitor => monitor.Index != MonitorIndex)) MonitorIndex = 0;
         _loading = false;
+        _host.Changed += OnPluginsChanged;
         SyncShowHosted();
         RebuildPresets();
         _stageFx = (int)Definition.StageFx;
@@ -146,6 +158,10 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         SyncShowHosted();
     }
 
+    public bool IsShowActive => Enabled && !_manuallyPaused && !_fullscreenSuspended;
+
+    public bool IsShowPaused => _manuallyPaused;
+
     /// <summary>托盘菜单临时暂停 / 恢复桌面演出，不改动持久化的“桌面演出”开关。</summary>
     public void ToggleShowPaused()
     {
@@ -164,6 +180,13 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         }
 
         SyncShowHosted();
+    }
+
+    /// <summary>按指定状态暂停或恢复桌面演出（用于 GPU 保护机制）。</summary>
+    public void SetShowPaused(bool paused)
+    {
+        if (!Enabled || _manuallyPaused == paused) return;
+        ToggleShowPaused();
     }
 
     /// <summary>托盘菜单退出演出，直接关掉桌面演出开关。</summary>
@@ -223,6 +246,9 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _lyricText = string.Empty;
     [ObservableProperty] private LyricsPanelFrame? _lyricsPanel;
     [ObservableProperty] private string _lyricTranslation = string.Empty;
+    [ObservableProperty] private string _lyricRomanization = string.Empty;
+    [ObservableProperty] private bool _showLyricsTranslation = true;
+    [ObservableProperty] private bool _showLyricsRomanization = true;
     [ObservableProperty] private bool _hasLyric;
     [ObservableProperty] private string _sceneName = "未应用场景";
 
@@ -249,7 +275,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     public bool IsCoverVisible => ShowCover;
     public GridLength CoverColumnWidth => ShowCover ? new GridLength(438) : new GridLength(0);
     public bool IsLyricVisible => ShowLyrics && HasLyric;
-    public bool IsTranslationVisible => IsLyricVisible && !string.IsNullOrWhiteSpace(LyricTranslation);
+    public bool IsTranslationVisible => IsLyricVisible && ShowLyricsTranslation && !string.IsNullOrWhiteSpace(LyricTranslation);
+    public bool IsRomanizationVisible => IsLyricVisible && ShowLyricsRomanization && !string.IsNullOrWhiteSpace(LyricRomanization);
     public bool IsProgressVisible => ShowProgress && HasSession;
 
     /// <summary>进入/离开演出页时告诉歌词板这一页要不要词。</summary>
@@ -278,6 +305,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         {
             LyricText = string.Empty;
             LyricTranslation = string.Empty;
+            LyricRomanization = string.Empty;
             HasLyric = false;
         }
 
@@ -312,9 +340,26 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         if (!ReferenceEquals(_lastArtworkBytes, playback.Artwork))
         {
             _lastArtworkBytes = playback.Artwork;
-            Cover = ArtworkImage.Create(playback.Artwork);
-            HasCover = Cover is not null;
-            CoverAccentHex = CoverAccentExtractor.ExtractHex(playback.Artwork);
+            if (playback.Artwork is { Length: > 0 })
+            {
+                _coverClearTimer.Stop();
+                Cover = ArtworkImage.Create(playback.Artwork);
+                HasCover = Cover is not null;
+                CoverAccentHex = CoverAccentExtractor.ExtractHex(playback.Artwork);
+            }
+            else if (!playback.HasSession)
+            {
+                _coverClearTimer.Stop();
+                Cover = null;
+                HasCover = false;
+                CoverAccentHex = null;
+            }
+            else
+            {
+                // 切歌首帧常先报歌名后到封面，先保留上一张 1.5 秒避免闪空或跳背景
+                _coverClearTimer.Stop();
+                _coverClearTimer.Start();
+            }
         }
 
         OnPropertyChanged(nameof(PlaybackStateText));
@@ -327,8 +372,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         var playing = hasLyricsPlugin && frame.Playing;
 
         LyricText = playing ? frame.Text.Trim() : string.Empty;
-        var subtitle = string.IsNullOrWhiteSpace(frame.Translation) ? frame.Romanization : frame.Translation;
-        LyricTranslation = playing && !string.IsNullOrWhiteSpace(subtitle) ? subtitle.Trim() : string.Empty;
+        LyricTranslation = playing && !string.IsNullOrWhiteSpace(frame.Translation) ? frame.Translation.Trim() : string.Empty;
+        LyricRomanization = playing && !string.IsNullOrWhiteSpace(frame.Romanization) ? frame.Romanization.Trim() : string.Empty;
         HasLyric = !string.IsNullOrWhiteSpace(LyricText);
         LyricsPanel = _lyricsBoard.CurrentPanelFrame;
     }
@@ -421,7 +466,9 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
             BackgroundOpacity,
             SpectrumStyle,
             BlockDesktop,
-            EffectOpacity));
+            EffectOpacity,
+            ShowLyricsTranslation,
+            ShowLyricsRomanization));
     }
 
     /// <summary>在调用线程创建插件内容。舞台线程和预览线程各自调用，不共享视觉树。</summary>
@@ -438,6 +485,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
             return null;
         }
     }
+
+    private void OnPluginsChanged() => SyncShowHosted();
 
     /// <summary>
     /// 唱片和警戒线都把插件面板嵌进舞台了，这两块的桌面窗口先收起；
@@ -473,9 +522,11 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     public void Detach()
     {
         _saveTimer.Stop();
+        _coverClearTimer.Stop();
         if (_savePending) SaveNow();
 
         _lyricsBoard.Updated -= OnLyricFrameUpdated;
+        _host.Changed -= OnPluginsChanged;
         _lyricsBoard.SetStageWants(false);
         _lyricsBoard.SetPageWants(false);
 
@@ -538,6 +589,19 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     {
         OnPropertyChanged(nameof(IsLyricVisible));
         OnPropertyChanged(nameof(IsTranslationVisible));
+        OnPropertyChanged(nameof(IsRomanizationVisible));
+        Persist();
+    }
+
+    partial void OnShowLyricsTranslationChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsTranslationVisible));
+        Persist();
+    }
+
+    partial void OnShowLyricsRomanizationChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsRomanizationVisible));
         Persist();
     }
 
@@ -591,10 +655,14 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     {
         OnPropertyChanged(nameof(IsLyricVisible));
         OnPropertyChanged(nameof(IsTranslationVisible));
+        OnPropertyChanged(nameof(IsRomanizationVisible));
     }
 
     partial void OnLyricTranslationChanged(string value) =>
         OnPropertyChanged(nameof(IsTranslationVisible));
+
+    partial void OnLyricRomanizationChanged(string value) =>
+        OnPropertyChanged(nameof(IsRomanizationVisible));
 
     partial void OnHasSessionChanged(bool value)
     {

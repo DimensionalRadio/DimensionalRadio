@@ -33,16 +33,22 @@ public partial class ShowStageView : UserControl
     private ImageSource? _lastCover;
     private bool _marqueePending;
     private string _lyricMarqueeText = string.Empty;
+    private string _romanizationMarqueeText = string.Empty;
     private string _subtitleMarqueeText = string.Empty;
     private double _lyricMarqueeWidth = -1;
+    private double _romanizationMarqueeWidth = -1;
     private double _subtitleMarqueeWidth = -1;
     private ScrollRun? _lyricRun;
+    private ScrollRun? _romanizationRun;
     private ScrollRun? _subtitleRun;
     private ILyricsShowPanel? _vinylLyrics;
     private IShowPanel? _vinylSpectrum;
     private IShowPanel? _crimeSpectrum;
     private string _lastTrackKey = string.Empty;
+    private string _animatedCoverTrackKey = string.Empty;
     private string _lastAnimatedLyric = string.Empty;
+    private bool _pendingTrackAnimation;
+    private DispatcherTimer? _trackAnimFallbackTimer;
     private int _crimeCaseNumber;
     private bool _recordSpinning;
     private double _workAreaInset = -1;
@@ -96,6 +102,7 @@ public partial class ShowStageView : UserControl
         InitializeComponent();
         DataContextChanged += (_, _) => Bind();
         LyricMarquee.SizeChanged += (_, _) => ScheduleMarquees();
+        RomanizationMarquee.SizeChanged += (_, _) => ScheduleMarquees();
         SubtitleMarquee.SizeChanged += (_, _) => ScheduleMarquees();
         Loaded += (_, _) =>
         {
@@ -120,6 +127,10 @@ public partial class ShowStageView : UserControl
                 _source = null;
             }
             StopMarquees();
+            _trackAnimFallbackTimer?.Stop();
+            _trackAnimFallbackTimer = null;
+            _pendingTrackAnimation = false;
+            _animatedCoverTrackKey = string.Empty;
             _spectrumTimer?.Stop();
             _spectrumTimer = null;
             ((Storyboard)Resources["StagePulse"]).Stop(this);
@@ -173,6 +184,20 @@ public partial class ShowStageView : UserControl
             UpdateVinylTint();
             UpdatePopTint();
             (_vinylSpectrum as IShowPanelRefresh)?.Refresh();
+
+            if (_pendingTrackAnimation && HasCurrentCover)
+            {
+                _pendingTrackAnimation = false;
+                _trackAnimFallbackTimer?.Stop();
+                _animatedCoverTrackKey = CurrentTitle;
+                PlayTrackChangeAnimation();
+            }
+            else if (!IsPreview && HasCurrentCover &&
+                     !string.Equals(_animatedCoverTrackKey, CurrentTitle, StringComparison.Ordinal))
+            {
+                _animatedCoverTrackKey = CurrentTitle;
+                PlayCoverFadeIn();
+            }
         }
 
         // 主色在封面上报之后才落值，单独听一次，别等下次切歌。
@@ -219,7 +244,7 @@ public partial class ShowStageView : UserControl
         if (e.PropertyName == "LyricText")
             AnimateLyricChange();
 
-        if (e.PropertyName is "LyricText" or "LyricTranslation" or "IsLyricVisible" or "IsTranslationVisible" or "ContentScale")
+        if (e.PropertyName is "LyricText" or "LyricRomanization" or "LyricTranslation" or "IsLyricVisible" or "IsRomanizationVisible" or "IsTranslationVisible" or "ContentScale")
             ScheduleMarquees();
     }
 
@@ -249,6 +274,13 @@ public partial class ShowStageView : UserControl
         ShowViewModel viewModel => viewModel.LyricsPanel,
         StageSnapshot snapshot => snapshot.LyricsPanel,
         _ => null
+    };
+
+    private bool HasCurrentCover => _source switch
+    {
+        ShowViewModel viewModel => viewModel.Cover is not null,
+        StageSnapshot snapshot => snapshot.Cover is not null,
+        _ => false
     };
 
     private bool CurrentPlaying => _source switch
@@ -790,8 +822,37 @@ public partial class ShowStageView : UserControl
         _crimeCaseNumber = Math.Max(1, _crimeCaseNumber + 1);
         CrimeCaseLabel.Text = $"CASE FILE {_crimeCaseNumber:D3}";
 
+        if (IsPreview)
+        {
+            ResetCoverTransforms();
+            return;
+        }
+
+        // 切歌首帧通常先报歌名、新封面晚 100~400ms 到：先等新封面到齐再播滑入/弹出动画（450ms 兜底）
+        _pendingTrackAnimation = true;
+        if (_trackAnimFallbackTimer is null)
+        {
+            _trackAnimFallbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+            _trackAnimFallbackTimer.Tick += (_, _) =>
+            {
+                _trackAnimFallbackTimer.Stop();
+                if (!_pendingTrackAnimation) return;
+                _pendingTrackAnimation = false;
+                PlayTrackChangeAnimation();
+            };
+        }
+        else
+        {
+            _trackAnimFallbackTimer.Stop();
+        }
+        _trackAnimFallbackTimer.Start();
+    }
+
+    private void ResetCoverTransforms()
+    {
         VinylCoverSlide.BeginAnimation(TranslateTransform.XProperty, null);
         VinylCoverArt.BeginAnimation(OpacityProperty, null);
+        ClassicCoverImage.BeginAnimation(OpacityProperty, null);
         HoloCoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         HoloCoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         HoloCoverHost.BeginAnimation(OpacityProperty, null);
@@ -800,19 +861,21 @@ public partial class ShowStageView : UserControl
         PopCoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         PopCoverGroup.BeginAnimation(OpacityProperty, null);
 
-        if (IsPreview)
-        {
-            VinylCoverSlide.X = 0;
-            VinylCoverArt.Opacity = 1;
-            HoloCoverScale.ScaleX = 1;
-            HoloCoverScale.ScaleY = 1;
-            HoloCoverHost.Opacity = 1;
-            CrimeCover.Opacity = 1;
-            PopCoverScale.ScaleX = 1;
-            PopCoverScale.ScaleY = 1;
-            PopCoverGroup.Opacity = 1;
-            return;
-        }
+        VinylCoverSlide.X = 0;
+        VinylCoverArt.Opacity = 1;
+        ClassicCoverImage.Opacity = 1;
+        HoloCoverScale.ScaleX = 1;
+        HoloCoverScale.ScaleY = 1;
+        HoloCoverHost.Opacity = 1;
+        CrimeCover.Opacity = 1;
+        PopCoverScale.ScaleX = 1;
+        PopCoverScale.ScaleY = 1;
+        PopCoverGroup.Opacity = 1;
+    }
+
+    private void PlayTrackChangeAnimation()
+    {
+        ResetCoverTransforms();
 
         if (IsVinyl)
         {
@@ -828,6 +891,10 @@ public partial class ShowStageView : UserControl
 
         switch (CurrentLayout)
         {
+            case StageLayout.Classic:
+                ClassicCoverImage.BeginAnimation(OpacityProperty,
+                    new DoubleAnimation(0.28, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = LyricEase });
+                break;
             case StageLayout.Holo:
             {
                 var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -853,6 +920,27 @@ public partial class ShowStageView : UserControl
                 break;
             }
         }
+    }
+
+    /// <summary>晚到的封面或高清增强封面就位时，只做柔和淡入，不再重复滑入。</summary>
+    private void PlayCoverFadeIn()
+    {
+        var fade = new DoubleAnimation(0.28, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = LyricEase };
+        if (IsVinyl)
+        {
+            VinylCoverArt.BeginAnimation(OpacityProperty, fade);
+            return;
+        }
+
+        FrameworkElement? target = CurrentLayout switch
+        {
+            StageLayout.Classic => ClassicCoverImage,
+            StageLayout.Holo => HoloCoverHost,
+            StageLayout.Crime => CrimeCover,
+            StageLayout.Pop => PopCoverGroup,
+            _ => null
+        };
+        target?.BeginAnimation(OpacityProperty, fade);
     }
 
     /// <summary>全息、警戒线、波普换句歌词时给一次轻柔淡入上滑，预览模式保持静态。</summary>
@@ -1088,6 +1176,10 @@ public partial class ShowStageView : UserControl
             UpdateMarquee(LyricViewport, LyricMarquee,
                 ref _lyricMarqueeText, ref _lyricMarqueeWidth, ref _lyricRun);
 
+        if (RomanizationViewport.Visibility == Visibility.Visible)
+            UpdateMarquee(RomanizationViewport, RomanizationMarquee,
+                ref _romanizationMarqueeText, ref _romanizationMarqueeWidth, ref _romanizationRun);
+
         if (SubtitleViewport.Visibility == Visibility.Visible)
             UpdateMarquee(SubtitleViewport, SubtitleMarquee,
                 ref _subtitleMarqueeText, ref _subtitleMarqueeWidth, ref _subtitleRun);
@@ -1184,12 +1276,16 @@ public partial class ShowStageView : UserControl
     private void StopMarquees()
     {
         StopScroll(ref _lyricRun);
+        StopScroll(ref _romanizationRun);
         StopScroll(ref _subtitleRun);
         LyricViewport.ScrollToHorizontalOffset(0);
+        RomanizationViewport.ScrollToHorizontalOffset(0);
         SubtitleViewport.ScrollToHorizontalOffset(0);
         _lyricMarqueeText = string.Empty;
+        _romanizationMarqueeText = string.Empty;
         _subtitleMarqueeText = string.Empty;
         _lyricMarqueeWidth = -1;
+        _romanizationMarqueeWidth = -1;
         _subtitleMarqueeWidth = -1;
     }
 

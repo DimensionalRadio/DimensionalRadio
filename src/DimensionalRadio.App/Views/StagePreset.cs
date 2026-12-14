@@ -55,8 +55,9 @@ internal readonly record struct StagePresetProfile(
 
     /// <summary>
     /// WPF 那边已经常驻同类演出的曲目，D3D 这边不再叠一层，否则同一种东西会同时画两遍：
-    /// snowhalation 的 WPF 两层飘雪、雨字曲的 WPF 斜雨、打上花火的 WPF 歌词菊花烟花。
-    /// 关键词口径跟 ShowEffectLayer 的标题匹配保持一致。
+    /// snowhalation 的 WPF 两层飘雪、雨字曲的 WPF 斜雨、打上花火的 WPF 歌词菊花烟花、
+    /// 一番の宝物 与 My Song 的 WPF 常驻浮尘。
+    /// 关键词口径跟 ShowEffectLayer / SongEmblemEffects / TreasureSongEffects 的标题匹配保持一致。
     /// </summary>
     public static StagePresetProfile Reconcile(string title, StagePresetProfile profile)
     {
@@ -71,22 +72,30 @@ internal readonly record struct StagePresetProfile(
         if (title.Contains("打上花火", StringComparison.Ordinal))
             profile = profile with { Firework = false };
 
+        // 这两首的常驻浮尘在 WPF 曲目层，D3D 只留边缘晕光，不再下第二遍星尘
+        if (TreasureSongEffects.Matches(title) || SongEmblemEffects.IsMySongTitle(title))
+            profile = profile with { Stardust = false };
+
         return profile;
     }
 }
 
 /// <summary>
 /// 按曲目挑预设。配置在 %LOCALAPPDATA%\DimensionalRadio\effects.json，形如
-/// { "default": "NightLyric", "tracks": { "snowhalation": "Winter" } }
-/// tracks 的 key 是标题包含匹配，不分大小写；没有配置文件或没命中就走 default，default 缺省是 None。
+/// { "default": "NightLyric", "tracks": { "snowhalation": "Winter", "crowsong": "PvEnergetic",
+///   "一番の宝物": "NightLyric", "mysong": "NightLyric" } }
+/// tracks 的 key 是标题包含匹配，不分大小写，也认去掉空格与标点的紧凑写法（crowsong 命中 Crow Song）；
+/// 没有配置文件或没命中就走 default，default 缺省是 None。
 /// 套装自己带了特效时以套装为准，这份配置只在不带特效的套装里生效。
 /// </summary>
 internal sealed class StagePresetCatalog
 {
     private readonly StageFx _fallback;
-    private readonly List<KeyValuePair<string, StageFx>> _tracks;
+    private readonly List<TrackEntry> _tracks;
 
-    private StagePresetCatalog(StageFx fallback, List<KeyValuePair<string, StageFx>> tracks)
+    private readonly record struct TrackEntry(string Key, string Compact, StageFx Preset);
+
+    private StagePresetCatalog(StageFx fallback, List<TrackEntry> tracks)
     {
         _fallback = fallback;
         _tracks = tracks;
@@ -116,7 +125,7 @@ internal sealed class StagePresetCatalog
                 fallback = parsedDefault;
             }
 
-            var tracks = new List<KeyValuePair<string, StageFx>>();
+            var tracks = new List<TrackEntry>();
             if (root.TryGetProperty("tracks", out var trackNode) && trackNode.ValueKind == JsonValueKind.Object)
             {
                 foreach (var entry in trackNode.EnumerateObject())
@@ -124,8 +133,8 @@ internal sealed class StagePresetCatalog
                     if (Enum.TryParse<StageFx>(entry.Value.GetString(), true, out var preset) &&
                         preset != StageFx.None)
                     {
-                        tracks.Add(new KeyValuePair<string, StageFx>(
-                            entry.Name.ToLowerInvariant(), preset));
+                        var key = entry.Name.ToLowerInvariant();
+                        tracks.Add(new TrackEntry(key, Compact(key), preset));
                     }
                 }
             }
@@ -145,9 +154,32 @@ internal sealed class StagePresetCatalog
         if (string.IsNullOrWhiteSpace(title)) return StageFx.None;
 
         var lower = title.ToLowerInvariant();
-        foreach (var (key, preset) in _tracks)
-            if (lower.Contains(key, StringComparison.Ordinal)) return preset;
+        var compact = Compact(title);
+        foreach (var entry in _tracks)
+            if (lower.Contains(entry.Key, StringComparison.Ordinal) ||
+                compact.Contains(entry.Compact, StringComparison.Ordinal))
+                return entry.Preset;
 
         return _fallback;
+    }
+
+    /// <summary>只去空白与常见标点再转小写，让 crowsong 这类紧凑 key 也能命中 Crow Song。</summary>
+    private static string Compact(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+
+        var buffer = new char[text.Length];
+        var length = 0;
+        foreach (var c in text)
+        {
+            if (char.IsWhiteSpace(c)) continue;
+            if (c is '.' or ',' or '!' or '?' or '(' or ')' or '（' or '）' or '、' or '。' or '，' or '！' or '？'
+                or '「' or '」' or '『' or '』' or '【' or '】' or '-' or '_' or '~' or '～' or ':' or '：' or '・')
+                continue;
+
+            buffer[length++] = char.ToLowerInvariant(c);
+        }
+
+        return new string(buffer, 0, length);
     }
 }

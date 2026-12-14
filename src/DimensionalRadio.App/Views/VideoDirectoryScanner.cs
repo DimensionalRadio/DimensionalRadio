@@ -92,30 +92,43 @@ internal static class VideoDirectoryScanner
     {
         if (dispatcher is null) return;
 
+        // 先对集合做快照，避免 UI 线程在刷新或清空 LocalVideos 时跨线程遍历触发 InvalidOperationException
+        var snapshot = items.ToArray();
+
         var thread = new Thread(() =>
         {
-            foreach (var item in items)
+            try
             {
-                if (token.IsCancellationRequested) return;
-
-                ImageSource? thumb = null;
-                if (item.FirstSceneId is { } sceneId)
+                foreach (var item in snapshot)
                 {
-                    var sceneThumb = Path.Combine(AppPaths.ThumbnailDirectory, $"scene-{sceneId}.jpg");
-                    if (File.Exists(sceneThumb)) thumb = LoadBitmap(sceneThumb);
+                    if (token.IsCancellationRequested) return;
+
+                    ImageSource? thumb = null;
+                    if (item.FirstSceneId is { } sceneId)
+                    {
+                        var sceneThumb = Path.Combine(AppPaths.ThumbnailDirectory, $"scene-{sceneId}.jpg");
+                        if (File.Exists(sceneThumb)) thumb = LoadBitmap(sceneThumb);
+                    }
+
+                    thumb ??= ShellVideoInfo.TryGetThumbnail(item.FullPath);
+                    var resolution = ShellVideoInfo.TryGetResolution(item.FullPath);
+
+                    if (token.IsCancellationRequested) return;
+                    if (thumb is null && string.IsNullOrEmpty(resolution)) continue;
+
+                    dispatcher.BeginInvoke(() =>
+                    {
+                        if (thumb is not null) item.Thumbnail = thumb;
+                        if (!string.IsNullOrEmpty(resolution)) item.Resolution = resolution;
+                    });
                 }
-
-                thumb ??= ShellVideoInfo.TryGetThumbnail(item.FullPath);
-                var resolution = ShellVideoInfo.TryGetResolution(item.FullPath);
-
-                if (token.IsCancellationRequested) return;
-                if (thumb is null && string.IsNullOrEmpty(resolution)) continue;
-
-                dispatcher.BeginInvoke(() =>
-                {
-                    if (thumb is not null) item.Thumbnail = thumb;
-                    if (!string.IsNullOrEmpty(resolution)) item.Resolution = resolution;
-                });
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn("后台加载视频缩略图与分辨率失败", exception);
             }
         })
         {

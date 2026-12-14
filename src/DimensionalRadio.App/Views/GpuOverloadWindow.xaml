@@ -1,0 +1,103 @@
+<Window x:Class="DimensionalRadio.App.Views.GpuOverloadWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="430" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" ShowInTaskbar="False"
+        Topmost="True"
+        WindowStartupLocation="CenterOwner"
+        Foreground="{DynamicResource TextBrush}"
+        UseLayoutRounding="True"
+        FontFamily="{StaticResource UiFont}">
+
+    <Border Background="{DynamicResource PanelBrush}"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="1"
+            CornerRadius="{StaticResource R18}"
+            Padding="24,22,24,20" Margin="14">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="28" ShadowDepth="5" Opacity="0.35" />
+        </Border.Effect>
+
+        <StackPanel>
+            <!-- 标题与状态胶囊 -->
+            <DockPanel LastChildFill="False">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <Border Width="28" Height="28" CornerRadius="{StaticResource R8}"
+                            Background="{DynamicResource AccentSoftBrush}" Margin="0,0,10,0">
+                        <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets"
+                                   FontSize="14" Foreground="{DynamicResource AccentBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="GPU 占用异常" FontSize="{StaticResource Fs17}"
+                               FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <Border DockPanel.Dock="Right" CornerRadius="10" Padding="9,4"
+                        Background="{DynamicResource PanelAltBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        VerticalAlignment="Center">
+                    <TextBlock x:Name="MetricBadgeText" FontSize="{StaticResource Fs11_5}"
+                               Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                </Border>
+            </DockPanel>
+
+            <!-- 客观说明 -->
+            <TextBlock x:Name="MessageText" Margin="0,12,0,0"
+                       TextWrapping="Wrap" LineHeight="21"
+                       Foreground="{DynamicResource MutedBrush}" />
+
+            <!-- 规整操作区 -->
+            <StackPanel Margin="0,18,0,0">
+                <Button x:Name="DisableQualityButton" Content="关闭画质增强"
+                        Style="{StaticResource PrimaryButton}"
+                        HorizontalAlignment="Stretch"
+                        Padding="14,10"
+                        Visibility="Collapsed"
+                        Click="DisableQualityClicked" />
+
+                <Grid x:Name="SecondaryRow" Margin="0,8,0,0" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="WallpaperCol" Width="*" />
+                        <ColumnDefinition x:Name="GapCol" Width="8" />
+                        <ColumnDefinition x:Name="ShowCol" Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button x:Name="CloseWallpaperButton" Grid.Column="0" Content="关闭壁纸"
+                            Style="{StaticResource GhostButton}"
+                            HorizontalAlignment="Stretch"
+                            Padding="12,9"
+                            Visibility="Collapsed"
+                            Click="CloseWallpaperClicked" />
+
+                    <Button x:Name="CloseShowButton" Grid.Column="2" Content="关闭演出"
+                            Style="{StaticResource GhostButton}"
+                            HorizontalAlignment="Stretch"
+                            Padding="12,9"
+                            Visibility="Collapsed"
+                            Click="CloseShowClicked" />
+                </Grid>
+            </StackPanel>
+
+            <!-- 底部分割线与次要文字入口 -->
+            <Border Margin="0,16,0,10" Height="1" Background="{DynamicResource BorderBrush}" Opacity="0.7" />
+
+            <DockPanel LastChildFill="False">
+                <Button x:Name="ReportButton" Content="报告问题"
+                        Style="{StaticResource GhostButton}"
+                        Padding="10,6"
+                        FontSize="{StaticResource Fs12}"
+                        Visibility="Collapsed"
+                        DockPanel.Dock="Left"
+                        Click="ReportClicked" />
+
+                <Button x:Name="IgnoreButton" Content="忽略本次"
+                        Style="{StaticResource GhostButton}"
+                        Padding="10,6"
+                        FontSize="{StaticResource Fs12}"
+                        DockPanel.Dock="Right"
+                        Click="IgnoreClicked" />
+            </DockPanel>
+        </StackPanel>
+    </Border>
+</Window>

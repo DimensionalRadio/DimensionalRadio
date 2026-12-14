@@ -53,6 +53,8 @@ internal sealed class ShowStageHost : IDisposable
     private readonly ShowViewModel _viewModel;
     private readonly DispatcherTimer _renderTimer;
     private readonly DispatcherTimer _beatTimer;
+    private readonly object _compositionLock = new();
+    private volatile bool _disposed;
 
     private IntPtr _handle;
     private IntPtr _desktopHost;
@@ -119,13 +121,17 @@ internal sealed class ShowStageHost : IDisposable
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (_disposed || !_visible || !_attached) return;
         // 鼓点 60 冲自己走轻量通道，别触发整帧重建
         if (e.PropertyName == nameof(ShowViewModel.BeatPulse)) return;
         PushFrame();
     }
 
-    private void OnProgressPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) =>
+    private void OnProgressPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (_disposed || !_visible || !_attached) return;
         PushFrame();
+    }
 
     public bool IsVisible => _visible;
 
@@ -213,6 +219,10 @@ internal sealed class ShowStageHost : IDisposable
             RenderFrame();
             if (!_gpuPending) _renderTimer.Start();
         }
+        else
+        {
+            PushFrame();
+        }
 
         _effects?.Resume();
     }
@@ -236,12 +246,15 @@ internal sealed class ShowStageHost : IDisposable
         var monitor = Monitors.Of(monitorIndex);
         if (!GetWindowRect(_desktopHost, out var hostRect)) return;
 
+        _windowWidth = Math.Max(1, monitor.Width);
+        _windowHeight = Math.Max(1, monitor.Height);
+
         if (_source is not null)
         {
             _source.SetMonitor(monitor);
         }
 
-        if (!_gpuActive && (monitor.Width != _windowWidth || monitor.Height != _windowHeight))
+        if (!_gpuActive)
         {
             CreateRenderSurface(monitor.Width, monitor.Height);
             RenderFrame();
@@ -272,105 +285,118 @@ internal sealed class ShowStageHost : IDisposable
 
     private bool TryCreateComposition(IntPtr sourceHandle)
     {
-        if (sourceHandle == IntPtr.Zero || _handle == IntPtr.Zero) return false;
-
-        // 调试开关：DIMRADIO_FX=off 完全不进 DirectComposition，用来量纯 WPF 基线
-        if (string.Equals(Environment.GetEnvironmentVariable("DIMRADIO_FX"), "off", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        const int driverHardware = 1;
-        const int createBgra = 0x20;
-        const int sdkVersion = 7;
-        var d3dResult = D3D11CreateDevice(IntPtr.Zero, driverHardware, IntPtr.Zero, createBgra,
-            IntPtr.Zero, 0, sdkVersion, out _d3dDevice, out _, out _d3dContext);
-        if (d3dResult != 0 || _d3dDevice == IntPtr.Zero)
+        lock (_compositionLock)
         {
-            RadioLog.Warn($"演出层：D3D11 设备创建失败 0x{d3dResult:X8}");
-            return false;
-        }
+            if (_disposed || !_attached || sourceHandle == IntPtr.Zero || _handle == IntPtr.Zero) return false;
 
-        var dxgiIid = new Guid("54EC77FA-1377-44E6-8C32-88FD5F44C84C");
-        if (Marshal.QueryInterface(_d3dDevice, in dxgiIid, out _dxgiDevice) != 0 || _dxgiDevice == IntPtr.Zero)
-        {
-            RadioLog.Warn("演出层：拿不到 IDXGIDevice");
-            ReleaseComposition();
-            return false;
-        }
+            // 调试开关：DIMRADIO_FX=off 完全不进 DirectComposition，用来量纯 WPF 基线
+            if (string.Equals(Environment.GetEnvironmentVariable("DIMRADIO_FX"), "off", StringComparison.OrdinalIgnoreCase))
+                return false;
 
-        var iid = new Guid("C37EA93A-E7AA-450D-B16F-9746CB0407F3");
-        var result = DCompositionCreateDevice(_dxgiDevice, ref iid, out _compositionDevice);
-        if (result != 0 || _compositionDevice == IntPtr.Zero)
-        {
-            RadioLog.Warn($"演出层：DirectComposition 设备创建失败 0x{result:X8}");
-            ReleaseComposition();
-            return false;
-        }
+            const int driverHardware = 1;
+            const int createBgra = 0x20;
+            const int sdkVersion = 7;
+            var d3dResult = D3D11CreateDevice(IntPtr.Zero, driverHardware, IntPtr.Zero, createBgra,
+                IntPtr.Zero, 0, sdkVersion, out _d3dDevice, out _, out _d3dContext);
+            if (d3dResult != 0 || _d3dDevice == IntPtr.Zero)
+            {
+                RadioLog.Warn($"演出层：D3D11 设备创建失败 0x{d3dResult:X8}");
+                return false;
+            }
 
-        result = CreateTarget(_compositionDevice, _handle, 0, out _compositionTarget);
-        if (result != 0)
-        {
-            RadioLog.Warn($"演出层：DirectComposition 目标创建失败 0x{result:X8}");
-            ReleaseComposition();
-            return false;
-        }
+            var dxgiIid = new Guid("54EC77FA-1377-44E6-8C32-88FD5F44C84C");
+            if (Marshal.QueryInterface(_d3dDevice, in dxgiIid, out _dxgiDevice) != 0 || _dxgiDevice == IntPtr.Zero)
+            {
+                RadioLog.Warn("演出层：拿不到 IDXGIDevice");
+                ReleaseCompositionLocked();
+                return false;
+            }
 
-        result = CreateVisual(_compositionDevice, out _compositionVisual);
-        if (result != 0)
-        {
-            RadioLog.Warn($"演出层：DirectComposition visual 创建失败 0x{result:X8}");
-            ReleaseComposition();
-            return false;
-        }
+            var iid = new Guid("C37EA93A-E7AA-450D-B16F-9746CB0407F3");
+            var result = DCompositionCreateDevice(_dxgiDevice, ref iid, out _compositionDevice);
+            if (result != 0 || _compositionDevice == IntPtr.Zero)
+            {
+                RadioLog.Warn($"演出层：DirectComposition 设备创建失败 0x{result:X8}");
+                ReleaseCompositionLocked();
+                return false;
+            }
 
-        result = CreateSurfaceFromHwnd(_compositionDevice, sourceHandle, out _compositionSurface);
-        if (result != 0)
-        {
-            RadioLog.Warn($"演出层：DirectComposition 源表面创建失败 0x{result:X8}");
-            ReleaseComposition();
-            return false;
-        }
+            result = CreateTarget(_compositionDevice, _handle, 0, out _compositionTarget);
+            if (result != 0)
+            {
+                RadioLog.Warn($"演出层：DirectComposition 目标创建失败 0x{result:X8}");
+                ReleaseCompositionLocked();
+                return false;
+            }
 
-        result = SetVisualContent(_compositionVisual, _compositionSurface);
-        if (result != 0)
-        {
-            RadioLog.Warn($"演出层：DirectComposition 内容绑定失败 0x{result:X8}");
-            ReleaseComposition();
-            return false;
-        }
+            result = CreateVisual(_compositionDevice, out _compositionVisual);
+            if (result != 0)
+            {
+                RadioLog.Warn($"演出层：DirectComposition visual 创建失败 0x{result:X8}");
+                ReleaseCompositionLocked();
+                return false;
+            }
 
-        result = SetTargetRoot(_compositionTarget, _compositionVisual);
-        if (result != 0)
-        {
-            RadioLog.Warn($"演出层：DirectComposition 根节点绑定失败 0x{result:X8}");
-            ReleaseComposition();
-            return false;
-        }
+            result = CreateSurfaceFromHwnd(_compositionDevice, sourceHandle, out _compositionSurface);
+            if (result != 0)
+            {
+                RadioLog.Warn($"演出层：DirectComposition 源表面创建失败 0x{result:X8}");
+                ReleaseCompositionLocked();
+                return false;
+            }
 
-        // 特效层自己一张 swapchain，压在 WPF 表面上面当前景。建不起来不影响主画面，GDI 那条路照走。
-        _effects = new ShowEffectChannel(_d3dDevice, _d3dContext, _dxgiDevice,
-            _compositionDevice, _compositionTarget, _compositionVisual, _viewModel.ReadSpectrum,
-            () => _viewModel.CurrentStageFx);
-        if (!_effects.Create(_windowWidth, _windowHeight))
-        {
-            _effects = null;
-        }
+            result = SetVisualContent(_compositionVisual, _compositionSurface);
+            if (result != 0)
+            {
+                RadioLog.Warn($"演出层：DirectComposition 内容绑定失败 0x{result:X8}");
+                ReleaseCompositionLocked();
+                return false;
+            }
 
-        result = CommitComposition(_compositionDevice);
-        if (result != 0)
-        {
-            RadioLog.Warn($"演出层：DirectComposition 提交失败 0x{result:X8}");
-            ReleaseComposition();
-            return false;
-        }
+            result = SetTargetRoot(_compositionTarget, _compositionVisual);
+            if (result != 0)
+            {
+                RadioLog.Warn($"演出层：DirectComposition 根节点绑定失败 0x{result:X8}");
+                ReleaseCompositionLocked();
+                return false;
+            }
 
-        return true;
+            // 特效层自己一张 swapchain，压在 WPF 表面上面当前景。建不起来不影响主画面，GDI 那条路照走。
+            _effects = new ShowEffectChannel(_d3dDevice, _d3dContext, _dxgiDevice,
+                _compositionDevice, _compositionTarget, _compositionVisual, _viewModel.ReadSpectrum,
+                () => _viewModel.CurrentStageFx);
+            if (!_effects.Create(_windowWidth, _windowHeight))
+            {
+                _effects = null;
+            }
+
+            result = CommitComposition(_compositionDevice);
+            if (result != 0)
+            {
+                RadioLog.Warn($"演出层：DirectComposition 提交失败 0x{result:X8}");
+                ReleaseCompositionLocked();
+                return false;
+            }
+
+            return true;
+        }
     }
 
     private void ReleaseComposition()
     {
+        lock (_compositionLock)
+            ReleaseCompositionLocked();
+    }
+
+    private void ReleaseCompositionLocked()
+    {
         // 特效层持有 composition 的 visual，必须先拆，否则根节点上挂着已经释放的对象
-        _effects?.Dispose();
-        _effects = null;
+        if (_effects is not null)
+        {
+            _effects.DeviceLost -= OnEffectsDeviceLost;
+            _effects.Dispose();
+            _effects = null;
+        }
 
         if (_compositionSurface != IntPtr.Zero)
         {
@@ -533,8 +559,8 @@ internal sealed class ShowStageHost : IDisposable
     {
         if (_bits == IntPtr.Zero) return;
 
-        var length = _pixelWidth * _pixelHeight * 4;
-        Marshal.Copy(new byte[length], 0, _bits, length);
+        var length = (UIntPtr)(uint)(_pixelWidth * _pixelHeight * 4);
+        RtlZeroMemory(_bits, length);
 
         if (_handle != IntPtr.Zero)
         {
@@ -618,7 +644,7 @@ internal sealed class ShowStageHost : IDisposable
             _uiDispatcher.BeginInvoke(() =>
             {
                 var source = _source;
-                if (!_attached || source is null || source.Handle != handle)
+                if (_disposed || !_attached || source is null || source.Handle != handle)
                 {
                     if (success) ReleaseComposition();
                     return;
@@ -631,8 +657,10 @@ internal sealed class ShowStageHost : IDisposable
                     ClearGdiSurface();
                     _gpuActive = true;
                     _renderTimer.Stop();
+                    if (_effects is not null) _effects.DeviceLost += OnEffectsDeviceLost;
                     RadioLog.Info("演出层已切换到 DirectComposition");
-                    PushFrame();
+                    if (_visible) PushFrame();
+                    else _effects?.Suspend();
                 }
                 else
                 {
@@ -700,6 +728,7 @@ internal sealed class ShowStageHost : IDisposable
             IsCoverVisible = _viewModel.IsCoverVisible,
             IsLyricVisible = _viewModel.IsLyricVisible,
             IsTranslationVisible = _viewModel.IsTranslationVisible,
+            IsRomanizationVisible = _viewModel.IsRomanizationVisible,
             IsProgressVisible = _viewModel.IsProgressVisible,
             IsPlaying = _viewModel.IsPlaying,
             IsVinyl = _viewModel.IsVinyl,
@@ -715,6 +744,7 @@ internal sealed class ShowStageHost : IDisposable
             Artist = _viewModel.Artist,
             LyricText = _viewModel.LyricText,
             LyricTranslation = _viewModel.LyricTranslation,
+            LyricRomanization = _viewModel.LyricRomanization,
             ProgressFraction = _viewModel.Progress.Fraction,
             ProgressPosition = _viewModel.Progress.PositionText,
             ProgressDuration = _viewModel.Progress.DurationText,
@@ -725,8 +755,30 @@ internal sealed class ShowStageHost : IDisposable
         };
     }
 
+    private void OnEffectsDeviceLost()
+    {
+        _uiDispatcher.BeginInvoke(() =>
+        {
+            if (_disposed || !_attached) return;
+
+            RadioLog.Warn("演出层：检测到 GPU 设备丢失，回退到 GDI 渲染");
+            _gpuActive = false;
+            _gpuPending = false;
+            ReleaseComposition();
+            if (_visible)
+            {
+                RenderFrame();
+                _renderTimer.Start();
+            }
+        });
+    }
+
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+        _attached = false;
+
         _renderTimer.Stop();
         _beatTimer.Stop();
         _visible = false;
@@ -835,6 +887,9 @@ internal sealed class ShowStageHost : IDisposable
         public string ClassName;
         public IntPtr SmallIcon;
     }
+
+    [DllImport("kernel32.dll", EntryPoint = "RtlZeroMemory")]
+    private static extern void RtlZeroMemory(IntPtr destination, UIntPtr length);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string? moduleName);

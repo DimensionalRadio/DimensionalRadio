@@ -39,6 +39,8 @@ public partial class NowPlayingView : UserControl
     private double _lastSpectrumWidth;
     private int _rawBandCount;
     private DateTimeOffset _lastTickAt;
+    private string _lastHdHintKey = string.Empty;
+    private string _lastAnimatedCoverTrackKey = string.Empty;
 
     public NowPlayingView()
     {
@@ -64,6 +66,7 @@ public partial class NowPlayingView : UserControl
         RebuildSpectrumIfNeeded(force: true);
         UpdateSpectrumRunning();
         ApplyViewMode(animate: false);
+        FlashHdCoverHintIfNeeded();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -71,6 +74,7 @@ public partial class NowPlayingView : UserControl
         App.ThemeChanged -= ApplySpectrumBrush;
         _spectrumTimer.Stop();
         _viewTransitionSerial++;
+        _lastAnimatedCoverTrackKey = string.Empty;
         DisposeEmbeddedLyrics();
         Unhook();
     }
@@ -105,12 +109,50 @@ public partial class NowPlayingView : UserControl
             return;
         }
 
+        if (e.PropertyName == nameof(NowPlayingViewModel.CoverEnhanced))
+        {
+            FlashHdCoverHintIfNeeded();
+            return;
+        }
+
         if (e.PropertyName != nameof(NowPlayingViewModel.Cover)) return;
 
-        // 切歌换封面时柔和淡入，不闪屏，同时刷新面积频谱的封面跟随色。
-        CoverArt.BeginAnimation(OpacityProperty,
-            new DoubleAnimation(0.25, 1, TimeSpan.FromMilliseconds(240)) { EasingFunction = EaseOut });
+        // 切歌首次换封面时柔和淡入；同首歌的高清封面替换直接无感原位替换。
+        if (_boundVm is not null && _boundVm.Cover is not null)
+        {
+            var trackKey = $"{_boundVm.Title}|{_boundVm.Artist}";
+            if (!string.Equals(trackKey, _lastAnimatedCoverTrackKey, StringComparison.Ordinal))
+            {
+                _lastAnimatedCoverTrackKey = trackKey;
+                CoverArt.BeginAnimation(OpacityProperty,
+                    new DoubleAnimation(0.25, 1, TimeSpan.FromMilliseconds(240)) { EasingFunction = EaseOut });
+            }
+        }
         ApplySpectrumBrush();
+        FlashHdCoverHintIfNeeded();
+    }
+
+    private void FlashHdCoverHintIfNeeded()
+    {
+        if (_boundVm is null || !_boundVm.CoverEnhanced)
+        {
+            HdCoverFlashHint.BeginAnimation(OpacityProperty, null);
+            HdCoverFlashHint.Opacity = 0;
+            return;
+        }
+
+        if (!IsVisible) return;
+
+        var key = $"{_boundVm.Title}|{_boundVm.Artist}";
+        if (string.Equals(key, _lastHdHintKey, StringComparison.Ordinal)) return;
+        _lastHdHintKey = key;
+
+        var anim = new DoubleAnimationUsingKeyFrames();
+        anim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(220))) { EasingFunction = EaseOut });
+        anim.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(2400))));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(2850))) { EasingFunction = EaseIn });
+        HdCoverFlashHint.BeginAnimation(OpacityProperty, anim);
     }
 
     private void ApplyViewMode(bool animate)

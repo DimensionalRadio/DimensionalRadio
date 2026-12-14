@@ -462,7 +462,7 @@
                             <Style.Triggers>
                                 <MultiDataTrigger>
                                     <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding Progress.IsVisible}" Value="True" />
+                                        <Condition Binding="{Binding NowPlaying.HasSession}" Value="True" />
                                         <Condition Binding="{Binding IsNowPlayingOpen}" Value="False" />
                                     </MultiDataTrigger.Conditions>
                                     <Setter Property="Visibility" Value="Visible" />

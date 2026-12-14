@@ -16,6 +16,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shell;
 using System.Windows.Threading;
+using DimensionalRadio.Plugins;
 using DimensionalRadio.Plugins.Shared;
 
 namespace DimensionalRadio.Plugins.NixieClock;
@@ -129,16 +130,28 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
     private NixieConfig _applied;
     private Image[] _tubes = [];
     private readonly int[] _shown = [-1, -1, -1, -1, -1, -1, -1];
+    internal sealed record SongWorldLine(string Key, int Value, bool IsSteinsGate);
+
     private readonly Action<string, string> _writeSetting;
+    private readonly Func<PlaybackInfo?>? _readPlayback;
+    private readonly Action? _onRequestExit;
     private readonly Random _rng = new();
     private DivergenceState _divergence = LoadDivergence();
+    private SongWorldLine? _songOverride;
+    private string _songKey = string.Empty;
+    private DateTime _songShakeUntil;
     private bool _placed;
     private bool _closed;
     private bool _buttonAtBottom;
 
-    public NixieClockWindow(Func<NixieConfig> readConfig, Action<string, string> writeSetting)
+    private bool EffectiveDivergenceMode => _applied.DivergenceMode || _songOverride is not null;
+
+    public NixieClockWindow(Func<NixieConfig> readConfig, Action<string, string> writeSetting,
+        Func<PlaybackInfo?>? readPlayback = null, Action? onRequestExit = null)
     {
         _writeSetting = writeSetting;
+        _readPlayback = readPlayback;
+        _onRequestExit = onRequestExit;
         _applied = readConfig();
 
         WindowStyle = WindowStyle.None;
@@ -262,6 +275,7 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
             else _tick.Stop();
         };
 
+        SyncSongWorldLine(allowRebuild: false);
         ApplyConfig(_applied);
     }
 
@@ -294,7 +308,8 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
     {
         if (_closed) return;
 
-        var structureChanged = _tubes.Length != TubeCount(config) ||
+        var divergenceOn = EffectiveDivergenceMode;
+        var structureChanged = _tubes.Length != TubeCount(config, divergenceOn) ||
             Math.Abs(_applied.TubeHeight - config.TubeHeight) > 0.01 ||
             _applied.DivergenceMode != config.DivergenceMode;
 
@@ -314,11 +329,12 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
 
         if (structureChanged) RebuildLane(config);
 
-        // 离开彩蛋模式把命中期演出清干净：辉光、两行字幕，别让残影跟着时钟走。
-        if (!config.DivergenceMode)
+        // 离开彩蛋模式且无曲目联动时把命中期演出清干净：辉光、两行字幕，别让残影跟着时钟走。
+        if (!EffectiveDivergenceMode)
         {
             ApplySteinsAmbience(false);
             ShowCaption(false);
+            UpdateWindowHeight(false);
         }
 
         ApplyFrame(config.ShowBackground, config.TubeHeight);
@@ -394,8 +410,8 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
         }
     }
 
-    private static int TubeCount(NixieConfig config) =>
-        config.DivergenceMode ? 7 : config.ShowSeconds ? 6 : 4;
+    private static int TubeCount(NixieConfig config, bool divergenceOn) =>
+        divergenceOn ? 7 : config.ShowSeconds ? 6 : 4;
 
     /// <summary>
     /// 重建管行：时钟模式时组·分组·[秒组]，探测器模式整数位·小数六位。
@@ -449,7 +465,7 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
             digits.Add(tube);
         }
 
-        if (config.DivergenceMode)
+        if (EffectiveDivergenceMode)
         {
             AddDigit();
             _lane.Children.Add(MakeSeparator());
@@ -521,9 +537,17 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
             new DoubleAnimation(0.55, 1, TimeSpan.FromMilliseconds(100)));
     }
 
-    /// <summary>对表入口：探测器模式走世界线，时钟模式照常对表。</summary>
+    /// <summary>对表入口：先检查石头门曲目联动，再按世界线或普通时钟分流。</summary>
     private void UpdateTime(bool force = false)
     {
+        if (SyncSongWorldLine()) return;
+
+        if (_songOverride is { } songLine)
+        {
+            ShowSongWorldLine(songLine);
+            return;
+        }
+
         if (_applied.DivergenceMode)
         {
             UpdateDivergence();
@@ -581,6 +605,119 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
             : _divergence.Value - _divergence.Value % 10 + _rng.Next(10);
 
         ShowDivergence(value);
+    }
+
+    /// <summary>
+    /// 检测当前播放曲目是否为《命运石之门》联动曲目。
+    /// 若曲目切换引发管数变化，则在此重建管行并返回 true（RebuildLane 内部会再次对表）。
+    /// </summary>
+    private bool SyncSongWorldLine(bool allowRebuild = true)
+    {
+        var playback = _readPlayback?.Invoke();
+        var next = playback is { HasSession: true, IsPlaying: true }
+            ? MatchSteinsSong(playback.Title)
+            : null;
+        var nextKey = next?.Key ?? string.Empty;
+
+        if (string.Equals(nextKey, _songKey, StringComparison.Ordinal)) return false;
+
+        _songKey = nextKey;
+        _songOverride = next;
+
+        if (next is not null)
+        {
+            _songShakeUntil = DateTime.UtcNow + TimeSpan.FromSeconds(next.IsSteinsGate ? 2.4 : 1.8);
+            PlayDivergenceSound();
+        }
+
+        if (!allowRebuild) return false;
+
+        var divergenceOn = EffectiveDivergenceMode;
+        if (!divergenceOn)
+        {
+            ApplySteinsAmbience(false);
+            ShowCaption(false);
+            UpdateWindowHeight(false);
+        }
+
+        if (_tubes.Length != TubeCount(_applied, divergenceOn))
+        {
+            RebuildLane(_applied);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void ShowSongWorldLine(SongWorldLine line)
+    {
+        var shaking = DateTime.UtcNow < _songShakeUntil;
+        var steins = line.IsSteinsGate;
+
+        ApplySteinsAmbience(steins && !shaking);
+        ShowCaption(steins && !shaking);
+        UpdateWindowHeight(steins && !shaking);
+
+        var value = shaking ? _rng.Next(0, DivergenceMax + 1) : line.Value;
+        ShowDivergence(value);
+    }
+
+    internal static SongWorldLine? MatchSteinsSong(string rawTitle)
+    {
+        var text = NormalizeSongTitle(rawTitle);
+        if (text.Length == 0) return null;
+
+        if (text.Contains("hackingtothegate", StringComparison.Ordinal))
+            return new("hackingtothegate", 571024, false);
+
+        if (text.Contains("ファティマ", StringComparison.Ordinal) ||
+            text.Contains("fatima", StringComparison.Ordinal))
+            return new("fatima", 1130205, false);
+
+        if (text.Contains("アマデウス", StringComparison.Ordinal) ||
+            text.Contains("amadeus", StringComparison.Ordinal))
+            return new("amadeus", 1129848, false);
+
+        if (text.Contains("スカイクラッドの観測者", StringComparison.Ordinal) ||
+            text.Contains("skyclad", StringComparison.Ordinal) ||
+            text.Contains("世界线的观测者", StringComparison.Ordinal))
+            return new("skyclad", 571015, false);
+
+        if (text.Contains("gateofsteiner", StringComparison.Ordinal))
+            return new("gateofsteiner", SteinsGateValue, true);
+
+        if (text.Contains("いつもこの場所で", StringComparison.Ordinal) ||
+            text.Contains("一直在这个地方", StringComparison.Ordinal) ||
+            text.Contains("itsumokonobashode", StringComparison.Ordinal))
+            return new("itsumo", SteinsGateValue, true);
+
+        if (text.Contains("あなたの選んだこの時を", StringComparison.Ordinal))
+            return new("anata", SteinsGateValue, true);
+
+        return null;
+    }
+
+    private static string NormalizeSongTitle(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+
+        var buffer = new char[text.Length];
+        var length = 0;
+        foreach (var c in text)
+        {
+            if (char.IsWhiteSpace(c)) continue;
+            if (c is '.' or ',' or '!' or '?' or '(' or ')' or '（' or '）' or '、' or '。' or '，' or '！' or '？'
+                or '「' or '」' or '『' or '』' or '【' or '】' or '-' or '_' or '~' or '～' or ':' or '：' or '・' or '\'')
+                continue;
+
+            buffer[length++] = c switch
+            {
+                'á' or 'Á' => 'a',
+                _ => char.ToLowerInvariant(c)
+            };
+        }
+
+        return new string(buffer, 0, length);
     }
 
     /// <summary>
@@ -987,7 +1124,11 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
     private void AddExitItem(ContextMenu menu)
     {
         var exit = new MenuItem { Header = "退出" };
-        exit.Click += (_, _) => _writeSetting("enabled", "false");
+        exit.Click += (_, _) =>
+        {
+            if (_onRequestExit is not null) _onRequestExit();
+            else _writeSetting("enabled", "false");
+        };
         menu.Items.Add(exit);
     }
 

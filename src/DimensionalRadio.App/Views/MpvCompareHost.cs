@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace DimensionalRadio.App.Views;
 
@@ -66,8 +67,11 @@ public sealed class MpvCompareHost : HwndHost
     {
         EnsureClass();
 
-        var w = Math.Max(1, (int)Math.Round(ActualWidth));
-        var h = Math.Max(1, (int)Math.Round(ActualHeight));
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        var sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        var w = Math.Max(1, (int)Math.Round(ActualWidth * sx));
+        var h = Math.Max(1, (int)Math.Round(ActualHeight * sy));
         _widthPx = w;
         _heightPx = h;
         var splitPx = Math.Clamp((int)Math.Round(w * _splitRatio), 0, w);

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="致谢与版权"
-        Width="660" Height="580"
+        Width="580" Height="460"
         WindowStyle="None"
         ResizeMode="CanResize"
         WindowStartupLocation="CenterOwner"
@@ -32,23 +32,15 @@
             </Button>
         </Grid>
 
-        <ScrollViewer Grid.Row="1" Margin="24,0,24,22" VerticalScrollBarVisibility="Hidden"
+        <ScrollViewer Grid.Row="1" Margin="24,0,24,20" VerticalScrollBarVisibility="Hidden"
                       HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
             <StackPanel>
-                <!-- 主程序版权 -->
-                <TextBlock Text="主程序" Style="{StaticResource SectionTitle}" Margin="2,0,0,10" />
-                <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R12}" Padding="18,14" Margin="0,0,0,18">
+                <!-- 体验与测试鸣谢（置顶首屏） -->
+                <TextBlock Text="体验与测试鸣谢" Style="{StaticResource SectionTitle}" Margin="2,0,0,10" />
+                <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R12}" Padding="16,12" Margin="0,0,0,18">
                     <StackPanel>
-                        <TextBlock Text="次元电台 Dimensional Radio" FontSize="{StaticResource Fs15}" FontWeight="SemiBold" />
-                        <TextBlock Text="© Gorden · Apache-2.0" Style="{StaticResource Caption}" Margin="0,5,0,0" />
-                    </StackPanel>
-                </Border>
-
-                <!-- 特别鸣谢 / 赞助者名单（置顶在插件之前，避免被长插件列表压到最底；无数据时不占位） -->
-                <StackPanel x:Name="SponsorsSection" Margin="0,0,0,18" Visibility="Collapsed">
-                    <TextBlock Text="赞助与特别鸣谢" Style="{StaticResource SectionTitle}" Margin="2,0,0,10" />
-                    <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R12}" Padding="16,12">
-                        <ItemsControl x:Name="SponsorList">
+                        <TextBlock Text="感谢在测试中持续反馈体验与协助排查问题" Style="{StaticResource Caption}" Margin="2,0,0,10" />
+                        <ItemsControl x:Name="TesterList">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <WrapPanel Orientation="Horizontal" />
@@ -56,59 +48,105 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R12}"
-                                            Padding="12,5" Margin="0,0,8,8"
-                                            ToolTip="{Binding TooltipText}">
-                                        <TextBlock Text="{Binding DisplayLabel}" FontSize="{StaticResource Fs12}" Foreground="{DynamicResource AccentBrush}" />
+                                    <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="18"
+                                            Padding="6,5,14,5" Margin="0,0,10,4">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Grid Width="28" Height="28" Margin="0,0,9,0">
+                                                <Ellipse Fill="{DynamicResource PanelAltBrush}" />
+                                                <TextBlock Text="{Binding Initial}" FontSize="{StaticResource Fs12}" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource AccentBrush}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <Ellipse>
+                                                    <Ellipse.Fill>
+                                                        <ImageBrush ImageSource="{Binding Avatar}" Stretch="UniformToFill" />
+                                                    </Ellipse.Fill>
+                                                </Ellipse>
+                                            </Grid>
+                                            <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs13}" FontWeight="SemiBold"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
                                     </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                    </Border>
-                </StackPanel>
+                    </StackPanel>
+                </Border>
 
-                <!-- 已加载插件作者与版权（双列紧凑网格，大幅压缩纵向滚动） -->
+                <!-- 已加载插件（按作者与协议分组聚合 + 胶囊平铺） -->
                 <StackPanel x:Name="PluginsSection">
                     <TextBlock Text="已加载插件" Style="{StaticResource SectionTitle}" Margin="2,0,0,10" />
-                    <ItemsControl x:Name="PluginList" Margin="0,0,-8,0">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <UniformGrid Columns="2" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
+                    <ItemsControl x:Name="PluginGroupList">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R12}"
-                                        Padding="14,11" Margin="0,0,8,8">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
+                                        Padding="16,13" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
 
-                                        <StackPanel VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs13}" FontWeight="SemiBold"
-                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}"
-                                                        Padding="6,1" Margin="7,0,0,0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Version, StringFormat=v{0}}" FontSize="{StaticResource Fs10}"
-                                                               Foreground="{DynamicResource AccentBrush}" />
-                                                </Border>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding AuthorTitle}" FontSize="{StaticResource Fs13}"
+                                                           FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding MetaText}" Style="{StaticResource Caption}"
+                                                           FontSize="{StaticResource Fs11_5}" VerticalAlignment="Center"
+                                                           Margin="8,0,0,0"
+                                                           Visibility="{Binding HasMeta, Converter={StaticResource BoolToVisibility}}" />
                                             </StackPanel>
-                                            <TextBlock Text="{Binding MetaLine}" Style="{StaticResource Caption}"
-                                                       FontSize="{StaticResource Fs11_5}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
 
-                                        <Button Grid.Column="1" Content="主页" Style="{StaticResource GhostButton}"
-                                                Padding="9,3" FontSize="{StaticResource Fs11}" VerticalAlignment="Center" Margin="8,0,0,0"
-                                                Visibility="{Binding HasHomepage, Converter={StaticResource BoolToVisibility}}"
-                                                Click="OpenHomepageClicked" Tag="{Binding Homepage}" />
-                                    </Grid>
+                                            <TextBlock Grid.Column="1" Text="{Binding CountText}" Style="{StaticResource Caption}"
+                                                       FontSize="{StaticResource Fs11}" VerticalAlignment="Center" />
+                                        </Grid>
+
+                                        <ItemsControl ItemsSource="{Binding Items}" Margin="0,10,0,-7">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="{DynamicResource PanelAltBrush}"
+                                                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                                            CornerRadius="{StaticResource R8}" Padding="9,4" Margin="0,0,7,7"
+                                                            Tag="{Binding Homepage}" MouseLeftButtonUp="OpenPluginChipClicked">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding HasHomepage}" Value="True">
+                                                                        <Setter Property="Cursor" Value="Hand" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs12}" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding Version, StringFormat=v{0}}" FontSize="{StaticResource Fs10}"
+                                                                       Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
+                                                                       Margin="6,0,0,0" />
+                                                            <TextBlock Text="↗" FontSize="{StaticResource Fs10}"
+                                                                       Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"
+                                                                       Margin="4,0,0,0"
+                                                                       Visibility="{Binding HasHomepage, Converter={StaticResource BoolToVisibility}}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
                                 </Border>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                </StackPanel>
+
+                <!-- 主程序版权压底页脚 -->
+                <StackPanel Margin="0,14,0,4">
+                    <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Opacity="0.6" Margin="0,0,0,12" />
+                    <TextBlock Text="次元电台 Dimensional Radio · © Gorden · Apache-2.0"
+                               Style="{StaticResource Caption}" HorizontalAlignment="Center" />
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>

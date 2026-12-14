@@ -23,6 +23,7 @@ public partial class App : Application
     private SettingsStore? _settings;
     private TrayIcon? _tray;
     private GlobalHotkeyManager? _hotkeys;
+    private GpuOverloadGuard? _gpuGuard;
     private static ResourceDictionary? _paletteSlot;
 
     /// <summary>占用住这个命名互斥体，一个用户会话里就只能有一份在跑。</summary>
@@ -176,6 +177,8 @@ public partial class App : Application
             _hotkeys = new GlobalHotkeyManager(OnHotkeyTriggered);
             Hotkeys = _hotkeys;
             _hotkeys.Apply(settings.Current.HotkeysEnabled, settings.Current.Hotkeys);
+
+            _gpuGuard = new GpuOverloadGuard(_runtime, (MainWindow?.DataContext as MainViewModel)?.Show);
 
             if (!string.IsNullOrWhiteSpace(launchPackPath))
             {
@@ -809,6 +812,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _gpuGuard?.Dispose();
         _hotkeys?.Dispose();
         Hotkeys = null;
         Host?.Dispose();

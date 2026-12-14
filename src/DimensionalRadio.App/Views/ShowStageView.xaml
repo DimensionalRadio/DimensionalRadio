@@ -182,6 +182,12 @@
         <!-- 「時を刻む唄」专属粒子层，别的歌不进场。 -->
         <views:ClockSongEffects IsHitTestVisible="False" />
 
+        <!-- 「一番の宝物」专属四段推进，Yui ver. 与 Original ver. 共用，别的歌不进场。 -->
+        <views:TreasureSongEffects IsHitTestVisible="False" />
+
+        <!-- 「Philosophyz」专属五段推进，常驻星尘随段落换色温，别的歌不进场。 -->
+        <views:RewriteSongEffects IsHitTestVisible="False" />
+
         <!-- 星轨：封面周围的低亮度轨道和上方掠过的一条星尘 -->
         <Canvas x:Name="StarOrbit" IsHitTestVisible="False" ClipToBounds="True" Opacity="0.9">
             <Ellipse Canvas.Left="-180" Canvas.Top="150" Width="920" Height="560"
@@ -309,7 +315,7 @@
                             </Rectangle>
                             <TextBlock Text="♪" FontSize="64" Foreground="#38FFFFFF"
                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <Image Source="{Binding Cover}" Stretch="UniformToFill"
+                            <Image x:Name="ClassicCoverImage" Source="{Binding Cover}" Stretch="UniformToFill"
                                    RenderOptions.BitmapScalingMode="HighQuality" />
                             <Rectangle Height="120" VerticalAlignment="Bottom" IsHitTestVisible="False">
                                 <Rectangle.Fill>
@@ -329,9 +335,10 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="96" />
                         <RowDefinition Height="28" />
-                        <RowDefinition Height="140" />
+                        <RowDefinition Height="92" />
                         <RowDefinition Height="32" />
-                        <RowDefinition Height="52" />
+                        <RowDefinition Height="36" />
+                        <RowDefinition Height="64" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Text="{Binding Title}" FontSize="38" FontWeight="SemiBold"
@@ -353,8 +360,8 @@
                         </TextBlock.Effect>
                     </TextBlock>
 
-                    <!-- 歌词超宽时在固定行里横向滑动，不截断；两行以内都走这一块 -->
-                    <ScrollViewer x:Name="LyricViewport" Grid.Row="2" Width="920" Height="116"
+                    <!-- 歌词超宽时在固定行里横向滑动，不截断 -->
+                    <ScrollViewer x:Name="LyricViewport" Grid.Row="2" Width="920" Height="70"
                                   Margin="0,18,0,0" ClipToBounds="True"
                                   HorizontalAlignment="Left"
                                   HorizontalScrollBarVisibility="Hidden"
@@ -374,8 +381,27 @@
                         </Grid>
                     </ScrollViewer>
 
-                    <ScrollViewer x:Name="SubtitleViewport" Grid.Row="3" Width="920" Height="32"
-                                  Margin="0,2,0,0" ClipToBounds="True"
+                    <ScrollViewer x:Name="RomanizationViewport" Grid.Row="3" Width="920" Height="28"
+                                  Margin="0,4,0,0" ClipToBounds="True"
+                                  HorizontalAlignment="Left"
+                                  HorizontalScrollBarVisibility="Hidden"
+                                  VerticalScrollBarVisibility="Disabled"
+                                  CanContentScroll="False" IsHitTestVisible="False"
+                                  Visibility="{Binding IsRomanizationVisible, Converter={StaticResource BoolToVisibility}}">
+                        <Grid x:Name="RomanizationContent" HorizontalAlignment="Left">
+                            <TextBlock x:Name="RomanizationMarquee" Text="{Binding LyricRomanization}" FontSize="{StaticResource Fs17}"
+                                       Foreground="#8CFFFFFF" TextWrapping="NoWrap" TextTrimming="None"
+                                       TextAlignment="Left" HorizontalAlignment="Left" Margin="0,0,96,0">
+                                <TextBlock.Effect>
+                                    <DropShadowEffect BlurRadius="10" ShadowDepth="0" Direction="270"
+                                                      Color="#B0000000" Opacity="0.7" RenderingBias="Performance" />
+                                </TextBlock.Effect>
+                            </TextBlock>
+                        </Grid>
+                    </ScrollViewer>
+
+                    <ScrollViewer x:Name="SubtitleViewport" Grid.Row="4" Width="920" Height="32"
+                                  Margin="0,4,0,0" ClipToBounds="True"
                                   HorizontalAlignment="Left"
                                   HorizontalScrollBarVisibility="Hidden"
                                   VerticalScrollBarVisibility="Disabled"
@@ -393,7 +419,7 @@
                         </Grid>
                     </ScrollViewer>
 
-                    <Grid Grid.Row="4" Margin="0,24,0,0"
+                    <Grid Grid.Row="5" Margin="0,20,0,0"
                           Width="{Binding Width, ElementName=LyricViewport}"
                           HorizontalAlignment="Left"
                           Visibility="{Binding IsProgressVisible, Converter={StaticResource BoolToVisibility}}">
@@ -561,6 +587,11 @@
                     </TextBlock.Effect>
                 </TextBlock>
 
+                <TextBlock Text="{Binding LyricRomanization}" FontSize="{StaticResource Fs15}" Foreground="#8AFFFFFF"
+                           TextAlignment="Center" HorizontalAlignment="Center" Width="1080"
+                           TextTrimming="CharacterEllipsis" Margin="0,6,0,0"
+                           Visibility="{Binding IsRomanizationVisible, Converter={StaticResource BoolToVisibility}}" />
+
                 <TextBlock Text="{Binding LyricTranslation}" FontSize="{StaticResource Fs17}" Foreground="#A8FFFFFF"
                            TextAlignment="Center" HorizontalAlignment="Center" Width="1080"
                            TextTrimming="CharacterEllipsis" Margin="0,7,0,0"
@@ -723,6 +754,9 @@
                                     <TranslateTransform x:Name="CrimeLyricSlide" />
                                 </TextBlock.RenderTransform>
                             </TextBlock>
+                            <TextBlock Text="{Binding LyricRomanization}" FontSize="{StaticResource Fs14}" Foreground="#8CFFFFFF"
+                                       TextTrimming="CharacterEllipsis" Margin="0,5,0,0"
+                                       Visibility="{Binding IsRomanizationVisible, Converter={StaticResource BoolToVisibility}}" />
                             <TextBlock Text="{Binding LyricTranslation}" FontSize="{StaticResource Fs16}" Foreground="#B8FFFFFF"
                                        TextTrimming="CharacterEllipsis" Margin="0,6,0,0"
                                        Visibility="{Binding IsTranslationVisible, Converter={StaticResource BoolToVisibility}}" />
@@ -838,6 +872,10 @@
                                               Color="#B3000000" Opacity="0.9" RenderingBias="Performance" />
                         </TextBlock.Effect>
                     </TextBlock>
+
+                    <TextBlock Text="{Binding LyricRomanization}" FontSize="{StaticResource Fs15}" Foreground="#8CFFFFFF"
+                               TextTrimming="CharacterEllipsis" Margin="0,6,0,0"
+                               Visibility="{Binding IsRomanizationVisible, Converter={StaticResource BoolToVisibility}}" />
 
                     <TextBlock Text="{Binding LyricTranslation}" FontSize="{StaticResource Fs17}" Foreground="#B4FFFFFF"
                                TextTrimming="CharacterEllipsis" Margin="0,8,0,0"

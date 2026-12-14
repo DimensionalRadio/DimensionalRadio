@@ -17,6 +17,10 @@ internal sealed class ShowEffectChannel : IDisposable
     private const int MaxRenderWidth = 1600;
     private const int MaxRenderHeight = 900;
     private const int MinFrameMs = 32;
+    private const int DxgiErrorDeviceRemoved = unchecked((int)0x887A0005);
+    private const int DxgiErrorDeviceReset = unchecked((int)0x887A0007);
+
+    public event Action? DeviceLost;
 
     private readonly IntPtr _device;
     private readonly IntPtr _context;
@@ -119,7 +123,7 @@ internal sealed class ShowEffectChannel : IDisposable
         _swapChain = D3D11.CreateCompositionSwapChain(_dxgiDevice, _device, _width, _height);
         if (_swapChain == IntPtr.Zero) return Fail("交换链");
 
-        _renderTarget = D3D11.CreateRenderTargetView(_device, D3D11.GetBackBuffer(_swapChain));
+        _renderTarget = D3D11.CreateBackBufferRenderTargetView(_device, _swapChain);
         if (_renderTarget == IntPtr.Zero) return Fail("渲染目标");
 
         _constantBuffer = D3D11.CreateConstantBuffer(_device, ConstantBufferSize);
@@ -132,8 +136,9 @@ internal sealed class ShowEffectChannel : IDisposable
             _cullNone == IntPtr.Zero) return Fail("混合状态");
 
         // 按显示器刷新率取整数分频，把帧率控制在 ~30fps
-        _syncInterval = (uint)Math.Clamp((int)Math.Round(QueryRefreshRate() / 30.0), 1, 4);
-        RadioLog.Info($"演出特效层：刷新率 {QueryRefreshRate()}Hz，Present 间隔 {_syncInterval}");
+        var refreshRate = QueryRefreshRate();
+        _syncInterval = (uint)Math.Clamp((int)Math.Round(refreshRate / 30.0), 1, 4);
+        RadioLog.Info($"演出特效层：刷新率 {refreshRate}Hz，Present 间隔 {_syncInterval}");
 
         // 图集只有 sprite 验证页用得上，正式特效全走 SDF，别白烤一张贴图占显存
         var mode = Environment.GetEnvironmentVariable("DIMRADIO_FX");
@@ -342,7 +347,7 @@ internal sealed class ShowEffectChannel : IDisposable
                 _width = renderW;
                 _height = renderH;
 
-                _renderTarget = D3D11.CreateRenderTargetView(_device, D3D11.GetBackBuffer(_swapChain));
+                _renderTarget = D3D11.CreateBackBufferRenderTargetView(_device, _swapChain);
                 if (_renderTarget == IntPtr.Zero)
                 {
                     RadioLog.Warn("演出特效层：换尺寸后重建渲染目标失败");
@@ -411,6 +416,7 @@ internal sealed class ShowEffectChannel : IDisposable
             var nextBackdropOpacity = Math.Clamp(backdropOpacity, 0f, 1f);
             if (!nextIntensity.Equals(_intensity) ||
                 !nextBackdropOpacity.Equals(_backdropOpacity) ||
+                !_dominantColor.Equals(dominantColor) ||
                 glass != _backdropGlass ||
                 blockDesktop != _backdropBlock ||
                 vignette != _backdropVignette)
@@ -446,6 +452,7 @@ internal sealed class ShowEffectChannel : IDisposable
                 _lyric = lyric;
                 _lyricGeneration++;
                 _lyricChangedAt = (float)_clock.Elapsed.TotalSeconds;
+                _idle = false;
             }
         }
     }
@@ -567,6 +574,7 @@ internal sealed class ShowEffectChannel : IDisposable
 
             if (_backdrop is not null)
             {
+                _backdrop.StageOpacity = intensity;
                 _backdrop.BackgroundOpacity = backdropOpacity;
                 _backdrop.Glass = backdropGlass;
                 _backdrop.BlockDesktop = backdropBlock;
@@ -580,7 +588,7 @@ internal sealed class ShowEffectChannel : IDisposable
             {
                 _presetTitle = title;
                 ResolveProfile(title);
-                _visibility = 0f;
+                _visibility = HasDynamicEffect() ? 0f : 1f;
             }
 
             if (!HasActiveEffect())
@@ -643,7 +651,19 @@ internal sealed class ShowEffectChannel : IDisposable
             _particles?.Flush(_draw);
 
             var result = D3D11.Present(_swapChain, _syncInterval, 0);
+            if (result == DxgiErrorDeviceRemoved || result == DxgiErrorDeviceReset)
+            {
+                RadioLog.Warn($"演出特效层：GPU 设备丢失或重置 0x{result:X8}，停止特效渲染");
+                _running = false;
+                _idle = true;
+                ThreadPool.QueueUserWorkItem(_ => DeviceLost?.Invoke());
+                return;
+            }
             if (result != 0) RadioLog.Warn($"演出特效层：Present 0x{result:X8}");
+
+            // 若当前只有静态背景且淡入已完成，直接进入休眠，保持 visual 挂载但不再 30fps 空画
+            if (!HasDynamicEffect() && _visibility >= 0.999f)
+                _idle = true;
         }
         catch (Exception exception)
         {
@@ -707,6 +727,17 @@ internal sealed class ShowEffectChannel : IDisposable
     {
         foreach (var effect in _effects)
             if (effect.IsActive && Scheduled(effect)) return true;
+
+        return false;
+    }
+
+    private bool HasDynamicEffect()
+    {
+        foreach (var effect in _effects)
+        {
+            if (ReferenceEquals(effect, _backdrop)) continue;
+            if (effect.IsActive && Scheduled(effect)) return true;
+        }
 
         return false;
     }
@@ -844,6 +875,9 @@ internal sealed class ShowEffectChannel : IDisposable
 
     private void ReleaseRenderTarget()
     {
+        if (_context != IntPtr.Zero)
+            D3D11.UnbindRenderTarget(_context);
+
         if (_renderTarget == IntPtr.Zero) return;
         Marshal.Release(_renderTarget);
         _renderTarget = IntPtr.Zero;
@@ -854,6 +888,9 @@ internal sealed class ShowEffectChannel : IDisposable
         if (_disposed) return;
         _disposed = true;
         _running = false;
+
+        if (_renderThread.IsAlive && Thread.CurrentThread != _renderThread)
+            _renderThread.Join(1000);
 
         lock (_pipeLock)
         {
@@ -876,6 +913,9 @@ internal sealed class ShowEffectChannel : IDisposable
                 Marshal.Release(_groupVisual);
                 _groupVisual = IntPtr.Zero;
             }
+
+            if (_compositionDevice != IntPtr.Zero)
+                Commit();
 
             if (_visual != IntPtr.Zero)
             {

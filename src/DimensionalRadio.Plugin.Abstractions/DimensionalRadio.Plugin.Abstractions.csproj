@@ -16,7 +16,7 @@
       所以升包版本不影响已发布插件；反过来改 src/Directory.Build.props 的 PluginContractVersion
       会让所有声明 v1 的已发布插件被拒载，别动那个。
     -->
-    <Version>1.5.0</Version>
+    <Version>1.6.0</Version>
     <Authors>Dimensional Radio</Authors>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <Description>次元电台插件开发契约。实现 IRadioPlugin 的能力接口（歌词、字幕导入、视频源、扫码登录、桌面面板、位置锁定与窗口注册），打包后即可被主程序加载。</Description>

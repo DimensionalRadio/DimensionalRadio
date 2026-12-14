@@ -18,7 +18,7 @@ internal sealed record ScanWord(double Start, double End, int Chars);
 /// Words 是逐字扫描表，没有逐字数据就是 null（整句常亮）；Elapsed 是句内已唱秒数。
 /// </summary>
 internal sealed record LyricFrame(bool Playing, string Text, string? Translation, string? Romanization,
-    IReadOnlyList<ScanWord>? Words, double Elapsed);
+    IReadOnlyList<ScanWord>? Words, double Elapsed, double Duration = 0);
 
 /// <summary>
 /// 桌面歌词的数据这半边：跟着系统媒体会话走，换歌时向所有歌词源广播一次，
@@ -66,6 +66,7 @@ internal sealed class LyricsBoard
     private bool _pageWants;
     private bool _stageWants;
     private bool _toastWants;
+    private bool _taskbarWants;
 
     // 每帧都过的口子，插件坏了别每帧刷日志：一个插件一轮只记一次。
     private readonly HashSet<string> _panelErrors = new(StringComparer.Ordinal);
@@ -215,10 +216,18 @@ internal sealed class LyricsBoard
         RefreshTimer();
     }
 
+    /// <summary>任务栏控制器开启且显示实时歌词时保持歌词板计时器运转。</summary>
+    public void SetTaskbarWants(bool wants)
+    {
+        if (_taskbarWants == wants) return;
+        _taskbarWants = wants;
+        RefreshTimer();
+    }
+
     /// <summary>桌面歌词卡要就开；卡不要但还有歌词面板插件或正在播放页在用，也得开着喂它们。</summary>
     private void RefreshTimer()
     {
-        if (_windowWants || _pageWants || _stageWants || _toastWants || _panels.Count > 0)
+        if (_windowWants || _pageWants || _stageWants || _toastWants || _taskbarWants || _panels.Count > 0)
         {
             _timer.Start();
         }
@@ -305,9 +314,15 @@ internal sealed class LyricsBoard
             _scanWords = BuildScanWords(line);
         }
 
+        var lineDuration = line.End > line.Start
+            ? line.End - line.Start
+            : (_current is not null && lineIndex >= 0 && lineIndex + 1 < _current.Lines.Count
+                ? Math.Max(0, _current.Lines[lineIndex + 1].Start - line.Start)
+                : 0);
+
         PushPanels(true, true, position);
         Emit(new LyricFrame(true, WithBackground(line), translation, romanization,
-            _runtime.Settings.DesktopLyricsScan ? _scanWords : null, Math.Max(0, position - line.Start)));
+            _runtime.Settings.DesktopLyricsScan ? _scanWords : null, Math.Max(0, position - line.Start), lineDuration));
     }
 
     /// <summary>

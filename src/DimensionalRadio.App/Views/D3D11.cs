@@ -149,6 +149,12 @@ internal static class D3D11
         Vt<SetRenderTargetsDelegate>(context, 33)(context, 1, ref slot, IntPtr.Zero);
     }
 
+    public static void UnbindRenderTarget(IntPtr context)
+    {
+        var empty = IntPtr.Zero;
+        Vt<SetRenderTargetsDelegate>(context, 33)(context, 0, ref empty, IntPtr.Zero);
+    }
+
     public static void SetViewport(IntPtr context, int width, int height)
     {
         // 不设 viewport 光栅化会把所有东西裁掉，画了也白画
@@ -223,9 +229,9 @@ internal static class D3D11
         var desc = new SamplerDesc
         {
             Filter = 0x15,                // MIN_MAG_MIP_LINEAR
-            AddressU = 1,                 // CLAMP
-            AddressV = 1,
-            AddressW = 1,
+            AddressU = 3,                 // D3D11_TEXTURE_ADDRESS_CLAMP
+            AddressV = 3,
+            AddressW = 3,
             MaxAnisotropy = 1,
             ComparisonFunc = 8,           // ALWAYS
             MinLod = 0f,
@@ -335,6 +341,22 @@ internal static class D3D11
         Vt<CreateRenderTargetViewDelegate>(device, 9)(device, resource, IntPtr.Zero, out var view) == 0
             ? view
             : IntPtr.Zero;
+
+    /// <summary>获取交换链 BackBuffer 并创建 RTV，完成后立即释放 BackBuffer COM 引用避免 ResizeBuffers 失败。</summary>
+    public static IntPtr CreateBackBufferRenderTargetView(IntPtr device, IntPtr swapChain)
+    {
+        var backBuffer = GetBackBuffer(swapChain);
+        if (backBuffer == IntPtr.Zero) return IntPtr.Zero;
+
+        try
+        {
+            return CreateRenderTargetView(device, backBuffer);
+        }
+        finally
+        {
+            Marshal.Release(backBuffer);
+        }
+    }
 
     private static IntPtr CreateBlendState(IntPtr device, int srcBlend, int destBlend,
         int srcBlendAlpha, int destBlendAlpha, byte writeMask)

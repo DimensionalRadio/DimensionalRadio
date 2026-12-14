@@ -49,6 +49,7 @@ public partial class MainViewModel : ObservableObject
     private static readonly Brush PausedBrush = Frozen(Color.FromRgb(0x92, 0x95, 0xA3));
     private WallpaperConsoleWindow? _wallpaperConsole;
     private DesktopLyricsWindow? _desktopLyrics;
+    private TaskbarControllerWindow? _taskbarController;
     private readonly Dictionary<int, TrackToastWindow> _trackToasts = new();
     private readonly LyricsBoard _lyricsBoard;
 
@@ -205,6 +206,9 @@ public partial class MainViewModel : ObservableObject
         _desktopLyrics?.Close();
         _desktopLyrics = null;
 
+        _taskbarController?.Close();
+        _taskbarController = null;
+
         Show.Detach();
         Dashboard.Detach();
 
@@ -359,6 +363,7 @@ public partial class MainViewModel : ObservableObject
 
         UpdateWallpaperConsole(state);
         UpdateTrackToast(state);
+        UpdateTaskbarController();
     }
 
     private void UpdateTrackToast(RadioState state)
@@ -598,6 +603,7 @@ public partial class MainViewModel : ObservableObject
     {
         Progress.Update(_runtime.State.Playback, DateTimeOffset.Now);
         UpdateDesktopLyrics();
+        UpdateTaskbarController();
         SyncPersistentToast();
         SyncToastSettings();
         SyncShowFullscreen();
@@ -827,6 +833,63 @@ public partial class MainViewModel : ObservableObject
     /// 通知的底部让位要看这个，不然会无故改从顶部弹出。
     /// </summary>
     private bool DesktopLyricsVisible() => _desktopLyrics is { IsVisible: true };
+
+    private void UpdateTaskbarController()
+    {
+        var settings = _runtime.Settings;
+        if (!settings.TaskbarControllerEnabled)
+        {
+            if (_taskbarController is not null)
+            {
+                _taskbarController.Close();
+                _taskbarController = null;
+            }
+            _lyricsBoard.SetTaskbarWants(false);
+            return;
+        }
+
+        var fullscreenBlocked = settings.PauseOnFullscreen && UpdateFullscreenBlocked();
+        if (fullscreenBlocked)
+        {
+            if (_taskbarController is { IsVisible: true }) _taskbarController.Hide();
+            _lyricsBoard.SetTaskbarWants(false);
+            return;
+        }
+
+        var playback = _runtime.State.Playback;
+        var hasTrack = playback.HasSession && !string.IsNullOrWhiteSpace(playback.Title);
+
+        _taskbarController ??= new TaskbarControllerWindow(
+            _lyricsBoard,
+            onOpenNowPlaying: OpenNowPlayingPage,
+            onPrevious: () => _ = _runtime.TryPreviousAsync(),
+            onPlayPause: () => _ = _runtime.TryPlayPauseAsync(),
+            onNext: () => _ = _runtime.TryNextAsync(),
+            onOffsetChanged: offset => UpdateTaskbarSetting(s => s.TaskbarControllerOffsetX = offset),
+            onToggleLocked: locked => UpdateTaskbarSetting(s => s.TaskbarControllerLocked = locked),
+            onDisable: () => UpdateTaskbarSetting(s => s.TaskbarControllerEnabled = false));
+
+        _taskbarController.UpdatePlayback(
+            playback.HasSession,
+            playback.IsPlaying,
+            playback.Title,
+            playback.Artist,
+            playback.Artwork,
+            settings.TaskbarControllerShowLyrics,
+            settings.TaskbarControllerPosition,
+            settings.TaskbarControllerOffsetX,
+            settings.TaskbarControllerLocked);
+
+        _taskbarController.SyncTaskbarPlacement(fullscreenBlocked: false);
+        _lyricsBoard.SetTaskbarWants(hasTrack && settings.TaskbarControllerShowLyrics);
+    }
+
+    private void UpdateTaskbarSetting(Action<RadioSettings> mutate)
+    {
+        var updated = _runtime.Settings.Clone();
+        mutate(updated);
+        _runtime.UpdateSettings(updated);
+    }
 
     private NavEntry Nav(string key) => NavEntries.First(entry => entry.Key == key);
 }

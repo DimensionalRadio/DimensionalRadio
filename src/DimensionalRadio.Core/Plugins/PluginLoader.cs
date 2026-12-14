@@ -94,7 +94,8 @@ public static class PluginLoader
             if (!skipVerification)
             {
                 var expected = trusted[fileName];
-                var actual = Convert.ToHexString(MD5.HashData(File.ReadAllBytes(file))).ToLowerInvariant();
+                using var hashStream = File.OpenRead(file);
+                var actual = Convert.ToHexString(MD5.HashData(hashStream)).ToLowerInvariant();
 
                 if (!string.Equals(actual, expected.Trim(), StringComparison.OrdinalIgnoreCase))
                 {

@@ -222,6 +222,12 @@ public interface IPluginContext
     /// <summary>向当前系统媒体会话下发播控指令（上一首、播放/暂停、下一首、拖动进度）。</summary>
     void SendMediaCommand(MediaCommand command, double? seekSeconds = null) { }
 
+    /// <summary>获取壁纸、演出与播放器能力状态；旧宿主返回 null。</summary>
+    HostControlState? GetHostControlState() => null;
+
+    /// <summary>向主程序下发壁纸或演出控制指令；旧宿主默认空实现。</summary>
+    void SendHostCommand(HostControlCommand command) { }
+
     /// <summary>
     /// 读取系统默认输出设备的实时音频频谱电平（0–1），按对数频率划分为 destination.Length 个频段。
     /// 宿主按需启动并在空闲时自动停止回环采集，多个插件共用同一份 FFT 结果。
@@ -264,6 +270,26 @@ public enum MediaCommand
     Previous,
     Next,
     Seek
+}
+
+/// <summary>主程序壁纸、演出与播放器跳转能力状态快照。</summary>
+public sealed record HostControlState(
+    bool WallpaperActive,
+    bool WallpaperPaused,
+    bool WallpaperAudioEnabled,
+    string WallpaperTitle,
+    bool ShowEnabled,
+    bool ShowPaused,
+    bool CanSeek);
+
+/// <summary>插件可向主程序下发的壁纸与演出控制指令。</summary>
+public enum HostControlCommand
+{
+    ToggleWallpaperPause,
+    ToggleWallpaperAudio,
+    ExitWallpaper,
+    ToggleShow,
+    ToggleShowPause
 }
 
 /// <summary>

@@ -94,7 +94,8 @@ internal sealed class BackdropEffect : IStageEffect
             rgb *= 1.0 - vigA;
             a = a + vigA * (1.0 - a);
 
-            return float4(rgb, a) * uIntensity;
+            // 背景独立吃 StageOpacity（uFx1.x），不随切歌特效淡入 uIntensity 闪变
+            return float4(rgb, a) * uFx1.x;
         }
         """;
 
@@ -104,6 +105,7 @@ internal sealed class BackdropEffect : IStageEffect
     public bool IsActive => _pixelShader != IntPtr.Zero && (BlockDesktop || Glass);
 
     // 每帧由 channel 从舞台帧里灌进来
+    public float StageOpacity = 1f;
     public float BackgroundOpacity = 1f;
     public bool Glass;
     public bool BlockDesktop;
@@ -126,7 +128,8 @@ internal sealed class BackdropEffect : IStageEffect
         draw.SetScreenFx(
             new Vector4(BlockDesktop ? 1f : 0f, Glass ? 1f : 0f,
                 Math.Clamp(BackgroundOpacity, 0f, 1f), Vignette ? 0.4f : 0f),
-            Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero);
+            new Vector4(Math.Clamp(StageOpacity, 0f, 1f), 0f, 0f, 0f),
+            Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero);
         draw.DrawFullscreen(_vertexShader, _pixelShader);
     }
 

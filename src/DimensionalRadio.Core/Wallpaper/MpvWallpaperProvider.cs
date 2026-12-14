@@ -72,8 +72,11 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
 
     public void UpdateQuality(MpvQualityOptions quality)
     {
-        _quality = quality;
-        _qualityDirty = true;
+        lock (_gate)
+        {
+            _quality = quality;
+            _qualityDirty = true;
+        }
     }
 
     /// <summary>壁纸声音开关和音量，设了立即作用到当前 mpv，不用等下一次切场景。</summary>
@@ -460,7 +463,7 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
         }, token);
     }
 
-    /// <summary>拿到视频真实分辨率后，把 VSR 超分倍率锁在显示器分辨率以内，避免把 1080p 强算成 4K。</summary>
+    /// <summary>拿到视频真实分辨率与帧率后，把 VSR 超分倍率锁在显示器分辨率以内，避免把高帧率高清片或 4K 强算拖垮 GPU。</summary>
     private void TryCalibrateVsr()
     {
         if (!_pendingVsrCalibrate || _mpv is null) return;
@@ -470,32 +473,46 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
             return;
         }
 
+        var fps = _mpv.GetPropertyDouble("container-fps", out var containerFps) && containerFps > 0
+            ? containerFps
+            : (_mpv.GetPropertyDouble("estimated-vf-fps", out var vfFps) && vfFps > 0 ? vfFps : 0);
+
         _pendingVsrCalibrate = false;
         var mon = Monitors.Of(_monitorIndex);
-        var filter = BuildVppFilter(_quality, (int)vw, (int)vh, mon.Width, mon.Height, out var skipped);
+        var filter = BuildVppFilter(_quality, (int)vw, (int)vh, fps, mon.Width, mon.Height, out var skipReason);
         _mpv.SetProperty("vf", filter);
 
-        RadioLog.Info(skipped
-            ? $"libmpv(壁纸)：视频 {(int)vw}×{(int)vh} 已不低于屏幕 {mon.Width}×{mon.Height}，跳过 VSR 超分"
-            : $"libmpv(壁纸)：自适应 VSR {(int)vw}×{(int)vh} → {mon.Width}×{mon.Height}，vf={filter}");
+        RadioLog.Info(skipReason is not null
+            ? $"libmpv(壁纸)：视频 {(int)vw}×{(int)vh}@{fps:0.#}fps（屏幕 {mon.Width}×{mon.Height}），跳过 VSR 超分（{skipReason}）"
+            : $"libmpv(壁纸)：自适应 VSR {(int)vw}×{(int)vh}@{fps:0.#}fps → {mon.Width}×{mon.Height}，vf={filter}");
     }
 
     private static string BuildVppFilter(
         MpvQualityOptions quality,
         int videoW,
         int videoH,
+        double fps,
         int targetW,
         int targetH,
-        out bool skippedUpscale)
+        out string? skipReason)
     {
-        if (videoW >= targetW && videoH >= targetH)
+        string SkipResult(string reason, out string? outReason)
         {
-            skippedUpscale = true;
+            outReason = reason;
             return quality.EnableRtxHdr ? "d3d11vpp=nvidia-true-hdr" : string.Empty;
         }
 
-        skippedUpscale = false;
+        if (videoW >= targetW && videoH >= targetH)
+            return SkipResult("分辨率已不低于屏幕", out skipReason);
+
         var scale = Math.Clamp(Math.Max((double)targetW / videoW, (double)targetH / videoH), 1.0, 2.0);
+        if (scale < 1.20)
+            return SkipResult($"放大倍率 {scale:F2}x 低于 1.20x", out skipReason);
+
+        if (fps >= 50 && (long)videoW * videoH >= 1920L * 1080L)
+            return SkipResult("高帧率高清片源", out skipReason);
+
+        skipReason = null;
         var scaleText = scale.ToString("F2", CultureInfo.InvariantCulture);
 
         if (quality.EnableIntelVsr && !quality.EnableVsr)

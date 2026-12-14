@@ -398,11 +398,15 @@
 
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="显示内容" Style="{StaticResource SettingLabel}" />
-                                <StackPanel Orientation="Horizontal">
-                                    <CheckBox Style="{StaticResource Check}" Content="封面" IsChecked="{Binding ShowCover}" Margin="0,0,20,0" />
-                                    <CheckBox Style="{StaticResource Check}" Content="歌词" IsChecked="{Binding ShowLyrics}" Margin="0,0,20,0" />
-                                    <CheckBox Style="{StaticResource Check}" Content="{Binding ProgressComponentName}" IsChecked="{Binding ShowProgress}" />
-                                </StackPanel>
+                                <WrapPanel Orientation="Horizontal">
+                                    <CheckBox Style="{StaticResource Check}" Content="封面" IsChecked="{Binding ShowCover}" Margin="0,0,18,6" />
+                                    <CheckBox Style="{StaticResource Check}" Content="歌词" IsChecked="{Binding ShowLyrics}" Margin="0,0,18,6" />
+                                    <CheckBox Style="{StaticResource Check}" Content="译文" IsChecked="{Binding ShowLyricsTranslation}"
+                                              IsEnabled="{Binding ShowLyrics}" Margin="0,0,18,6" />
+                                    <CheckBox Style="{StaticResource Check}" Content="罗马音" IsChecked="{Binding ShowLyricsRomanization}"
+                                              IsEnabled="{Binding ShowLyrics}" Margin="0,0,18,6" />
+                                    <CheckBox Style="{StaticResource Check}" Content="{Binding ProgressComponentName}" IsChecked="{Binding ShowProgress}" Margin="0,0,0,6" />
+                                </WrapPanel>
                             </StackPanel>
 
                             <StackPanel Grid.Column="1" VerticalAlignment="Bottom"

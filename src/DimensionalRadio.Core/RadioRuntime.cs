@@ -133,6 +133,13 @@ public sealed class RadioRuntime : IDisposable
             SyncWallpaperPlayback(EffectiveWallpaperShouldPlay());
     }
 
+    /// <summary>按指定状态暂停或恢复壁纸播放（用于保护机制或外部控制）。</summary>
+    public void SetWallpaperPaused(bool paused)
+    {
+        if (_manualWallpaperPaused == paused) return;
+        ToggleWallpaperPaused();
+    }
+
     private bool EffectiveWallpaperShouldPlay(bool? playbackPlaying = null)
     {
         if (_manualWallpaperPaused) return false;
@@ -234,6 +241,16 @@ public sealed class RadioRuntime : IDisposable
     private DateTimeOffset _lastTimelineWarnAt;
     private string _appleClockKey = string.Empty;
     private bool _appleClockPending;
+    private long _lastSupplementUtcTicks;
+
+    private void MarkSupplementFresh() =>
+        Interlocked.Exchange(ref _lastSupplementUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
+
+    private bool IsSupplementFresh()
+    {
+        var ticks = Interlocked.Read(ref _lastSupplementUtcTicks);
+        return ticks > 0 && (DateTimeOffset.UtcNow - new DateTimeOffset(ticks, TimeSpan.Zero)).TotalSeconds <= 3.0;
+    }
 
     // 换歌从这里自己认：曲名或来源一变就算一次。刷新线程那边也可能并发改状态，
     // 拿它写的时间当窗口起点会慢半拍，那一拍就拦不住残留读数。
@@ -296,10 +313,11 @@ public sealed class RadioRuntime : IDisposable
         // 关掉就统一退回播放器上报的时间轴。
         var useSupplement = _settings.Current.UsePlaybackSupplement;
 
-        // 有内存补充器的播放器，时间轴以补充器为准，别让 SMTC 的读数打架。
-        if (useSupplement && _supplements.Any(item => item.Matches(current.Playback.SourceId))) return;
+        // 有内存补充器的播放器在补充器正常工作时以补充器为准；若补充器失效超 3 秒则自动退回 SMTC 兜底。
+        if (useSupplement && _supplements.Any(item => item.Matches(current.Playback.SourceId)) && IsSupplementFresh()) return;
 
-        if (ReadTimelineBest() is not { } timeline) return;
+        var isApple = AppleMusicOriginalResolver.IsAppleMusic(current.Playback.SourceId);
+        if (ReadTimelineBest(isApple && _appleClockPending) is not { } timeline) return;
 
         // 播放器报的位置和真正出声之间隔着输出缓冲，各家的缓冲不一样，只能靠听感补。
         // 设置里那条进度补偿对所有走 SMTC 时间轴的播放器生效，走内存补充器的（网易云、酷狗）不经过这里。
@@ -369,8 +387,7 @@ public sealed class RadioRuntime : IDisposable
 
             if (!current.Playback.IsPlaying)
             {
-                // 暂停后播放器只报一次就不再更新，时间戳记成现在，免得恢复播放时按旧时间戳一下推出老远。
-                position += lead;
+                // 暂停后无音频输出缓冲延迟，只刷新时间戳为当前，免得恢复播放时按旧时间戳一下推出老远。
                 reportedAt = now;
             }
             else if ((now - timeline.ReportedAt).TotalSeconds <= 1.2)
@@ -426,18 +443,24 @@ public sealed class RadioRuntime : IDisposable
     }
 
     /// <summary>
-    /// Apple 的 SMTC 偶尔会补一个滞后的读数回来，单次采样容易正好踩到。连着要三次、每次隔 60 毫秒，
-    /// 取位置最靠前的那份；时间轴真挂住时三次都是同一个数，不会把假数据当真的。
+    /// 仅在 Apple Music 尚未接管 CMTimebase 时做防滞后多采样，其余播放器单次直读不卡 120ms。
+    /// 选值优先认更晚的 ReportedAt（保留回拖与切歌归零），仅同时间戳时取更靠前位置。
     /// </summary>
-    private (double Position, double Duration, DateTimeOffset ReportedAt)? ReadTimelineBest()
+    private (double Position, double Duration, DateTimeOffset ReportedAt)? ReadTimelineBest(bool sampleMultiple)
     {
         if (_monitor.ReadTimeline() is not { } picked) return null;
+        if (!sampleMultiple) return picked;
 
         for (var i = 0; i < 2; i++)
         {
             Thread.Sleep(60);
 
-            if (_monitor.ReadTimeline() is { } next && next.Position > picked.Position) picked = next;
+            if (_monitor.ReadTimeline() is not { } next) continue;
+            if (next.ReportedAt > picked.ReportedAt ||
+                (next.ReportedAt == picked.ReportedAt && next.Position > picked.Position))
+            {
+                picked = next;
+            }
         }
 
         return picked;
@@ -706,6 +729,8 @@ public sealed class RadioRuntime : IDisposable
 
         var progress = supplement.TryRead(playback);
         if (progress is null || progress.DurationSeconds <= 0) return;
+
+        MarkSupplementFresh();
 
         // 读内存要几十毫秒，期间可能已经切歌：重新确认一次再写，别把上一首的进度盖到新歌上。
         var current = State;
@@ -1332,6 +1357,8 @@ public sealed class RadioRuntime : IDisposable
             settings.EnableVsr != old.EnableVsr ||
             settings.EnableIntelVsr != old.EnableIntelVsr ||
             settings.EnableRtxHdr != old.EnableRtxHdr ||
+            settings.EnableFsr != old.EnableFsr ||
+            settings.EnableAnime4K != old.EnableAnime4K ||
             settings.EnableNis != old.EnableNis ||
             settings.EnableDeband != old.EnableDeband;
         var audioChanged =
@@ -1484,10 +1511,16 @@ public sealed class RadioRuntime : IDisposable
             }
 
             // 切歌首拍即尝试读取一次内存补充信息，确保网易云 songId（直拉歌词）与高清封面 URL 第一时间就绪。
+            var initSupplemented = false;
             if (_settings.Current.UsePlaybackSupplement &&
                 _supplements.FirstOrDefault(item => item.Matches(playback.SourceId)) is { } initSupplement &&
                 initSupplement.TryRead(playback) is { } initProgress)
             {
+                if (initProgress.DurationSeconds > 0)
+                {
+                    MarkSupplementFresh();
+                    initSupplemented = true;
+                }
                 playback = playback with
                 {
                     PositionSeconds = initProgress.DurationSeconds > 0
@@ -1514,9 +1547,9 @@ public sealed class RadioRuntime : IDisposable
                 !string.Equals(SongTitleNormalizer.Key(playback.Title), SongTitleNormalizer.Key(_state.Playback.Title), StringComparison.Ordinal) ||
                 !string.Equals(playback.SourceId, _state.Playback.SourceId, StringComparison.Ordinal);
 
-            // 走内存补充器的播放器（网易云、酷狗）位置本来就是准的，
-            // 既不需要时间轴门控，也不能把首拍读到的真实进度归零。
+            // 走内存补充器的播放器（网易云、酷狗）仅在补充成功时跳过 SMTC 门控，失效时仍保留 SMTC 兜底。
             var supplemented = _settings.Current.UsePlaybackSupplement &&
+                (initSupplemented || IsSupplementFresh()) &&
                 _supplements.Any(item => item.Matches(playback.SourceId));
 
             // 同一首歌刷新 SMTC 时别把已经换上的高清封面顶回缩略图，不然角标和封面都会来回闪。

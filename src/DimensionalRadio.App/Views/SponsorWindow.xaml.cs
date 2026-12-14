@@ -1,8 +1,9 @@
 using System.Windows;
+using DimensionalRadio.Core;
 
 namespace DimensionalRadio.App.Views;
 
-/// <summary>赞助我们窗口：展示项目开发历程、维护成本与支持方式。</summary>
+/// <summary>赞助我们窗口：展示支持方式与赞助鸣谢名单。</summary>
 public partial class SponsorWindow : Window
 {
     private const string RepoUrl = "https://github.com/Gorden-86/DimensionalRadio";
@@ -10,6 +11,13 @@ public partial class SponsorWindow : Window
     public SponsorWindow()
     {
         InitializeComponent();
+
+        var sponsors = SponsorsStore.LoadLocal();
+        if (sponsors.Count > 0)
+        {
+            SponsorList.ItemsSource = sponsors;
+            SponsorsSection.Visibility = Visibility.Visible;
+        }
     }
 
     private void OpenRepoClicked(object sender, RoutedEventArgs e) => Shell.OpenUrl(RepoUrl);

@@ -123,6 +123,9 @@
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource Fs11_5}" VerticalAlignment="Center"
                            Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
+                <Button Content="投稿壁纸" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
+                        Command="{Binding OpenSubmitCommand}"
+                        Visibility="{Binding IsOnlineTab, Converter={StaticResource BoolToVisibility}}" />
                 <Button Content="选择本地壁纸" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
                         Command="{Binding PickDefaultSceneCommand}" />
                 <Button Content="刷新" Style="{StaticResource GhostButton}"

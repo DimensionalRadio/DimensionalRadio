@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace DimensionalRadio.App.Views;
 
@@ -32,8 +33,14 @@ public sealed class MpvViewHost : HwndHost
     {
         EnsureClass();
 
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        var sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        var w = Math.Max(1, (int)Math.Round(ActualWidth * sx));
+        var h = Math.Max(1, (int)Math.Round(ActualHeight * sy));
+
         _hwnd = CreateWindowEx(0, ClassName, string.Empty, WsChild | WsVisible | WsClipChildren | WsClipSiblings,
-            0, 0, Math.Max(1, (int)ActualWidth), Math.Max(1, (int)ActualHeight),
+            0, 0, w, h,
             hwndParent.Handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
 
         HandleCreated?.Invoke(_hwnd);
