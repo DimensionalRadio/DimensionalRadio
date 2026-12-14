@@ -109,6 +109,8 @@ public sealed class PluginInstaller
 
             var root = Path.GetFullPath(targetDirectory);
             var stageRoot = Path.GetFullPath(staging);
+            var stagePrefix = Path.GetFullPath(stageRoot + Path.DirectorySeparatorChar);
+            var targetPrefix = Path.GetFullPath(root + Path.DirectorySeparatorChar);
 
             // 每一项：解到哪、搬到哪、目标是否已经一模一样。
             var plan = new List<(string Source, string Destination, bool Skip)>();
@@ -123,7 +125,8 @@ public sealed class PluginInstaller
                     if (string.IsNullOrEmpty(item.Name)) continue;
 
                     var staged = Path.GetFullPath(Path.Combine(staging, item.FullName));
-                    if (!AppPaths.IsInside(stageRoot, staged))
+                    if (!staged.StartsWith(stagePrefix, StringComparison.OrdinalIgnoreCase) ||
+                        !AppPaths.IsInside(stageRoot, staged))
                         throw new PluginInstallException($"安装包里有越界路径：{item.FullName}");
 
                     Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
@@ -135,7 +138,8 @@ public sealed class PluginInstaller
                         throw new PluginInstallException($"「{item.FullName}」和清单登记的对不上，这个包不能装");
 
                     var target = Path.GetFullPath(Path.Combine(targetDirectory, item.FullName));
-                    if (!AppPaths.IsInside(root, target))
+                    if (!target.StartsWith(targetPrefix, StringComparison.OrdinalIgnoreCase) ||
+                        !AppPaths.IsInside(root, target))
                         throw new PluginInstallException($"安装包里有越界路径：{item.FullName}");
 
                     plan.Add((staged, target, File.Exists(target) && Md5OfFile(target) == sourceMd5));

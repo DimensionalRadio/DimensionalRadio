@@ -39,11 +39,13 @@ public sealed class ThemePackageStore
         {
             using (var archive = ZipFile.OpenRead(archivePath))
             {
+                var stagingPrefix = Path.GetFullPath(staging + Path.DirectorySeparatorChar);
                 foreach (var entry in archive.Entries)
                 {
                     var destination = Path.GetFullPath(Path.Combine(staging, entry.FullName));
 
-                    if (!AppPaths.IsInside(staging, destination))
+                    if (!destination.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase) ||
+                        !AppPaths.IsInside(staging, destination))
                         throw new ThemePackageException($"样式包里有越界路径：{entry.FullName}");
 
                     if (string.IsNullOrEmpty(entry.Name)) continue;
