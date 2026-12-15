@@ -50,9 +50,19 @@ dotnet test tests/DimensionalRadio.Core.Tests/DimensionalRadio.Core.Tests.csproj
    - `feat: support custom accent follow cover`
    - `fix: resolve scrollbar track direction in Theme.xaml`
    - `docs: update plugin development guide`
-
----
+  
 
 ## 4. 开源协议
 
 向本仓库提交的代码贡献将默认遵循本项目的 [Apache-2.0](LICENSE) 协议发布。
+
+
+### 关于“更换语言 / 重写项目”（含 RIIR）
+
+本项目没有更换核心技术栈或使用其他编程语言（如 Rust、C++、Go 等）重写的计划。
+
+当前技术选型是基于生态兼容、平台原生能力、扩展性以及长期维护成本的综合权衡。**请勿提交仅建议“用 XX 语言重写”的 Issue、Discussion，或未经事先讨论的重写类 PR**，此类内容将被直接关闭。
+
+如果你关注的是性能或资源占用问题，欢迎直接提供**可复现的场景、实测数据（Profiling）以及针对当前架构的具体优化建议**，这类反馈会得到优先处理。
+
+---
