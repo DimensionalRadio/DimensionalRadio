@@ -56,6 +56,11 @@ dotnet test tests/DimensionalRadio.Core.Tests/DimensionalRadio.Core.Tests.csproj
 
 向本仓库提交的代码贡献将默认遵循本项目的 [Apache-2.0](LICENSE) 协议发布。
 
+---
+
+
+
+
 
 ### 关于“更换语言 / 重写项目”（含 RIIR）
 
