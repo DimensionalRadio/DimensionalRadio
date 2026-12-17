@@ -7,6 +7,7 @@
 **音乐不只是被播放，它也可以是一个空间。**
 
 一款面向 Windows 10 / 11 的桌面音乐联动工具——当你用喜爱的播放器听歌时，桌面壁纸自动切换至对应作品场景，桌面演出、桌面歌词、音频频谱与多款挂件随之同步律动。
+（次元电台并不提供任何音频服务）
 
 [![Release](https://img.shields.io/github/v/release/Gorden-86/DimensionalRadio?style=flat-square&label=version&color=6E78FF)](https://github.com/Gorden-86/DimensionalRadio/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-5AB8FF?style=flat-square)](https://github.com/Gorden-86/DimensionalRadio)
