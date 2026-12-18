@@ -136,6 +136,7 @@
         <Grid Grid.Row="1">
             <ScrollViewer x:Name="OnlineScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                           Padding="0,0,6,0" SizeChanged="OnOnlineScrollSizeChanged"
+                          ScrollChanged="OnOnlineScrollChanged" IsVisibleChanged="OnOnlineScrollVisibleChanged"
                           Visibility="{Binding IsOnlineTab, Converter={StaticResource BoolToVisibility}}">
                 <StackPanel>
                     <Grid>
@@ -171,7 +172,7 @@
                                                     Padding="7,2" CornerRadius="{StaticResource R8}"
                                                     Background="{DynamicResource AccentBrush}"
                                                     IsHitTestVisible="False"
-                                                    Visibility="{Binding IsDownloaded, Converter={StaticResource BoolToVisibility}}">
+                                                    Visibility="{Binding HasLocalFile, Converter={StaticResource BoolToVisibility}}">
                                                 <TextBlock Text="已下载" FontSize="{StaticResource Fs10_5}" Foreground="White" />
                                             </Border>
                                         </Grid>
@@ -314,7 +315,8 @@
 
                 <Grid Grid.Row="1">
                     <ScrollViewer x:Name="LocalScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                  Padding="0,0,6,0" SizeChanged="OnLocalScrollSizeChanged">
+                                  Padding="0,0,6,0" SizeChanged="OnLocalScrollSizeChanged"
+                                  ScrollChanged="OnLocalScrollChanged" IsVisibleChanged="OnLocalScrollVisibleChanged">
                         <ItemsControl ItemsSource="{Binding LocalVideos}" Margin="0,0,-14,0">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>

@@ -63,8 +63,8 @@ public partial class TrackToastWindow : Window
             GradientStops =
             [
                 new GradientStop(Colors.Transparent, 0.0),
-                new GradientStop(Colors.Black, 0.04),
-                new GradientStop(Colors.Black, 0.96),
+                new GradientStop(Colors.Black, 0.02),
+                new GradientStop(Colors.Black, 0.98),
                 new GradientStop(Colors.Transparent, 1.0)
             ]
         };
@@ -120,8 +120,7 @@ public partial class TrackToastWindow : Window
     private readonly Action? _onPlayPause;
     private readonly Action? _onNext;
     private readonly Func<Span<float>, bool>? _readSpectrum;
-    private readonly Func<string>? _readLyric;
-    private readonly Func<string>? _readTranslation;
+    private readonly Func<ToastLyricState>? _readLyric;
     private readonly Action? _onOpenPlayer;
     private readonly PlaybackProgress? _progress;
     private readonly DispatcherTimer _frameTimer;
@@ -140,6 +139,8 @@ public partial class TrackToastWindow : Window
     private byte[]? _lastArtwork;
     private HwndSource? _hwndSource;
     private double _lyricPollAccum;
+    // 这行歌词要滚的总距离，0 表示不滚
+    private double _marqueeRange;
     private double _persistentWidth = PersistentWidth;
     private double _persistentTargetWidth = PersistentWidth;
     private bool _returnToDrawing;
@@ -199,8 +200,7 @@ public partial class TrackToastWindow : Window
         Action? onPrevious = null,
         Action? onPlayPause = null,
         Action? onNext = null,
-        Func<string>? readLyric = null,
-        Func<string>? readTranslation = null,
+        Func<ToastLyricState>? readLyric = null,
         Action? onOpenPlayer = null,
         Action<double>? onSeek = null,
         PlaybackProgress? progress = null,
@@ -213,7 +213,6 @@ public partial class TrackToastWindow : Window
         _onPlayPause = onPlayPause;
         _onNext = onNext;
         _readLyric = readLyric;
-        _readTranslation = readTranslation;
         _onOpenPlayer = onOpenPlayer;
         _onSeek = onSeek;
         _progress = progress;
@@ -550,7 +549,7 @@ public partial class TrackToastWindow : Window
         PersistentLayer.Opacity = 0;
         PersistentLayer.IsHitTestVisible = false;
         InnerContent.IsHitTestVisible = true;
-        PersistLyricSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        PersistLyricSlide.X = 0;
         ResetPanelState();
         if (IsVisible) Hide();
     }
@@ -589,7 +588,8 @@ public partial class TrackToastWindow : Window
         if (!ReferenceEquals(media.Artwork, _lastArtwork))
         {
             _lastArtwork = media.Artwork;
-            var cover = ArtworkImage.Create(media.Artwork);
+            // 通知里最大只显示 52px，按 128 解码覆盖高 DPI。
+            var cover = ArtworkImage.Create(media.Artwork, 128);
             CoverImage.Source = cover;
             CoverFallback.Visibility = cover is null ? Visibility.Visible : Visibility.Collapsed;
             PersistCover.Source = cover;
@@ -785,12 +785,14 @@ public partial class TrackToastWindow : Window
         if (_seekStyle == TrackToastSeekStyle.Wave && _controlsShape == ToastShape.FullPanel &&
             _phase is ToastPhase.Controls or ToastPhase.ToControls) UpdateWave(dt);
 
+        // 常驻歌词条跟歌词帧走：换句重排，滚动位置按句内时间每帧推进
+        RefreshPersistentLyric();
+
         // 歌词没必要每帧问，8 帧一次刚好跟得上换行
         _lyricPollAccum += dt;
         if (_lyricPollAccum >= 0.12)
         {
             _lyricPollAccum = 0;
-            RefreshPersistentLyric();
             if (_controlsShape == ToastShape.FullPanel && _phase is ToastPhase.Controls or ToastPhase.ToControls)
                 RefreshPanelProgress();
         }
@@ -1133,30 +1135,37 @@ public partial class TrackToastWindow : Window
         }
     }
 
-    /// <summary>常驻条上的当前歌词和翻译。换句才重排，没换不动。</summary>
+    /// <summary>常驻条上的当前歌词和翻译。换句才重排，滚动位置每帧按句内时间走。</summary>
     private void RefreshPersistentLyric()
     {
         if (_phase is not (ToastPhase.Persistent or ToastPhase.ToPersistent)) return;
 
-        var lyric = (_readLyric?.Invoke() ?? string.Empty).Trim();
+        var frame = _readLyric?.Invoke() ?? default;
+        var lyric = (frame.Text ?? string.Empty).Trim();
         // 纯音乐或者歌词插件没供词的时候，常驻条退回歌名，总比空着强
         if (lyric.Length == 0) lyric = _titleText;
-        var translation = (_readTranslation?.Invoke() ?? string.Empty).Trim();
+        var translation = (frame.Translation ?? string.Empty).Trim();
 
-        if (string.Equals(lyric, _lyricText, StringComparison.Ordinal) &&
-            string.Equals(translation, _translationText, StringComparison.Ordinal)) return;
+        if (!string.Equals(lyric, _lyricText, StringComparison.Ordinal) ||
+            !string.Equals(translation, _translationText, StringComparison.Ordinal))
+        {
+            _lyricText = lyric;
+            _translationText = translation;
+            PersistLyric.Text = lyric;
+            PersistTranslation.Text = translation;
+            PersistTranslation.Visibility = translation.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            LayoutPersistentText();
+        }
 
-        _lyricText = lyric;
-        _translationText = translation;
+        if (_marqueeRange <= 0)
+        {
+            PersistLyricSlide.X = 0;
+            return;
+        }
 
-        PersistLyric.Text = lyric;
-        PersistTranslation.Text = translation;
-        PersistTranslation.Visibility = translation.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        PersistLyricSlide.BeginAnimation(TranslateTransform.XProperty, null);
-        PersistLyricSlide.X = 0;
-
-        LayoutPersistentText();
+        // 跟着歌词的时间走：句首停在左边，唱到句尾停在最右，不往回滚；没给时长就不滚
+        var progress = frame.Duration > 0.05 ? Math.Clamp(frame.Elapsed / frame.Duration, 0.0, 1.0) : 0.0;
+        PersistLyricSlide.X = -_marqueeRange * progress;
     }
 
     /// <summary>
@@ -1179,24 +1188,17 @@ public partial class TrackToastWindow : Window
         var overflow = textWidth - available;
         if (overflow <= 2)
         {
+            _marqueeRange = 0;
             LyricStack.Margin = new Thickness(0);
             LyricClip.OpacityMask = null;
             return;
         }
 
-        // 需要滚动时左右各留 10px 缓冲 + 边缘渐隐，保证起止停顿时首尾字清晰，滚动经过边界不硬切
-        const double fadePad = 10;
+        // 需要滚动时两端各留 6px 缓冲配窄渐隐，保证首尾字清晰，滚动经过边界不硬切
+        const double fadePad = 6;
         LyricStack.Margin = new Thickness(fadePad, 0, fadePad, 0);
         LyricClip.OpacityMask = ScrollFadeMask;
-
-        var totalShift = overflow + fadePad * 2;
-        var travel = totalShift / 34.0;
-        var anim = new DoubleAnimationUsingKeyFrames { RepeatBehavior = RepeatBehavior.Forever };
-        anim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.2))));
-        anim.KeyFrames.Add(new LinearDoubleKeyFrame(-totalShift, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.2 + travel))));
-        anim.KeyFrames.Add(new LinearDoubleKeyFrame(-totalShift, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(2.4 + travel))));
-        anim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(2.4 + travel * 2.0))));
-        PersistLyricSlide.BeginAnimation(TranslateTransform.XProperty, anim);
+        _marqueeRange = overflow + fadePad * 2;
     }
 
     /// <summary>

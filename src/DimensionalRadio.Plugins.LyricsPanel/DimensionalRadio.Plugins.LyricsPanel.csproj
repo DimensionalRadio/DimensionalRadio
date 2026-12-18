@@ -9,7 +9,7 @@
     <RootNamespace>DimensionalRadio.Plugins.LyricsPanel</RootNamespace>
     <Authors>Dimensional Radio</Authors>
     <!-- 版本号只写在这里，插件运行时读程序集；1.1.1 修逐字/反色/阴影并补齐 am-lyrics 间奏呼吸点 -->
-    <Version>1.1.3</Version>
+    <Version>1.1.4</Version>
     <!-- 官方插件随主程序协议走；SDK 默认 MIT 是给第三方的 -->
     <PluginLicense>Apache-2.0</PluginLicense>
   </PropertyGroup>

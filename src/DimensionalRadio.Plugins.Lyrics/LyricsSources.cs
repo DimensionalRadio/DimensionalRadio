@@ -107,7 +107,8 @@ internal static class LyricsSources
             LyricParser.TranslationMap(lyric.Tlyric?.Lyric),
             LyricParser.TranslationMap(lyric.Romalrc?.Lyric), useWordLevel ? null : main);
 
-        return new SourceHit(Source.Netease, document, score);
+        // 把匹配到的网易云 ID 随词带出去，宿主用它查当前这首歌的评论区。
+        return new SourceHit(Source.Netease, document is null ? null : document with { NetEaseSongId = id }, score);
     }
 
     /// <summary>QQ 音乐：默认带限流退避（可在开发者选项里开关），拿到候选后挑最像的，取 QRC 和译文。</summary>

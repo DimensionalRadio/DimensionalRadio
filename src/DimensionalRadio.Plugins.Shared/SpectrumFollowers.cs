@@ -125,18 +125,7 @@ internal struct SpectrumPeakTracker
     /// <summary>峰值保持剩余时间（秒）。</summary>
     public double HoldSeconds { get; private set; }
 
-    /// <summary>采样到达时立即抬高新的峰值，不等下一帧。</summary>
-    public void Observe(float level)
-    {
-        var goal = float.IsFinite(level) ? Math.Clamp(level, 0f, 1f) : 0f;
-        if (goal >= Peak)
-        {
-            Peak = goal;
-            HoldSeconds = SpectrumMotion.PeakHoldSeconds;
-        }
-    }
-
-    /// <summary>用当前采样电平推进峰值。</summary>
+    /// <summary>用当前采样电平推进峰值：高于峰值就顶上去并重新保持，否则先等保持时间走完再往下落。</summary>
     public void Advance(float level, TimeSpan elapsed)
     {
         var goal = float.IsFinite(level) ? Math.Clamp(level, 0f, 1f) : 0f;

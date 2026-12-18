@@ -45,6 +45,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 {
     private readonly RadioRuntime _runtime;
     private readonly PluginHost _host;
+    private readonly DownloadCenter _downloads;
     private readonly DispatcherTimer _nameSaveTimer;
     private readonly DispatcherTimer _workSaveTimer;
     private readonly DispatcherTimer _trackAliasSaveTimer;
@@ -55,10 +56,11 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     private bool _isLoadingWork;
     private bool _isLoadingTrack;
 
-    public LibraryViewModel(RadioRuntime runtime, PluginHost host)
+    public LibraryViewModel(RadioRuntime runtime, PluginHost host, DownloadCenter downloads)
     {
         _runtime = runtime;
         _host = host;
+        _downloads = downloads;
         _runtime.StateChanged += OnRuntimeStateChanged;
 
         _nameSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -1029,75 +1031,107 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     /// <summary>口令或轻量包导入后，自动通过已安装的视频源插件下载对应视频并回填到场景。</summary>
     private async Task DownloadPendingScenesAsync(IReadOnlyList<PendingSceneDownload> pending)
     {
-        var plugins = _host.Loaded.OfType<IVideoPanelPlugin>().ToArray();
-        var videoDir = _runtime.Settings.VideoDirectory;
-        Directory.CreateDirectory(videoDir);
-
-        var downloadedCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var succeeded = 0;
-        var failed = 0;
-        var noPluginCount = 0;
-
-        for (var i = 0; i < pending.Count; i++)
+        var task = _downloads.Begin($"下载导入视频（{pending.Count} 个）");
+        try
         {
-            var item = pending[i];
-            try
-            {
-                // 1. 本轮已下载或本地视频目录已存在同视频源编号的文件，直接复用无需重下。
-                if (!downloadedCache.TryGetValue(item.SourceRef, out var localPath))
-                {
-                    localPath = FindExistingVideoByRef(videoDir, item.SourceRef);
-                }
+            var plugins = _host.Loaded.OfType<IVideoPanelPlugin>().ToArray();
+            var videoDir = _runtime.Settings.VideoDirectory;
+            Directory.CreateDirectory(videoDir);
 
-                if (string.IsNullOrWhiteSpace(localPath))
+            var downloadedCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var succeeded = 0;
+            var failed = 0;
+            var noPluginCount = 0;
+
+            for (var i = 0; i < pending.Count; i++)
+            {
+                var item = pending[i];
+                try
                 {
-                    if (plugins.Length == 0)
+                    // 1. 本轮已下载或本地视频目录已存在同视频源编号的文件，直接复用无需重下。
+                    if (!downloadedCache.TryGetValue(item.SourceRef, out var localPath))
                     {
-                        noPluginCount++;
+                        localPath = FindExistingVideoByRef(videoDir, item.SourceRef);
+                    }
+
+                    if (string.IsNullOrWhiteSpace(localPath))
+                    {
+                        if (plugins.Length == 0)
+                        {
+                            noPluginCount++;
+                            continue;
+                        }
+
+                        ShowFeedback($"正在下载视频（{i + 1}/{pending.Count}）：{item.SceneName}…");
+                        localPath = await TryDownloadByRefAsync(plugins, item.SourceRef, videoDir, task.Token);
+                    }
+
+                    if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath))
+                    {
+                        failed++;
                         continue;
                     }
 
-                    ShowFeedback($"正在下载视频（{i + 1}/{pending.Count}）：{item.SceneName}…");
-                    localPath = await TryDownloadByRefAsync(plugins, item.SourceRef, videoDir);
-                }
+                    downloadedCache[item.SourceRef] = localPath;
 
-                if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath))
+                    var scene = _runtime.Library.GetScene(item.SceneId);
+                    if (scene is not null && string.IsNullOrWhiteSpace(scene.ResourcePath))
+                    {
+                        _runtime.Library.UpdateScene(scene with { ResourcePath = localPath, ResourceType = SceneResourceType.Video });
+                    }
+
+                    if (item.OffsetSeconds is { } offsetSec)
+                    {
+                        _runtime.Library.SaveWallpaperOffset(new WallpaperOffset(
+                            item.SourceRef, item.SourceRef, localPath, offsetSec, DateTimeOffset.Now));
+                    }
+
+                    succeeded++;
+                    Refresh();
+                    _ = _runtime.RefreshAsync();
+                }
+                catch (OperationCanceledException) when (task.Token.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
                 {
                     failed++;
-                    continue;
+                    RadioLog.Warn($"[口令导入] 自动下载视频失败（{item.SourceRef} / {item.SceneName}）", ex);
                 }
-
-                downloadedCache[item.SourceRef] = localPath;
-
-                var scene = _runtime.Library.GetScene(item.SceneId);
-                if (scene is not null && string.IsNullOrWhiteSpace(scene.ResourcePath))
+                finally
                 {
-                    _runtime.Library.UpdateScene(scene with { ResourcePath = localPath, ResourceType = SceneResourceType.Video });
+                    if (!task.Token.IsCancellationRequested && !task.IsFinished)
+                        task.Progress = (double)(i + 1) / pending.Count;
                 }
-
-                if (item.OffsetSeconds is { } offsetSec)
-                {
-                    _runtime.Library.SaveWallpaperOffset(new WallpaperOffset(
-                        item.SourceRef, item.SourceRef, localPath, offsetSec, DateTimeOffset.Now));
-                }
-
-                succeeded++;
-                Refresh();
-                _ = _runtime.RefreshAsync();
             }
-            catch (Exception ex)
+
+            if (task.Token.IsCancellationRequested)
             {
-                failed++;
-                RadioLog.Warn($"[口令导入] 自动下载视频失败（{item.SourceRef} / {item.SceneName}）", ex);
+                ShowFeedback($"已取消视频下载：已完成 {succeeded} 个，其余视频可稍后重试");
+                _downloads.Finish(task, "已取消", cancelled: true);
+                return;
             }
-        }
 
-        if (noPluginCount > 0 && succeeded == 0)
-            ShowFeedback($"已导入场景，安装视频源插件后可自动下载视频（待下载 {noPluginCount} 个）");
-        else if (failed == 0 && succeeded > 0)
-            ShowFeedback($"场景视频已就绪（共 {succeeded} 个）");
-        else if (succeeded > 0 || failed > 0)
-            ShowFeedback($"视频下载完成：成功 {succeeded} 个，失败 {failed} 个");
+            if (noPluginCount > 0 && succeeded == 0)
+                ShowFeedback($"已导入场景，安装视频源插件后可自动下载视频（待下载 {noPluginCount} 个）");
+            else if (failed == 0 && succeeded > 0)
+                ShowFeedback($"场景视频已就绪（共 {succeeded} 个）");
+            else if (succeeded > 0 || failed > 0)
+                ShowFeedback($"视频下载完成：成功 {succeeded} 个，失败 {failed} 个");
+
+            _downloads.Finish(task, "完成");
+        }
+        catch (OperationCanceledException) when (task.Token.IsCancellationRequested)
+        {
+            ShowFeedback("已取消视频下载，其余视频可稍后重试");
+            _downloads.Finish(task, "已取消", cancelled: true);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("[口令导入] 自动下载视频任务异常", exception);
+            _downloads.Finish(task, "失败", failed: true);
+        }
     }
 
     private static string? FindExistingVideoByRef(string videoDir, string sourceRef)
@@ -1124,23 +1158,30 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     private static async Task<string?> TryDownloadByRefAsync(
         IVideoPanelPlugin[] plugins,
         string sourceRef,
-        string targetDirectory)
+        string targetDirectory,
+        CancellationToken cancellationToken)
     {
         foreach (var plugin in plugins)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var results = await plugin.SearchAsync(sourceRef);
+                var results = await plugin.SearchAsync(sourceRef, cancellationToken);
                 var matched = results.FirstOrDefault(v =>
                     string.Equals(v.Id, sourceRef, StringComparison.OrdinalIgnoreCase));
                 if (matched is null) continue;
 
-                var parts = await plugin.GetPartsAsync(matched);
+                var parts = await plugin.GetPartsAsync(matched, cancellationToken);
                 if (parts.Count == 0) continue;
 
-                var downloaded = await plugin.DownloadPartAsync(matched, parts[0], targetDirectory);
+                var downloaded = await plugin.DownloadPartAsync(
+                    matched, parts[0], targetDirectory, cancellationToken: cancellationToken);
                 if (!string.IsNullOrWhiteSpace(downloaded.Path) && File.Exists(downloaded.Path))
                     return downloaded.Path;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {

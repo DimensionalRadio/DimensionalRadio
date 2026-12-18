@@ -1,10 +1,12 @@
 namespace DimensionalRadio.Plugins.Spectrum;
 
 using System.Windows.Media;
+using DimensionalRadio.Plugins.Shared;
 
 /// <summary>
 /// 桌面频谱插件。消费宿主统一采集的实时频谱数据，
-/// 六种样式，样式参数都能在设置页调。视觉树照 AF Media Bar 移植。
+/// 样式来自共享样式表（柱阵、镜像柱、像素柱、声波、光点、峰面，以及壁纸搬来的辉光柱、空心框、细线、残影、电弧、叠浪），
+/// 样式参数都能在设置页调。视觉树照 AF Media Bar 移植。
 /// </summary>
 public sealed class SpectrumPlugin : IDesktopPanelPlugin, IShowPanelPlugin, ILockablePanelPlugin
 {
@@ -32,8 +34,8 @@ public sealed class SpectrumPlugin : IDesktopPanelPlugin, IShowPanelPlugin, ILoc
         new("showFrame", "显示背景框", "", PluginSettingType.Flag, "true"),
         new("clickThrough", "点击穿透", "锁定且无背景框时穿透空白区", PluginSettingType.Flag, "false"),
         new("locked", "锁定位置", "", PluginSettingType.Flag, "false"),
-        new("style", "样式", "", PluginSettingType.Choice, "面积",
-            ["面积", "柱状", "对称柱状", "像素柱", "波形", "光点"], "外观与位置"),
+        new("style", "样式", "", PluginSettingType.Choice,
+            SpectrumStyleCatalog.NameOf(SpectrumStyle.Area), SpectrumStyleCatalog.Names, "外观与位置"),
         new("bands", "柱数", "", PluginSettingType.Choice, "16",
             ["12", "16", "20", "24", "32"], "外观与位置"),
         new("height", "高度", "", PluginSettingType.Choice, "40",

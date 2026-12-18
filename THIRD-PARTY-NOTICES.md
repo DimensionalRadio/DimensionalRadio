@@ -45,6 +45,7 @@ Lively Wallpaper 后端已经移除，项目不再通过命令行调用 Lively�
 | [nons-adapter-bilibili](https://github.com/Miaoyww/nons-adapter-bilibili) | MIT | B 站搜索、WBI 签名和下载协议对照了 `src/api.rs` / `src/wbi.rs`，只保留壁纸需要的最小接口。 |
 | [netdisk-fast-download](https://github.com/qaiu/netdisk-fast-download) | MIT | QQ闪传与 QQ邮箱分享解析：`QqFlashParser` / `QqMailParser` 由 `QQscTool` / `QQTool` / `QQwTool`（commit `ab8b687`）移植到 C#，去掉 Vert.x 与 PanBase，改用 `HttpClient` 和 `System.Text.Json`。 |
 | [Kxnrl/NetEase-Cloud-Music-DiscordRPC](https://github.com/Kxnrl/NetEase-Cloud-Music-DiscordRPC) | MIT | 上述内存读取代码的上游（AF 的 `Memory.cs` / `NetEase.cs` 注明改自该项目）。 |
+| [VTB-LINK/Metabox-Nexus-PlayerCap](https://github.com/VTB-LINK/Metabox-Nexus-PlayerCap) | MIT | QQ 音乐当前歌曲精确时长（毫秒）读取的 `QQMusic.dll` 版本偏移表参考了该项目 `player/qqmusic/mem.go`，用 C# 重写为只读时长读取。 |
 
 ## 关于素材
 

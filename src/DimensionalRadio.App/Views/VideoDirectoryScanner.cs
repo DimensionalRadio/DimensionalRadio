@@ -1,9 +1,5 @@
 using System.IO;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using DimensionalRadio.Core;
-using DimensionalRadio.Core.Wallpaper;
 using DimensionalRadio.Plugins;
 
 namespace DimensionalRadio.App.Views;
@@ -83,78 +79,5 @@ internal static class VideoDirectoryScanner
 
         result.Sort((a, b) => b.Bytes.CompareTo(a.Bytes));
         return result;
-    }
-
-    /// <summary>
-    /// 在后台 STA 线程逐条拉 Windows 资源管理器原生缩略图与视频分辨率，不阻塞 UI。
-    /// </summary>
-    public static void LoadMetadata(IEnumerable<VideoItemVm> items, Dispatcher? dispatcher, CancellationToken token)
-    {
-        if (dispatcher is null) return;
-
-        // 先对集合做快照，避免 UI 线程在刷新或清空 LocalVideos 时跨线程遍历触发 InvalidOperationException
-        var snapshot = items.ToArray();
-
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                foreach (var item in snapshot)
-                {
-                    if (token.IsCancellationRequested) return;
-
-                    ImageSource? thumb = null;
-                    if (item.FirstSceneId is { } sceneId)
-                    {
-                        var sceneThumb = Path.Combine(AppPaths.ThumbnailDirectory, $"scene-{sceneId}.jpg");
-                        if (File.Exists(sceneThumb)) thumb = LoadBitmap(sceneThumb);
-                    }
-
-                    thumb ??= ShellVideoInfo.TryGetThumbnail(item.FullPath);
-                    var resolution = ShellVideoInfo.TryGetResolution(item.FullPath);
-
-                    if (token.IsCancellationRequested) return;
-                    if (thumb is null && string.IsNullOrEmpty(resolution)) continue;
-
-                    dispatcher.BeginInvoke(() =>
-                    {
-                        if (thumb is not null) item.Thumbnail = thumb;
-                        if (!string.IsNullOrEmpty(resolution)) item.Resolution = resolution;
-                    });
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception exception)
-            {
-                RadioLog.Warn("后台加载视频缩略图与分辨率失败", exception);
-            }
-        })
-        {
-            IsBackground = true
-        };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-    }
-
-    private static BitmapImage? LoadBitmap(string path)
-    {
-        try
-        {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            bmp.DecodePixelWidth = 240;
-            bmp.UriSource = new Uri(path);
-            bmp.EndInit();
-            bmp.Freeze();
-            return bmp;
-        }
-        catch
-        {
-            return null;
-        }
     }
 }

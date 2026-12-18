@@ -67,4 +67,13 @@ public class SettingsTests
         Assert.Equal(6.0, restored.TrackToastDurationSeconds);
         Assert.False(restored.TelemetryEnabled);
     }
+
+    [Fact]
+    public void 旧配置缺少跨卡检测开关时默认开启()
+    {
+        var restored = JsonSerializer.Deserialize<RadioSettings>("{}");
+
+        Assert.NotNull(restored);
+        Assert.True(restored.GpuTopologyCheckEnabled);
+    }
 }

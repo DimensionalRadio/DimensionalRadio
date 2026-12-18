@@ -1,3 +1,5 @@
+using DimensionalRadio.Plugins.Shared;
+
 namespace DimensionalRadio.Plugins.Spectrum;
 
 /// <summary>演出里的频谱。采样、平滑和绘制仍走桌面频谱的实现，样式和颜色由演出选。</summary>
@@ -9,7 +11,7 @@ internal sealed class EmbeddedSpectrumPanel : IShowPanelStyle, IShowPanelAccent,
     private string? _accent;
 
     public EmbeddedSpectrumPanel(IPluginContext context, Func<string, SpectrumConfig> readConfig,
-        Action<string, string> writeSetting, string style = "对称柱状")
+        Action<string, string> writeSetting, string style = SpectrumStyleCatalog.DefaultShowStyleName)
     {
         _style = style;
         _readConfig = () =>

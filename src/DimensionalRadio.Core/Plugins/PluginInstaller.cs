@@ -163,6 +163,7 @@ public sealed class PluginInstaller
 
                 for (var attempt = 0; ; attempt++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     try
                     {
                         File.Copy(item.Source, item.Destination, overwrite: true);

@@ -53,9 +53,9 @@ internal sealed record WeatherSnapshot(
 
 /// <summary>
 /// 面向中国内地优化的免 Key 天气数据服务：
-/// 1. 内置国内 90+ 常用城市经纬度速查表，中文城市名零延迟解析；
-/// 2. 自动定位优先走国内直连节点（太平洋 IP / useragentinfo），失败再回退国际节点；
-/// 3. 天气与空气质量走 Open-Meteo（免 Key、内置 CMA 中国气象局融合模型），并保留本地缓存秒开。
+/// 1. 内置全国 3200+ 地级与县级行政区速查表（ChinaCityTable），中文城市名本地解析，带所属省份；
+/// 2. 默认优先走腾讯天气（wis.qq.com，国内直连、免 Key）：实况 + 空气质量 + 逐日预报；
+/// 3. 城市未识别、海外城市或腾讯失败时回退 Open-Meteo（CC BY 4.0）；自动定位优先国内节点；均保留本地缓存秒开。
 /// </summary>
 internal sealed class WeatherService
 {
@@ -70,103 +70,6 @@ internal sealed class WeatherService
         WriteIndented = true,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
-
-    // 中国主要直辖市、省会、热门地级市及港澳台经纬度速查表
-    private static readonly Dictionary<string, (string Name, double Lat, double Lon)> ChinaCities =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["北京"] = ("北京", 39.9042, 116.4074),
-            ["上海"] = ("上海", 31.2304, 121.4737),
-            ["天津"] = ("天津", 39.0842, 117.2009),
-            ["重庆"] = ("重庆", 29.5630, 106.5516),
-            ["广州"] = ("广州", 23.1291, 113.2644),
-            ["深圳"] = ("深圳", 22.5431, 114.0579),
-            ["成都"] = ("成都", 30.5728, 104.0668),
-            ["杭州"] = ("杭州", 30.2741, 120.1551),
-            ["南京"] = ("南京", 32.0603, 118.7969),
-            ["武汉"] = ("武汉", 30.5928, 114.3055),
-            ["西安"] = ("西安", 34.3416, 108.9398),
-            ["苏州"] = ("苏州", 31.2989, 120.5853),
-            ["长沙"] = ("长沙", 28.2282, 112.9388),
-            ["郑州"] = ("郑州", 34.7466, 113.6254),
-            ["青岛"] = ("青岛", 36.0671, 120.3826),
-            ["厦门"] = ("厦门", 24.4798, 118.0894),
-            ["福州"] = ("福州", 26.0745, 119.2965),
-            ["宁波"] = ("宁波", 29.8683, 121.5440),
-            ["无锡"] = ("无锡", 31.4912, 120.3119),
-            ["合肥"] = ("合肥", 31.8206, 117.2272),
-            ["济南"] = ("济南", 36.6512, 117.1201),
-            ["大连"] = ("大连", 38.9140, 121.6147),
-            ["沈阳"] = ("沈阳", 41.8057, 123.4315),
-            ["长春"] = ("长春", 43.8171, 125.3235),
-            ["哈尔滨"] = ("哈尔滨", 45.8038, 126.5350),
-            ["石家庄"] = ("石家庄", 38.0428, 114.5149),
-            ["太原"] = ("太原", 37.8706, 112.5489),
-            ["呼和浩特"] = ("呼和浩特", 40.8426, 111.7492),
-            ["南昌"] = ("南昌", 28.6829, 115.8582),
-            ["南宁"] = ("南宁", 22.8170, 108.3665),
-            ["海口"] = ("海口", 20.0440, 110.1999),
-            ["三亚"] = ("三亚", 18.2528, 109.5119),
-            ["贵阳"] = ("贵阳", 26.6470, 106.6302),
-            ["昆明"] = ("昆明", 24.8801, 102.8329),
-            ["拉萨"] = ("拉萨", 29.6500, 91.1000),
-            ["兰州"] = ("兰州", 36.0611, 103.8343),
-            ["西宁"] = ("西宁", 36.6171, 101.7782),
-            ["银川"] = ("银川", 38.4872, 106.2309),
-            ["乌鲁木齐"] = ("乌鲁木齐", 43.8256, 87.6168),
-            ["东莞"] = ("东莞", 23.0207, 113.7518),
-            ["佛山"] = ("佛山", 23.0215, 113.1214),
-            ["珠海"] = ("珠海", 22.2710, 113.5767),
-            ["惠州"] = ("惠州", 23.1118, 114.4162),
-            ["中山"] = ("中山", 22.5176, 113.3928),
-            ["汕头"] = ("汕头", 23.3541, 116.6820),
-            ["温州"] = ("温州", 27.9938, 120.6994),
-            ["嘉兴"] = ("嘉兴", 30.7468, 120.7555),
-            ["绍兴"] = ("绍兴", 30.0298, 120.5802),
-            ["金华"] = ("金华", 29.0791, 119.6474),
-            ["台州"] = ("台州", 28.6564, 121.4208),
-            ["常州"] = ("常州", 31.8112, 119.9741),
-            ["南通"] = ("南通", 31.9802, 120.8943),
-            ["徐州"] = ("徐州", 34.2044, 117.2858),
-            ["扬州"] = ("扬州", 32.3942, 119.4129),
-            ["泉州"] = ("泉州", 24.8741, 118.6757),
-            ["烟台"] = ("烟台", 37.4638, 121.4479),
-            ["潍坊"] = ("潍坊", 36.7069, 119.1618),
-            ["威海"] = ("威海", 37.5131, 122.1204),
-            ["洛阳"] = ("洛阳", 34.6197, 112.4540),
-            ["宜昌"] = ("宜昌", 30.6919, 111.2865),
-            ["襄阳"] = ("襄阳", 32.0090, 112.1224),
-            ["株洲"] = ("株洲", 27.8274, 113.1338),
-            ["桂林"] = ("桂林", 25.2736, 110.2900),
-            ["绵阳"] = ("绵阳", 31.4675, 104.6791),
-            ["丽江"] = ("丽江", 26.8550, 100.2278),
-            ["大理"] = ("大理", 25.6065, 100.2676),
-            ["保定"] = ("保定", 38.8740, 115.4646),
-            ["唐山"] = ("唐山", 39.6309, 118.1802),
-            ["秦皇岛"] = ("秦皇岛", 39.9354, 119.6005),
-            ["芜湖"] = ("芜湖", 31.3529, 118.4331),
-            ["香港"] = ("香港", 22.3193, 114.1694),
-            ["澳门"] = ("澳门", 22.1987, 113.5439),
-            ["台北"] = ("台北", 25.0330, 121.5654),
-            ["高雄"] = ("高雄", 22.6273, 120.3014),
-            ["台中"] = ("台中", 24.1477, 120.6736),
-            ["东京"] = ("东京", 35.6762, 139.6503),
-            ["大阪"] = ("大阪", 34.6937, 135.5023),
-            ["秋叶原"] = ("东京", 35.7023, 139.7745),
-            ["首尔"] = ("首尔", 37.5665, 126.9780),
-            ["新加坡"] = ("新加坡", 1.3521, 103.8198),
-            ["Beijing"] = ("北京", 39.9042, 116.4074),
-            ["Shanghai"] = ("上海", 31.2304, 121.4737),
-            ["Shenzhen"] = ("深圳", 22.5431, 114.0579),
-            ["Guangzhou"] = ("广州", 23.1291, 113.2644),
-            ["Chengdu"] = ("成都", 30.5728, 104.0668),
-            ["Hangzhou"] = ("杭州", 30.2741, 120.1551),
-            ["Wuhan"] = ("武汉", 30.5928, 114.3055),
-            ["Nanjing"] = ("南京", 32.0603, 118.7969),
-            ["Chongqing"] = ("重庆", 29.5630, 106.5516),
-            ["Xi'an"] = ("西安", 34.3416, 108.9398),
-            ["Xian"] = ("西安", 34.3416, 108.9398),
-        };
 
     private static HttpClient CreateHttpClient()
     {
@@ -204,10 +107,71 @@ internal sealed class WeatherService
         }
     }
 
-    /// <summary>拉取最新天气；支持「自动」定位或任意中文/英文城市名。</summary>
-    public async Task<WeatherSnapshot> FetchAsync(string cityQuery, Action<string>? log, CancellationToken ct)
+    /// <summary>
+    /// 拉取最新天气；支持「自动」定位或任意中文/英文城市名。
+    /// 源：自动（小米天气 → 腾讯天气 → Open-Meteo）、小米天气、腾讯天气、Open-Meteo。
+    /// 小米按经纬度取数（县级坐标也能直接查，实况带体感、逐小时与 15 天）；腾讯按省份 + 城市名（只认地级）。
+    /// </summary>
+    public async Task<WeatherSnapshot> FetchAsync(string cityQuery, string source, Action<string>? log, CancellationToken ct)
     {
+        var normalized = source.Trim();
+        var preferXiaomi = normalized.Length == 0 || normalized is "自动" or "小米天气";
+        var preferTencent = normalized.Length == 0 || normalized is "自动" or "腾讯天气";
+        var openMeteoOnly = normalized.Equals("Open-Meteo", StringComparison.OrdinalIgnoreCase);
+
+        if (!openMeteoOnly && TryMatchChinaCity(cityQuery, out var matched))
+        {
+            if (preferXiaomi)
+            {
+                var xiaomi = await TryFetchXiaomiAsync(matched.Name, matched.Lat, matched.Lon, ct).ConfigureAwait(false);
+                if (xiaomi is not null)
+                {
+                    SaveCache(xiaomi);
+                    return xiaomi;
+                }
+                log?.Invoke($"小米天气没拉到「{cityQuery}」");
+            }
+
+            if (preferTencent && !matched.County)
+            {
+                var tencent = await TryFetchTencentAsync(
+                    (matched.Name, matched.Province, matched.Lat, matched.Lon), ct).ConfigureAwait(false);
+                if (tencent is not null)
+                {
+                    SaveCache(tencent);
+                    return tencent;
+                }
+                log?.Invoke($"腾讯天气没拉到「{cityQuery}」");
+            }
+        }
+
         var location = await ResolveLocationAsync(cityQuery, log, ct).ConfigureAwait(false);
+
+        // 自动定位出的是国内城市：同样按坐标走小米（再腾讯），国内直连更稳。
+        if (!openMeteoOnly && TryMatchChinaCity(location.Name, out var located))
+        {
+            if (preferXiaomi)
+            {
+                var xiaomi = await TryFetchXiaomiAsync(located.Name, located.Lat, located.Lon, ct).ConfigureAwait(false);
+                if (xiaomi is not null)
+                {
+                    SaveCache(xiaomi);
+                    return xiaomi;
+                }
+            }
+
+            if (preferTencent && !located.County)
+            {
+                var tencent = await TryFetchTencentAsync(
+                    (located.Name, located.Province, located.Lat, located.Lon), ct).ConfigureAwait(false);
+                if (tencent is not null)
+                {
+                    SaveCache(tencent);
+                    return tencent;
+                }
+            }
+        }
+
         var snapshot = await FetchOpenMeteoAsync(location.Name, location.Lat, location.Lon, ct).ConfigureAwait(false);
         SaveCache(snapshot);
         return snapshot;
@@ -224,7 +188,7 @@ internal sealed class WeatherService
         if (!isAuto)
         {
             if (TryMatchChinaCity(trimmed, out var hit))
-                return hit;
+                return (hit.Name, hit.Lat, hit.Lon);
 
             var geocoded = await GeocodeCityAsync(trimmed, ct).ConfigureAwait(false);
             if (geocoded is not null)
@@ -238,7 +202,7 @@ internal sealed class WeatherService
         if (uaInfo is not null)
         {
             if (TryMatchChinaCity(uaInfo, out var hit))
-                return hit;
+                return (hit.Name, hit.Lat, hit.Lon);
 
             var geocoded = await GeocodeCityAsync(uaInfo, ct).ConfigureAwait(false);
             if (geocoded is not null)
@@ -249,7 +213,7 @@ internal sealed class WeatherService
         if (ipip is not null)
         {
             if (TryMatchChinaCity(ipip, out var hit))
-                return hit;
+                return (hit.Name, hit.Lat, hit.Lon);
 
             var geocoded = await GeocodeCityAsync(ipip, ct).ConfigureAwait(false);
             if (geocoded is not null)
@@ -264,36 +228,78 @@ internal sealed class WeatherService
         return ("北京", 39.9042, 116.4074);
     }
 
-    private static bool TryMatchChinaCity(string raw, out (string Name, double Lat, double Lon) result)
+    private static bool TryMatchChinaCity(
+        string raw, out (string Name, string Province, double Lat, double Lon, bool County) result)
     {
         var key = NormalizeCityName(raw);
-        if (ChinaCities.TryGetValue(key, out result))
-            return true;
-
-        foreach (var pair in ChinaCities)
+        if (key.Length == 0)
         {
-            if (key.Contains(pair.Key, StringComparison.OrdinalIgnoreCase))
-            {
-                result = pair.Value;
-                return true;
-            }
+            result = default;
+            return false;
+        }
+
+        // 先地级 / 省级，再县级；先短名完全一致，再看输入里包含的短名（取最长，避免「吉林」误配）。
+        if (TryFind(key, county: false, exactOnly: true, out var hit) ||
+            TryFind(key, county: true, exactOnly: true, out hit) ||
+            TryFind(key, county: false, exactOnly: false, out hit) ||
+            TryFind(key, county: true, exactOnly: false, out hit))
+        {
+            result = (hit.Name, hit.Province, hit.Lat, hit.Lon, hit.County);
+            return true;
         }
 
         result = default;
         return false;
     }
 
+    private static bool TryFind(
+        string key, bool county, bool exactOnly,
+        out (string Short, string Name, string Province, double Lat, double Lon, bool County) hit)
+    {
+        var best = default((string Short, string Name, string Province, double Lat, double Lon, bool County));
+        var bestLength = 0;
+
+        foreach (var city in ChinaCityTable.All)
+        {
+            if (city.County != county) continue;
+
+            var matched = exactOnly
+                ? string.Equals(city.Short, key, StringComparison.OrdinalIgnoreCase) ||
+                  string.Equals(city.Name, key, StringComparison.OrdinalIgnoreCase)
+                : city.Short.Length >= 2 && key.Contains(city.Short, StringComparison.OrdinalIgnoreCase) ||
+                  city.Short.Length >= 2 && key.Contains(city.Name, StringComparison.OrdinalIgnoreCase);
+            if (!matched) continue;
+
+            if (best.Name is null || city.Short.Length > bestLength)
+            {
+                best = city;
+                bestLength = city.Short.Length;
+            }
+        }
+
+        hit = best;
+        return best.Name is not null && best.Province is not null;
+    }
+
     private static string NormalizeCityName(string raw)
     {
         var s = raw.Trim();
-        if (s.EndsWith("市", StringComparison.Ordinal) ||
-            s.EndsWith("省", StringComparison.Ordinal) ||
-            s.EndsWith("区", StringComparison.Ordinal) ||
-            s.EndsWith("县", StringComparison.Ordinal))
+
+        // "贵州省遵义市" 这类带省前缀的写法先截到省名后面。
+        var provinceIndex = s.IndexOf('省');
+        if (provinceIndex >= 0 && provinceIndex < s.Length - 1) s = s[(provinceIndex + 1)..];
+
+        s = s.Replace(" ", string.Empty).Replace("　", string.Empty);
+
+        foreach (var suffix in new[] { "特别行政区", "自治州", "自治县", "自治旗", "地区", "林区", "新区", "市", "县", "区", "盟", "旗" })
         {
-            if (s.Length > 2)
-                s = s[..^1];
+            if (s.EndsWith(suffix, StringComparison.Ordinal) && s.Length > suffix.Length)
+            {
+                s = s[..^suffix.Length];
+                break;
+            }
         }
+
         return s;
     }
 
@@ -543,6 +549,377 @@ internal sealed class WeatherService
         <= 300 => "重度",
         _ => "严重"
     };
+
+    /// <summary>
+    /// 小米天气（wtr-v3，免 Key，国内直连）：按经纬度取实况（含体感 / 风 / 湿度）、空气质量与逐日预报。
+    /// 不用 locationKey（县级坐标也能直接查），城市表里任何地点都能走这条路。
+    /// </summary>
+    private async Task<WeatherSnapshot?> TryFetchXiaomiAsync(string cityName, double lat, double lon, CancellationToken ct)
+    {
+        try
+        {
+            var latStr = lat.ToString("F4", CultureInfo.InvariantCulture);
+            var lonStr = lon.ToString("F4", CultureInfo.InvariantCulture);
+            var url =
+                "https://weatherapi.market.xiaomi.com/wtr-v3/weather/all?appKey=weather20151024&sign=zUFJoAR2ZVrDy1vF3D07" +
+                $"&isGlobal=false&locale=zh_cn&days=5&latitude={latStr}&longitude={lonStr}";
+
+            var json = await Http.GetStringAsync(url, ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("current", out var current) || current.ValueKind != JsonValueKind.Object) return null;
+            if (!TryReadMetric(current, "temperature", out var temp)) return null;
+
+            if (!TryReadMetric(current, "feelsLike", out var feelsLike)) feelsLike = temp;
+            var humidity = TryReadMetric(current, "humidity", out var humidValue) ? (int)Math.Round(humidValue) : 0;
+
+            var windSpeed = 0.0;
+            var windDirection = string.Empty;
+            if (current.TryGetProperty("wind", out var wind) && wind.ValueKind == JsonValueKind.Object)
+            {
+                if (wind.TryGetProperty("speed", out var speedMetric) && speedMetric.ValueKind == JsonValueKind.Object &&
+                    speedMetric.TryGetProperty("value", out var speedValue))
+                    windSpeed = ParseDouble(speedValue);
+
+                if (wind.TryGetProperty("direction", out var directionMetric) && directionMetric.ValueKind == JsonValueKind.Object &&
+                    directionMetric.TryGetProperty("value", out var directionValue))
+                    windDirection = FormatWindDirection(ParseDouble(directionValue));
+            }
+
+            var codeText = ReadText(current, "weather");
+            var code = ParseInt(codeText);
+            var (kind, condition) = MapXiaomiWeather(code);
+
+            int? aqi = null;
+            if (root.TryGetProperty("aqi", out var aqiObject) && aqiObject.ValueKind == JsonValueKind.Object)
+            {
+                var aqiText = ReadText(aqiObject, "aqi");
+                if (int.TryParse(aqiText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var aqiValue)) aqi = aqiValue;
+            }
+
+            var pubTime = DateTimeOffset.Now;
+            if (DateTimeOffset.TryParse(ReadText(current, "pubTime"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedPub))
+                pubTime = parsedPub;
+
+            var isDay = pubTime.Hour is >= 6 and < 19;
+            var todayMax = (int)Math.Round(temp);
+            var todayMin = (int)Math.Round(temp);
+            var todayPrecip = 0;
+            var daily = new List<DailyForecastItem>();
+
+            if (root.TryGetProperty("forecastDaily", out var forecast) && forecast.ValueKind == JsonValueKind.Object)
+            {
+                var temps = ArrayOf(forecast, "temperature");
+                var weathers = ArrayOf(forecast, "weather");
+                var precips = ArrayOf(forecast, "precipitationProbability");
+                var suns = ArrayOf(forecast, "sunRiseSet");
+
+                // 用今天的日出日落判昼夜
+                if (suns is not null && suns.Value.GetArrayLength() > 0 && TryDayRange(suns.Value[0], out var sunrise, out var sunset))
+                {
+                    var minute = pubTime.Hour * 60 + pubTime.Minute;
+                    isDay = minute >= sunrise && minute <= sunset;
+                }
+
+                for (var i = 0; i < 5; i++)
+                {
+                    if (temps is null || i >= temps.Value.GetArrayLength()) break;
+
+                    var item = temps.Value[i];
+                    var max = ParseInt(ReadText(item, "from"));
+                    var min = ParseInt(ReadText(item, "to"));
+                    var precip = precips is not null && i < precips.Value.GetArrayLength()
+                        ? ParseInt(TextOf(precips.Value[i]))
+                        : 0;
+
+                    if (i == 0)
+                    {
+                        todayMax = max;
+                        todayMin = min;
+                        todayPrecip = precip;
+                        continue;
+                    }
+
+                    var date = DateTime.Today.AddDays(i);
+                    if (suns is not null && i < suns.Value.GetArrayLength() &&
+                        DateTimeOffset.TryParse(ReadText(suns.Value[i], "from"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var rise))
+                        date = rise.Date;
+
+                    var dayCode = 0;
+                    if (weathers is not null && i < weathers.Value.GetArrayLength())
+                        dayCode = ParseInt(ReadText(weathers.Value[i], "from"));
+                    var (dayKind, dayText) = MapXiaomiWeather(dayCode);
+
+                    daily.Add(new DailyForecastItem(
+                        FormatDayLabel(date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                            Math.Max(1, (int)(date.Date - DateTime.Today).TotalDays)),
+                        dayKind, dayText, max, min, precip));
+                }
+            }
+
+            return new WeatherSnapshot(
+                CityName: cityName,
+                Latitude: lat,
+                Longitude: lon,
+                Temperature: temp,
+                ApparentTemperature: feelsLike,
+                Humidity: humidity,
+                WindSpeedKmh: windSpeed,
+                WindDirection: windDirection,
+                WeatherCode: code,
+                Kind: kind,
+                ConditionText: condition,
+                IsDay: isDay,
+                TodayMax: todayMax,
+                TodayMin: todayMin,
+                PrecipChance: todayPrecip,
+                Aqi: aqi,
+                AqiLabel: FormatAqiLabel(aqi),
+                Daily: daily,
+                UpdatedAt: DateTime.Now);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static JsonElement? ArrayOf(JsonElement forecast, string name)
+    {
+        if (!forecast.TryGetProperty(name, out var metric) || metric.ValueKind != JsonValueKind.Object) return null;
+        if (!metric.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array) return null;
+        return value;
+    }
+
+    private static bool TryDayRange(JsonElement sun, out int riseMinutes, out int setMinutes)
+    {
+        riseMinutes = 0;
+        setMinutes = 1440;
+        if (!DateTimeOffset.TryParse(ReadText(sun, "from"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var rise) ||
+            !DateTimeOffset.TryParse(ReadText(sun, "to"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var set))
+            return false;
+
+        riseMinutes = rise.Hour * 60 + rise.Minute;
+        setMinutes = set.Hour * 60 + set.Minute;
+        return true;
+    }
+
+    private static bool TryReadMetric(JsonElement element, string name, out double value)
+    {
+        value = 0;
+        if (!element.TryGetProperty(name, out var metric) || metric.ValueKind != JsonValueKind.Object) return false;
+        if (!metric.TryGetProperty("value", out var raw)) return false;
+
+        var text = raw.ValueKind == JsonValueKind.String ? raw.GetString() : raw.GetRawText();
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+    }
+
+    private static double ParseDouble(JsonElement element)
+    {
+        var text = element.ValueKind == JsonValueKind.String ? element.GetString() : element.GetRawText();
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : 0;
+    }
+
+    private static string TextOf(JsonElement element) =>
+        element.ValueKind == JsonValueKind.String ? element.GetString() ?? string.Empty : element.GetRawText();
+
+    /// <summary>小米天气的天气现象码 → 粒子视觉大类（0 晴、1 多云、2 阴、7 小雨、18 雾……）。</summary>
+    public static (WeatherKind Kind, string Text) MapXiaomiWeather(int code) => code switch
+    {
+        0 => (WeatherKind.Clear, "晴"),
+        1 => (WeatherKind.PartlyCloudy, "多云"),
+        2 => (WeatherKind.Cloudy, "阴"),
+        3 => (WeatherKind.LightRain, "阵雨"),
+        4 => (WeatherKind.Thunderstorm, "雷阵雨"),
+        5 => (WeatherKind.Thunderstorm, "雷阵雨伴冰雹"),
+        6 => (WeatherKind.Sleet, "雨夹雪"),
+        7 => (WeatherKind.LightRain, "小雨"),
+        8 => (WeatherKind.LightRain, "中雨"),
+        9 => (WeatherKind.HeavyRain, "大雨"),
+        10 => (WeatherKind.HeavyRain, "暴雨"),
+        11 => (WeatherKind.HeavyRain, "大暴雨"),
+        12 => (WeatherKind.HeavyRain, "特大暴雨"),
+        13 => (WeatherKind.Snow, "阵雪"),
+        14 => (WeatherKind.Snow, "小雪"),
+        15 => (WeatherKind.Snow, "中雪"),
+        16 => (WeatherKind.Snow, "大雪"),
+        17 => (WeatherKind.Snow, "暴雪"),
+        18 or 32 or 33 or 34 or 39 => (WeatherKind.Fog, "雾"),
+        19 => (WeatherKind.Sleet, "冻雨"),
+        20 or 29 or 30 or 31 => (WeatherKind.Fog, "沙尘"),
+        21 => (WeatherKind.LightRain, "小到中雨"),
+        22 => (WeatherKind.HeavyRain, "中到大雨"),
+        23 => (WeatherKind.HeavyRain, "大到暴雨"),
+        24 or 25 => (WeatherKind.HeavyRain, "暴雨"),
+        26 or 27 or 28 => (WeatherKind.Snow, "降雪"),
+        35 or 36 or 37 or 38 => (WeatherKind.Fog, "霾"),
+        _ => (WeatherKind.PartlyCloudy, "多云")
+    };
+
+    /// <summary>腾讯天气（国内直连、免 Key）：按省份 + 城市名取实况、空气质量与逐日预报。</summary>
+    private async Task<WeatherSnapshot?> TryFetchTencentAsync(
+        (string Name, string Province, double Lat, double Lon) city, CancellationToken ct)
+    {
+        try
+        {
+            var url =
+                "https://wis.qq.com/weather/common?source=pc&weather_type=observe%7Cforecast_24h%7Cair" +
+                $"&province={Uri.EscapeDataString(city.Province)}&city={Uri.EscapeDataString(city.Name)}";
+
+            var json = await Http.GetStringAsync(url, ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return null;
+            if (!data.TryGetProperty("observe", out var observe) || observe.ValueKind != JsonValueKind.Object) return null;
+
+            var degreeText = ReadText(observe, "degree");
+            if (string.IsNullOrWhiteSpace(degreeText) ||
+                !double.TryParse(degreeText, NumberStyles.Float, CultureInfo.InvariantCulture, out var temp))
+                return null;
+
+            var weatherText = ReadText(observe, "weather_short");
+            if (string.IsNullOrWhiteSpace(weatherText)) weatherText = ReadText(observe, "weather");
+            weatherText = string.IsNullOrWhiteSpace(weatherText) ? "多云" : weatherText.Trim();
+            var (kind, condition) = MapTencentWeather(weatherText);
+
+            var humidity = int.TryParse(ReadText(observe, "humidity"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var humidityValue)
+                ? humidityValue
+                : 0;
+            var windDirection = ReadText(observe, "wind_direction_name") ?? string.Empty;
+
+            var iconHint = (ReadText(observe, "weather_url") ?? string.Empty) + (ReadText(observe, "weather_pag") ?? string.Empty);
+            var isDay = !iconHint.Contains("heiye", StringComparison.OrdinalIgnoreCase);
+
+            int? aqi = null;
+            var aqiLabel = string.Empty;
+            if (data.TryGetProperty("air", out var air) && air.ValueKind == JsonValueKind.Object)
+            {
+                if (air.TryGetProperty("aqi", out var aqiElement) &&
+                    aqiElement.ValueKind == JsonValueKind.Number && aqiElement.TryGetInt32(out var aqiValue))
+                    aqi = aqiValue;
+                aqiLabel = ReadText(air, "aqi_name") ?? string.Empty;
+            }
+            if (string.IsNullOrWhiteSpace(aqiLabel)) aqiLabel = FormatAqiLabel(aqi);
+
+            var today = DateTime.Today;
+            var daily = new List<DailyForecastItem>();
+            var todayMax = (int)Math.Round(temp) + 2;
+            var todayMin = (int)Math.Round(temp) - 2;
+
+            if (data.TryGetProperty("forecast_24h", out var forecast) && forecast.ValueKind == JsonValueKind.Object)
+            {
+                var parsed = new List<(DateTime Date, JsonElement Item)>();
+                foreach (var entry in forecast.EnumerateObject())
+                {
+                    if (entry.Value.ValueKind != JsonValueKind.Object) continue;
+                    if (DateTime.TryParseExact(ReadText(entry.Value, "time"), "yyyy-MM-dd",
+                            CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                        parsed.Add((date, entry.Value));
+                }
+
+                foreach (var (date, item) in parsed.OrderBy(pair => pair.Date))
+                {
+                    var offset = (int)(date.Date - today).TotalDays;
+                    var max = ParseInt(ReadText(item, "max_degree"));
+                    var min = ParseInt(ReadText(item, "min_degree"));
+
+                    if (offset == 0)
+                    {
+                        todayMax = max;
+                        todayMin = min;
+                        continue;
+                    }
+                    if (offset < 1 || daily.Count >= 4) continue;
+
+                    var dayText = ReadText(item, "day_weather_short");
+                    if (string.IsNullOrWhiteSpace(dayText)) dayText = ReadText(item, "day_weather");
+                    dayText = string.IsNullOrWhiteSpace(dayText) ? weatherText : dayText.Trim();
+                    var (dayKind, dayCondition) = MapTencentWeather(dayText);
+                    daily.Add(new DailyForecastItem(
+                        FormatDayLabel(date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), offset),
+                        dayKind, dayCondition, max, min, 0));
+                }
+            }
+
+            return new WeatherSnapshot(
+                CityName: city.Name,
+                Latitude: city.Lat,
+                Longitude: city.Lon,
+                Temperature: temp,
+                ApparentTemperature: temp,
+                Humidity: humidity,
+                WindSpeedKmh: WindPowerToKmh(ReadText(observe, "wind_power")),
+                WindDirection: windDirection,
+                WeatherCode: ParseInt(ReadText(observe, "weather_code")),
+                Kind: kind,
+                ConditionText: condition,
+                IsDay: isDay,
+                TodayMax: todayMax,
+                TodayMin: todayMin,
+                PrecipChance: 0,
+                Aqi: aqi,
+                AqiLabel: aqiLabel,
+                Daily: daily,
+                UpdatedAt: DateTime.Now);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? ReadText(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object &&
+        element.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static int ParseInt(string? text) =>
+        int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : 0;
+
+    /// <summary>风力等级（如 "3-4" 级）换算成大致风速 km/h。</summary>
+    private static double WindPowerToKmh(string? power)
+    {
+        if (string.IsNullOrWhiteSpace(power)) return 0;
+
+        var level = 0;
+        foreach (var part in power.Split(['-', '~', '～'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (int.TryParse(part.Trim(), out var parsed) && parsed > level) level = parsed;
+        }
+
+        double[] kmh = [0.2, 3, 9, 16, 24, 34, 44, 57, 70, 84, 97, 111, 126, 140, 158, 175, 196];
+        return level >= 0 && level < kmh.Length ? kmh[level] : 0;
+    }
+
+    /// <summary>腾讯天气的中文天气名 → 粒子视觉大类。</summary>
+    private static (WeatherKind Kind, string Text) MapTencentWeather(string text)
+    {
+        var name = string.IsNullOrWhiteSpace(text) ? "多云" : text.Trim();
+        var kind = name switch
+        {
+            _ when name.Contains("雷") => WeatherKind.Thunderstorm,
+            _ when name.Contains("雨夹雪") || name.Contains("冻雨") => WeatherKind.Sleet,
+            _ when name.Contains("雪") => WeatherKind.Snow,
+            _ when name.Contains("雾") || name.Contains("霾") || name.Contains("沙") || name.Contains("尘") => WeatherKind.Fog,
+            _ when name.Contains("暴雨") || name.Contains("大雨") || name.Contains("中雨") => WeatherKind.HeavyRain,
+            _ when name.Contains("雨") => WeatherKind.LightRain,
+            _ when name.Contains("阴") => WeatherKind.Cloudy,
+            _ when name.Contains("云") => WeatherKind.PartlyCloudy,
+            _ when name.Contains("晴") => WeatherKind.Clear,
+            _ => WeatherKind.PartlyCloudy
+        };
+        return (kind, name);
+    }
 
     public static (WeatherKind Kind, string Text) MapWmoCode(int code) => code switch
     {

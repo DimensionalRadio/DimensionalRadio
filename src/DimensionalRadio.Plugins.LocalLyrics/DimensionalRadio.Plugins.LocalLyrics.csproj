@@ -6,13 +6,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>DimensionalRadio.Plugins.LocalLyrics</RootNamespace>
     <Authors>Gorden</Authors>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <PluginLicense>Apache-2.0</PluginLicense>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\DimensionalRadio.Plugin.Abstractions\DimensionalRadio.Plugin.Abstractions.csproj" Private="false" />
+    <!-- 和在线歌词插件共用的署名行收集 -->
+    <Compile Include="..\DimensionalRadio.Plugins.Shared\CreditLines.cs" Link="Shared\CreditLines.cs" />
   </ItemGroup>
 
   <ItemGroup>

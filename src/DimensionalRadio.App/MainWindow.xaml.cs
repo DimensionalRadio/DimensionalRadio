@@ -317,7 +317,16 @@ public partial class MainWindow : Window
 
         try
         {
-            BackdropBrush.ImageSource = new BitmapImage(new Uri(imagePath));
+            // 主窗口最大约 1240 宽，主题背景按 1280 解码，避免 4K 原图整张进内存。
+            var backdrop = new BitmapImage();
+            backdrop.BeginInit();
+            backdrop.CacheOption = BitmapCacheOption.OnLoad;
+            backdrop.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            backdrop.DecodePixelWidth = 1280;
+            backdrop.UriSource = new Uri(imagePath);
+            backdrop.EndInit();
+            backdrop.Freeze();
+            BackdropBrush.ImageSource = backdrop;
             Backdrop.Visibility = Visibility.Visible;
             BackdropScrim.Visibility = Visibility.Visible;
         }

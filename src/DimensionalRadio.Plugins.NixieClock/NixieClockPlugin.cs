@@ -35,17 +35,19 @@ public sealed class NixieClockPlugin : IDesktopPanelPlugin, ILockablePanelPlugin
 
     public IReadOnlyList<PluginSetting> Settings { get; } =
     [
-        // 开关在前，外观细节全收进"外观"抽屉；带 Choices 的项 Group 必须紧跟数组。
         new("enabled", "启用辉光管时钟", "", PluginSettingType.Flag, "false"),
-        new("pinToDesktop", "固定于桌面", "贴在桌面底层，不遮挡其他窗口", PluginSettingType.Flag, "false"),
-        new("always-on-top", "窗口置顶", "", PluginSettingType.Flag, "true", null, null, null, "pinToDesktop=false"),
-        new("show-seconds", "显示秒数", "", PluginSettingType.Flag, "true"),
-        new("use-24-hour", "24 小时制", "", PluginSettingType.Flag, "true"),
-        new("click-through", "点击穿透", "锁定且无底框时穿透空白区", PluginSettingType.Flag, "false"),
         new("clock-size", "时钟尺寸", "", PluginSettingType.Choice, "中",
-            ["小", "中", "大"], "外观"),
-        new("show-background", "显示底框", "", PluginSettingType.Flag, "true", null, "外观"),
-        new("divergence-mode", "世界线探测器", "双击窗口切换", PluginSettingType.Flag, "false"),
+            ["小", "中", "大"]),
+        new("divergence-mode", "显示模式", "时钟或世界线探测器模式；双击窗口也可切换",
+            PluginSettingType.Choice, "时钟", ["时钟", "世界线探测器"]),
+        new("show-seconds", "显示秒数", "", PluginSettingType.Flag, "true",
+            ShowWhen: "divergence-mode=时钟"),
+        new("use-24-hour", "24 小时制", "", PluginSettingType.Flag, "true",
+            ShowWhen: "divergence-mode=时钟"),
+        new("show-background", "显示底框", "", PluginSettingType.Flag, "true"),
+        new("pinToDesktop", "固定于桌面", "贴在桌面底层，不遮挡其他窗口", PluginSettingType.Flag, "false"),
+        new("always-on-top", "窗口置顶", "", PluginSettingType.Flag, "true", ShowWhen: "pinToDesktop=false"),
+        new("click-through", "点击穿透", "锁定且无底框时穿透空白区", PluginSettingType.Flag, "false"),
         new("divergence-odds", "世界线变动率几率", "彩蛋命中 1.048596 的概率，1/N，选「1」就是必中。",
             PluginSettingType.Choice, "4096", ["4096", "512", "64", "8", "1"],
             Category: PluginSettingCategory.Developer),
@@ -133,12 +135,16 @@ public sealed class NixieClockPlugin : IDesktopPanelPlugin, ILockablePanelPlugin
             ReadBool("use-24-hour"),
             SizeOf(Read("clock-size")),
             ReadBool("show-background"),
-            ReadBool("divergence-mode"),
+            DivergenceOf(Read("divergence-mode")),
             DivergenceOdds(Read("divergence-odds")),
             DivergenceOdds(Read("divergence-odds-others")),
             ReadBool("locked"),
             ReadBool("click-through"));
     }
+
+    /// <summary>模式项：新值是「时钟 / 世界线探测器」，同时兼容旧版布尔的 true / false。</summary>
+    private static bool DivergenceOf(string setting) =>
+        setting is "世界线探测器" or "true" or "True" or "1";
 
     /// <summary>彩蛋命中几率 1/N，在设置页的「开发者选项」抽屉里调。默认 1/4096。</summary>
     private static int DivergenceOdds(string setting) =>

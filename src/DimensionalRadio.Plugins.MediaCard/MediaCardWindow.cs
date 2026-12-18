@@ -145,6 +145,7 @@ internal sealed class MediaCardWindow : Window, IManagedPanelWindow
     private readonly float[] _spectrumRaw = new float[MaximumSpectrumBands];
     private readonly float[] _spectrumTarget = new float[MaximumVisualBands];
     private readonly float[] _spectrumFrame = new float[MaximumVisualBands];
+    private readonly float[] _spectrumPeaks = new float[MaximumVisualBands];
     private double _immersiveLayoutWidth;
     private Brush _spectrumBrush = Frozen(new SolidColorBrush(DarkAccent));
 
@@ -945,13 +946,17 @@ internal sealed class MediaCardWindow : Window, IManagedPanelWindow
         DotOpacity: 0.88,
         UnlitPixelOpacity: SpectrumGeometry.UnlitPixelOpacity);
 
-    /// <summary>按当前模式、样式、柱数和灵敏度重建卡片频谱视觉树（与桌面频谱共用同一套 6 样式渲染器）。</summary>
+    /// <summary>按当前模式、样式、柱数和灵敏度重建卡片频谱视觉树（与桌面频谱共用同一套样式渲染器）。</summary>
     private void RebuildCardSpectrum()
     {
         _spectrumVisual?.Clear();
         _spectrumVisual = null;
         _miniSpectrumCanvas.Children.Clear();
         _immersiveCanvas.Children.Clear();
+        // 切样式后落回静息，旧样式的峰值别跟过来
+        Array.Clear(_spectrumFollowers);
+        Array.Clear(_spectrumFrame);
+        Array.Clear(_spectrumPeaks);
 
         if (_config.SpectrumMode == "关闭") return;
 
@@ -978,7 +983,7 @@ internal sealed class MediaCardWindow : Window, IManagedPanelWindow
         _spectrumVisual.Clear();
     }
 
-    /// <summary>静息态驱动卡片频谱（右下角迷你或底边沉浸式）：吃宿主共享 FFT，支持 6 种样式与自定义柱数/灵敏度。</summary>
+    /// <summary>静息态驱动卡片频谱（右下角迷你或底边沉浸式）：吃宿主共享 FFT，样式跟共享样式表走，柱数与灵敏度可调。</summary>
     private void StepMiniSpectrum(double dt)
     {
         if (_isLit || _config.SpectrumMode == "关闭") return;
@@ -1015,9 +1020,12 @@ internal sealed class MediaCardWindow : Window, IManagedPanelWindow
         {
             _spectrumFollowers[i].Advance(_spectrumTarget[i], elapsed, SpectrumMotion.FastDuration);
             _spectrumFrame[i] = _spectrumFollowers[i].Level;
+            _spectrumPeaks[i] = _spectrumFollowers[i].Peak;
         }
 
         _spectrumVisual.ApplyLevels(_spectrumFrame.AsSpan(0, count), animate: false);
+        // 残影这类样式要峰值才出淡尾和残线，卡片这边也把跟随器的峰值交上去
+        _spectrumVisual.ApplyPeaks(_spectrumPeaks.AsSpan(0, count));
     }
 
     private void UpdateTimeText()
@@ -1114,6 +1122,8 @@ internal sealed class MediaCardWindow : Window, IManagedPanelWindow
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
             bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            // 卡片封面 96px、背景 436×144 且经过模糊，256 已足够。
+            bmp.DecodePixelWidth = 256;
             bmp.StreamSource = stream;
             bmp.EndInit();
             bmp.StreamSource = null;

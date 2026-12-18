@@ -1,7 +1,7 @@
 using System.Reflection;
 
 [assembly: AssemblyMetadata("PluginFooter",
-    "数据来源：天气、空气质量与地理编码由 Open-Meteo.com 提供（CC BY 4.0）\n自动 IP 定位服务：useragentinfo / IPIP.NET / ipwho.is")]
+    "数据来源：小米天气 / 腾讯天气（国内优先），回退 Open-Meteo.com（CC BY 4.0）\n自动 IP 定位服务：useragentinfo / IPIP.NET / ipwho.is")]
 
 namespace DimensionalRadio.Plugins.DynamicWeather;
 
@@ -28,13 +28,14 @@ public sealed class DynamicWeatherPlugin : IDesktopPanelPlugin, ILockablePanelPl
     public string PrivacyPolicy =>
         """
         - **定位请求**：城市设为「自动」或留空时，会向第三方 IP 定位接口（useragentinfo / IPIP.NET / ipwho.is）查询当前公网 IP 对应的城市级位置；若手动填写城市名，则不会发起 IP 定位请求。
-        - **天气请求**：仅将城市经纬度发送到 Open-Meteo 公开接口获取实时天气、未来预报与空气质量数据，不上传任何个人身份信息。
+        - **城市匹配**：内置的全国地级 / 县级行政区划速查表随插件分发，城市名解析与坐标查询全部在本机完成，不联网查询地名。
+        - **天气请求**：命中内置城市表时，默认把经纬度发送到小米天气（weatherapi.market.xiaomi.com）获取实况、空气质量与逐日预报；小米失败或选择腾讯时，把城市名与所属省份发送到腾讯天气接口（wis.qq.com），该接口仅支持地级及以上城市；海外城市、未识别城市或回退时，将经纬度发送到 Open-Meteo 公开接口。所有请求均不携带设备标识或任何个人身份信息。
         - **本地缓存**：定位结果与天气数据仅缓存在本机，受对应第三方服务商的隐私政策约束。
         """;
 
     public string TermsOfUse =>
         """
-        - 气象、空气质量与地理编码数据由 Open-Meteo.com 提供（CC BY 4.0），预报信息仅供参考。
+        - 国内天气、空气质量与预报数据由小米天气（含彩云天气、中国环境监测总站数据）提供，其次为腾讯天气，仅供参考；回退数据由 Open-Meteo.com 提供（CC BY 4.0）。
         """;
 
     public IReadOnlyList<OssNotice> OpenSourceNotices =>
@@ -48,8 +49,10 @@ public sealed class DynamicWeatherPlugin : IDesktopPanelPlugin, ILockablePanelPl
     public IReadOnlyList<PluginSetting> Settings { get; } =
     [
         new("enabled", "启用动态天气", "", PluginSettingType.Flag, "false"),
-        new("city", "城市", "留空或填「自动」按 IP 定位，也可直接填中文城市名（如 上海、成都）",
+        new("city", "城市", "留空或填「自动」按 IP 定位，也可直接填中文城市名（如 上海、成都、仁怀、义乌，支持地级市与区县）",
             PluginSettingType.Text, "自动"),
+        new("source", "天气源", "自动＝小米天气优先，其次腾讯天气，都不行回退 Open-Meteo（国际）；小米按经纬度取数，县级也支持",
+            PluginSettingType.Choice, "自动", ["自动", "小米天气", "腾讯天气", "Open-Meteo"], "天气与数据"),
         new("layout", "卡片形态", "双击卡片可快速切换", PluginSettingType.Choice, "完整",
             ["精简", "完整"], "外观"),
         new("theme", "卡片配色", "", PluginSettingType.Choice, "随天气昼夜",
@@ -107,12 +110,16 @@ public sealed class DynamicWeatherPlugin : IDesktopPanelPlugin, ILockablePanelPl
         var city = Read("city").Trim();
         if (city.Length == 0) city = "自动";
 
+        var source = Read("source").Trim();
+        if (source.Length == 0) source = "自动";
+
         var refreshMinutes = int.TryParse(Read("refreshMinutes"), out var m)
             ? Math.Clamp(m, 10, 180)
             : 30;
 
         return new WeatherWidgetConfig(
             CityQuery: city,
+            Source: source,
             Compact: Read("layout") == "精简",
             Theme: Read("theme") is { Length: > 0 } t ? t : "随天气昼夜",
             AutoInverse: ReadBool("autoInverse", fallback: true),

@@ -227,8 +227,10 @@ public static class StorageAnalyzer
     {
         var dir = runtime.Settings.VideoDirectory;
         var before = DirectorySize(dir);
-        DownloadSweeper.Clean(dir, runtime.Library.BoundResourcePaths(),
+        var deleted = DownloadSweeper.Clean(dir, runtime.Library.BoundResourcePaths(),
             runtime.Library.ReadResourceUsage(), TimeSpan.Zero, runtime.Settings.DefaultScenePath);
+        if (deleted.Count > 0)
+            runtime.Library.DeleteVideoMemories(deleted);
         var after = DirectorySize(dir);
         return Math.Max(0, before - after);
     }

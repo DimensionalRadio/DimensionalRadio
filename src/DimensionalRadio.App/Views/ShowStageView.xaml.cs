@@ -11,6 +11,7 @@ using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core;
 using DimensionalRadio.Core.Show;
 using DimensionalRadio.Plugins;
+using DimensionalRadio.Plugins.Shared;
 
 namespace DimensionalRadio.App.Views;
 
@@ -76,6 +77,7 @@ public partial class ShowStageView : UserControl
     private double _crimeBandShiftX;
     private double _crimeBandPeriod = 700;
     private int _crimeProgressFilled = -1;
+    private DispatcherTimer? _crimeTimer;
 
     private static readonly Brush CrimeProgressOnBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xF5, 0xC8, 0x00)));
     private static readonly Brush CrimeProgressOffBrush = Frozen(new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)));
@@ -117,15 +119,12 @@ public partial class ShowStageView : UserControl
             UpdateRecordRotation();
             SyncHoloArcs();
             SyncHoloSpectrumTimer();
+            SyncCrimeTimer();
             SyncStagePulse();
         };
         Unloaded += (_, _) =>
         {
-            if (_source is not null)
-            {
-                _source.PropertyChanged -= OnSourcePropertyChanged;
-                _source = null;
-            }
+            DetachSource();
             StopMarquees();
             _trackAnimFallbackTimer?.Stop();
             _trackAnimFallbackTimer = null;
@@ -133,6 +132,8 @@ public partial class ShowStageView : UserControl
             _animatedCoverTrackKey = string.Empty;
             _spectrumTimer?.Stop();
             _spectrumTimer = null;
+            _crimeTimer?.Stop();
+            _crimeTimer = null;
             ((Storyboard)Resources["StagePulse"]).Stop(this);
             HoloArcOuter.BeginAnimation(RotateTransform.AngleProperty, null);
             HoloArcInner.BeginAnimation(RotateTransform.AngleProperty, null);
@@ -156,6 +157,16 @@ public partial class ShowStageView : UserControl
         };
     }
 
+    /// <summary>退订舞台数据源，宿主丢引用前调用，避免事件把已经不需要的视图一直留住。</summary>
+    public void DetachSource()
+    {
+        if (_source is not null)
+        {
+            _source.PropertyChanged -= OnSourcePropertyChanged;
+            _source = null;
+        }
+    }
+
     private void Bind()
     {
         if (_source is not null)
@@ -172,6 +183,7 @@ public partial class ShowStageView : UserControl
         UpdateHoloTint();
         UpdatePopTint();
         UpdatePresetLayout();
+        SyncCrimeTimer();
         AnimateTrackChange();
     }
 
@@ -216,6 +228,7 @@ public partial class ShowStageView : UserControl
         {
             UpdatePresetLayout();
             SyncHoloArcs();
+            SyncCrimeTimer();
             SyncStagePulse();
         }
 
@@ -224,17 +237,23 @@ public partial class ShowStageView : UserControl
 
         if (e.PropertyName == "BeatPulse")
         {
+            _crimeLastBeatTick = Environment.TickCount64;
             if (!IsVinyl && CurrentLayout == StageLayout.Classic) UpdateStarGlowPulse();
             if (!IsVinyl && CurrentLayout == StageLayout.Crime) UpdateCrimeCoverPulse();
             if (!IsVinyl && CurrentLayout == StageLayout.Holo) UpdateHoloRingPulse();
             if (!IsVinyl && CurrentLayout == StageLayout.Pop) UpdatePopPulse();
         }
 
+        // 桌面舞台每 33ms 推一份新频谱；警戒线由舞台线程自己的定时器按它连续呼吸，这里只记新鲜度
+        if (e.PropertyName == "Spectrum" && !IsVinyl && CurrentLayout == StageLayout.Crime)
+            _crimeLastSpectrumTick = Environment.TickCount64;
+
         if (e.PropertyName == "IsPlaying")
         {
             UpdateRecordRotation();
             SyncHoloArcs();
             SyncHoloSpectrumTimer();
+            SyncCrimeTimer();
             SyncStagePulse();
         }
 
@@ -294,7 +313,7 @@ public partial class ShowStageView : UserControl
     {
         ShowViewModel viewModel => viewModel.SpectrumStyle,
         StageSnapshot snapshot => snapshot.SpectrumStyle,
-        _ => "对称柱状"
+        _ => SpectrumStyleCatalog.DefaultShowStyleName
     };
 
     private void ApplySpectrumStyle()
@@ -459,24 +478,103 @@ public partial class ShowStageView : UserControl
         }
     }
 
-    /// <summary>警戒线的封面跟着鼓点胀缩。幅度压到 6%，跟带子同拍就行，别抢戏。</summary>
+    private long _crimeFrameTick;
+    private long _crimeLastBeatTick;
+    private long _crimeLastSpectrumTick;
+    private double _crimeEnergy;
+    private double _crimePulse;
+
+    /// <summary>警戒线用舞台线程自己的 60fps 定时器驱动，主线程忙（点插件/切面板）时不跟着卡顿。</summary>
+    private void SyncCrimeTimer()
+    {
+        var active = !IsPreview && IsLoaded && !IsVinyl && CurrentLayout == StageLayout.Crime && CurrentPlaying;
+        if (!active)
+        {
+            _crimeTimer?.Stop();
+            _crimeFrameTick = 0;
+            return;
+        }
+
+        if (_crimeTimer is null)
+        {
+            _crimeTimer = new DispatcherTimer(DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(16)
+            };
+            _crimeTimer.Tick += (_, _) => UpdateCrimeCoverPulse();
+        }
+
+        if (!_crimeTimer.IsEnabled) _crimeTimer.Start();
+    }
+
+    /// <summary>
+    /// 警戒线的封面和警戒带跟着音频动：鼓点给瞬时脉冲，整段混音能量给连续呼吸。
+    /// 脉冲与能量在这里本地平滑衰减，外部推送短暂中断（切界面、点其他插件）也不会突然僵住。
+    /// </summary>
     private void UpdateCrimeCoverPulse()
     {
-        var pulse = CurrentBeatPulse;
+        var now = Environment.TickCount64;
+        var seconds = _crimeFrameTick == 0
+            ? 0.016
+            : Math.Clamp((now - _crimeFrameTick) / 1000.0, 0.004, 0.1);
+        _crimeFrameTick = now;
 
-        var scale = 1 + pulse * 0.06;
+        if (CurrentPlaying)
+        {
+            // 鼓点新鲜时取外部脉冲；推送断了就按原来的速度自己衰减
+            if (now - _crimeLastBeatTick <= 110)
+            {
+                var incoming = CurrentBeatPulse;
+                if (incoming > _crimePulse) _crimePulse = incoming;
+            }
+            _crimePulse = Math.Max(0, _crimePulse - 0.075 * (seconds / 0.016));
+
+            // 频谱每 33ms 推一份（静音推空数组）；只有主线程被点击/切面板卡住超过 400ms 没更新时，
+            // 才按慢衰减兜底，别让短暂停顿把能量直接抽空，看起来就像慢了一下
+            if (now - _crimeLastSpectrumTick <= 400)
+            {
+                var rawEnergy = CurrentSpectrumEnergy();
+                var blend = 1 - Math.Exp(-seconds / 0.14);
+                _crimeEnergy += (rawEnergy - _crimeEnergy) * blend;
+            }
+            else
+            {
+                _crimeEnergy *= Math.Exp(-seconds / 0.6);
+            }
+        }
+        else
+        {
+            _crimePulse = 0;
+            _crimeEnergy = 0;
+        }
+
+        var scale = 1 + Math.Min(0.07, _crimePulse * 0.045 + _crimeEnergy * 0.03);
         CrimeCoverScale.ScaleX = scale;
         CrimeCoverScale.ScaleY = scale;
 
         // 高能段闪一个 ALERT，像现场设备在报警
-        CrimeAlert.Opacity = pulse > 0.55 ? Math.Min(1.0, (pulse - 0.55) * 3.5) : 0.0;
+        var glow = Math.Max(_crimePulse, _crimeEnergy * 0.85);
+        CrimeAlert.Opacity = glow > 0.55 ? Math.Min(1.0, (glow - 0.55) * 3.5) : 0.0;
 
-        // 警戒带匀速滚，鼓点推一截。角速度别拉太猛，一抖就断
-        _crimeBandShiftX -= (90 + pulse * 220) * 0.016;
+        // 警戒带匀速滚，鼓点 / 能量轻轻推一截；速度收着点，别显得慌
+        _crimeBandShiftX -= (42 + _crimePulse * 85 + _crimeEnergy * 45) * seconds;
         if (_crimeBandShiftX <= -_crimeBandPeriod) _crimeBandShiftX += _crimeBandPeriod;
         CrimeBandShift.X = _crimeBandShiftX;
 
         UpdateCrimeProgress();
+    }
+
+    /// <summary>把当前 16 段频谱电平压成 0-1 的连续能量；没有频谱源（如预览）就按 0 算。</summary>
+    private double CurrentSpectrumEnergy()
+    {
+        if (_source is not StageSnapshot snapshot || snapshot.Spectrum is not { Length: > 0 } spectrum) return 0;
+
+        double sum = 0;
+        for (var i = 0; i < spectrum.Length; i++)
+            sum += Math.Clamp(spectrum[i], 0f, 1f);
+
+        var average = sum / spectrum.Length;
+        return Math.Clamp((average - 0.05) / 0.5, 0, 1);
     }
 
     /// <summary>量一下滚动文字一圈多长，循环位移就按这个走。</summary>

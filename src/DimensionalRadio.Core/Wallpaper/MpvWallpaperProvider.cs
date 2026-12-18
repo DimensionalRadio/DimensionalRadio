@@ -19,6 +19,18 @@ public sealed record MpvQualityOptions(
             settings.EnableFsr, settings.EnableAnime4K);
 }
 
+/// <summary>GPU 过载统计要记录的视频源参数。</summary>
+public sealed record WallpaperVideoParameters(
+    int Width,
+    int Height,
+    double Fps,
+    string Codec,
+    string PixelFormat,
+    string Hwdec,
+    double BitrateMbps,
+    string Quality,
+    string Screen);
+
 /// <summary>
 /// 基于 libmpv 的壁纸后端：进程内渲染到桌面 WorkerW 层。
 ///
@@ -34,11 +46,20 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
     private readonly string _dllPath;
     private readonly int _monitorIndex;
 
+    /// <summary>
+    /// 内存缓存模式下 libmpv 前向预读的总上限。这只是停止继续读包的阈值，不是预分配：
+    /// mpv 按实际读到的 packet 逐块申请内存，文件不足 128 MiB 时只占文件本身的大小。
+    /// 回退缓存设为 0，所以缓存总占用不会超过这个上限，也不会保留已播过的旧数据。
+    /// </summary>
+    private const string MemoryCacheMaxBytes = "128MiB";
+
     private MpvInterop? _mpv;
     private DesktopWallpaperWindow? _window;
     private string? _currentPath;
     private MpvQualityOptions _quality = new(false, false, true);
     private bool _qualityDirty;
+    private WallpaperVideoLoadMode _loadMode = WallpaperVideoLoadMode.MemoryCache;
+    private bool _loadModeDirty;
     private bool _pendingVsrCalibrate;
     private bool _audioEnabled;
     private double _audioVolume = 70;
@@ -93,6 +114,17 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
         }
     }
 
+    /// <summary>切换视频壁纸加载方式（内存缓存 / 直接读磁盘）。缓存参数在建 mpv 时生效，需要重建实例。</summary>
+    public void UpdateVideoLoadMode(WallpaperVideoLoadMode mode)
+    {
+        lock (_gate)
+        {
+            if (_loadMode == mode) return;
+            _loadMode = mode;
+            _loadModeDirty = true;
+        }
+    }
+
     /// <summary>切换壁纸画面填充方式（填充 / 适应 / 拉伸 / 居中），立即生效。</summary>
     public void UpdateScaleMode(WallpaperScaleMode mode)
     {
@@ -140,7 +172,7 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
             // 已经有一份能用的 mpv 和窗口，换个文件就行。
             // d3d11-flip 的交换链绑在窗口上，重建窗口、或者重建 mpv 都容易接不上 ——
             // 表现就是歌换了、日志也写了"已切到"，桌面还停在上一首的画面上。
-            if (!_qualityDirty && _mpv is not null && _window is { IsAlive: true })
+            if (!_qualityDirty && !_loadModeDirty && _mpv is not null && _window is { IsAlive: true })
             {
                 _window.Show(true);
                 _mpv.Command("loadfile", resourcePath, "replace");
@@ -151,10 +183,10 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
                 return;
             }
 
-            // 仅画质设置变化且壁纸窗口仍存活时，只重建 mpv 实例、原地复用已挂载的桌面窗口，
+            // 仅画质或加载方式变化且壁纸窗口仍存活时，只重建 mpv 实例、原地复用已挂载的桌面窗口，
             // 避免在播放中反复 DestroyWindow / SetParent 惊动 explorer 窗口树引发 AppHangXProcB1。
             DesktopWallpaperWindow? reusableWindow = null;
-            if (_qualityDirty && _window is { IsAlive: true })
+            if ((_qualityDirty || _loadModeDirty) && _window is { IsAlive: true })
             {
                 _mpv?.Command("stop");
                 TeardownMpv();
@@ -188,6 +220,7 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
             _window = window;
             _currentPath = resourcePath;
             _qualityDirty = false;
+            _loadModeDirty = false;
             _pendingVsrCalibrate = _quality.EnableVsr || _quality.EnableIntelVsr;
             StartEventLoop();
 
@@ -230,6 +263,8 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
         SetOption(mpv, "ytdl", "no");
         SetOption(mpv, "demuxer-lavf-o", "protocol_whitelist=file");
 
+        ApplyVideoLoadOptions(mpv, _loadMode);
+
         // D3D11 渲染 + 直接硬解：保持 vo=gpu 避免 gpu-next 在 Win11 桌面层触发全屏隐藏任务栏。
         SetOption(mpv, "vo", "gpu");
         SetOption(mpv, "gpu-context", "d3d11");
@@ -252,6 +287,27 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
         RadioLog.Info($"libmpv：wid={mpv.GetPropertyString("wid") ?? "无"} vo={mpv.GetPropertyString("current-vo") ?? "(未初始化)"} gpu={mpv.GetPropertyString("gpu-context") ?? "无"} flip={mpv.GetPropertyString("d3d11-flip") ?? "无"} hwdec={mpv.GetPropertyString("hwdec-current") ?? "无"} loadfile={loaded} 日志={logFile}");
 
         return loaded;
+    }
+
+    /// <summary>
+    /// 本地视频的读盘策略。内存缓存模式显式开启 demuxer cache，前向预读上限 128 MiB、回退缓存为 0；
+    /// <c>demuxer-max-bytes</c> 只是停止继续读包的阈值，mpv 不会在启动时预分配满额内存，小视频只占实际大小。
+    /// 磁盘模式关闭缓存，直接从源文件按需读取，不生成随播放增长的临时缓存文件。
+    /// </summary>
+    internal static void ApplyVideoLoadOptions(MpvInterop mpv, WallpaperVideoLoadMode mode)
+    {
+        SetOption(mpv, "cache-on-disk", "no");
+
+        if (mode == WallpaperVideoLoadMode.Disk)
+        {
+            SetOption(mpv, "cache", "no");
+            return;
+        }
+
+        SetOption(mpv, "cache", "yes");
+        SetOption(mpv, "demuxer-max-bytes", MemoryCacheMaxBytes);
+        SetOption(mpv, "demuxer-max-back-bytes", "0");
+        SetOption(mpv, "demuxer-donate-buffer", "no");
     }
 
     /// <summary>壁纸与预览播放器共用同一套画质增强配置（RTX/Intel VSR、RTX HDR、NIS 锐化、去色带）。</summary>
@@ -434,6 +490,71 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider
         {
             Monitor.Exit(_gate);
         }
+    }
+
+    /// <summary>
+    /// 读当前视频源的参数，给 GPU 过载统计用。读不到就返回 null，不影响保护流程；
+    /// 最多等 50ms，撞上后台正在切场景时宁可这一条不报，也不让守护线程卡住。
+    /// </summary>
+    public WallpaperVideoParameters? GetVideoParameters()
+    {
+        // 守护线程可以等一小会儿：mpv 每 50ms 会短暂进一次锁，给它一个交汇窗口。
+        if (!Monitor.TryEnter(_gate, 50)) return null;
+
+        try
+        {
+            var mpv = _mpv;
+            if (mpv is null || _currentPath is null) return null;
+            if (!mpv.GetPropertyDouble("width", out var width) || width <= 0 ||
+                !mpv.GetPropertyDouble("height", out var height) || height <= 0)
+            {
+                return null;
+            }
+
+            var fps = mpv.GetPropertyDouble("container-fps", out var containerFps) && containerFps > 0
+                ? containerFps
+                : (mpv.GetPropertyDouble("estimated-vf-fps", out var vfFps) && vfFps > 0 ? vfFps : 0);
+
+            var bitrate = 0.0;
+            if (mpv.GetPropertyDouble("file-size", out var fileSize) && fileSize > 0 &&
+                mpv.GetPropertyDouble("duration", out var duration) && duration > 0)
+            {
+                bitrate = fileSize * 8 / duration / 1_000_000;
+            }
+
+            var monitor = Monitors.Of(_monitorIndex);
+            return new WallpaperVideoParameters(
+                (int)Math.Round(width),
+                (int)Math.Round(height),
+                fps,
+                mpv.GetPropertyString("video-codec") ?? string.Empty,
+                mpv.GetPropertyString("video-format") ?? string.Empty,
+                mpv.GetPropertyString("hwdec-current") ?? string.Empty,
+                bitrate,
+                DescribeQuality(_quality),
+                $"{monitor.Width}x{monitor.Height}");
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            Monitor.Exit(_gate);
+        }
+    }
+
+    private static string DescribeQuality(MpvQualityOptions quality)
+    {
+        var parts = new List<string>(7);
+        if (quality.EnableVsr) parts.Add("RTX VSR");
+        if (quality.EnableIntelVsr) parts.Add("Intel VSR");
+        if (quality.EnableRtxHdr) parts.Add("RTX HDR");
+        if (quality.EnableFsr) parts.Add("FSR");
+        if (quality.EnableAnime4K) parts.Add("Anime4K");
+        if (quality.EnableNis) parts.Add("NIS");
+        if (quality.EnableDeband) parts.Add("Deband");
+        return parts.Count == 0 ? "无" : string.Join("+", parts);
     }
 
     private void StartEventLoop()

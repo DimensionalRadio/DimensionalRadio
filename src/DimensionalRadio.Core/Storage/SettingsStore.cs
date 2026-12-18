@@ -125,6 +125,9 @@ public sealed class RadioSettings
     /// <summary>壁纸画面填充方式：填充 / 适应 / 拉伸 / 居中。</summary>
     public WallpaperScaleMode WallpaperScaleMode { get; set; } = WallpaperScaleMode.Fill;
 
+    /// <summary>视频壁纸加载方式：内存缓存（按需增长，上限 128 MiB）或直接读磁盘。</summary>
+    public WallpaperVideoLoadMode WallpaperVideoLoadMode { get; set; } = WallpaperVideoLoadMode.MemoryCache;
+
     /// <summary>下载的壁纸视频放哪儿。空着就用数据目录下的 videos。</summary>
     public string DownloadDirectory { get; set; } = string.Empty;
 
@@ -176,6 +179,15 @@ public sealed class RadioSettings
     /// <summary>锁定任务栏控制器位置，禁止拖动。</summary>
     public bool TaskbarControllerLocked { get; set; } = false;
 
+    /// <summary>任务栏控制器封面边缘的播放进度样式：关闭、细线或注水。</summary>
+    public TaskbarCoverProgressStyle TaskbarControllerCoverProgress { get; set; } = TaskbarCoverProgressStyle.Line;
+
+    /// <summary>悬停任务栏控制器封面时的放大方式：轻微放大、原地放大、大图预览或不放大。</summary>
+    public TaskbarCoverHoverMode TaskbarControllerCoverHover { get; set; } = TaskbarCoverHoverMode.Slight;
+
+    /// <summary>点击任务栏控制器封面时打开次元电台的正在播放，还是唤起对应播放器。</summary>
+    public TrackToastClickAction TaskbarControllerCoverClickAction { get; set; } = TrackToastClickAction.OpenNowPlaying;
+
     /// <summary>是否把演出铺到桌面。</summary>
     public bool ShowEnabled { get; set; } = false;
 
@@ -200,6 +212,9 @@ public sealed class RadioSettings
     /// <summary>演出里显示进度条。</summary>
     public bool ShowProgress { get; set; } = true;
 
+    /// <summary>演出舞台顶部是否显示演出名与播放状态（PLAYING 等），默认显示。</summary>
+    public bool ShowStageHeader { get; set; } = true;
+
     /// <summary>演出内容整体缩放，1 是原始大小。</summary>
     public double ShowContentScale { get; set; } = 1.0;
 
@@ -215,8 +230,8 @@ public sealed class RadioSettings
     /// <summary>开启后演出先铺一块实底，桌面底层不再透出来。</summary>
     public bool ShowBlockDesktop { get; set; }
 
-    /// <summary>唱片演出底部频谱的样式名，沿用频谱插件自己的叫法。</summary>
-    public string ShowSpectrumStyle { get; set; } = "对称柱状";
+    /// <summary>唱片演出底部频谱的样式名，沿用频谱插件自己的叫法；默认镜像柱（Core 不引用 UI 层的样式表，这里写字面值）。</summary>
+    public string ShowSpectrumStyle { get; set; } = "镜像柱";
 
     /// <summary>当前在桌面跑的演出套装 id。</summary>
     public string ShowPresetId { get; set; } = ShowCatalog.Default.Id;
@@ -315,6 +330,9 @@ public sealed class RadioSettings
     /// <summary>正在播放页底部实时频谱是否跟随当前歌曲封面主色。</summary>
     public bool NowPlayingSpectrumFollowCover { get; set; } = true;
 
+    /// <summary>正在播放页歌词下方是否轮播显示网易云热评和光玉寄语，默认开启。</summary>
+    public bool NowPlayingShowHotComments { get; set; } = true;
+
     /// <summary>是否已完成首次启动引导（同意隐私政策并完成初始偏好）。</summary>
     public bool OnboardingCompleted { get; set; } = false;
 
@@ -350,6 +368,15 @@ public sealed class RadioSettings
 
     /// <summary>GPU 持续异常占用检测保护开关，默认开启。</summary>
     public bool GpuOverloadGuardEnabled { get; set; } = true;
+
+    /// <summary>跨卡渲染检测开关：渲染卡和壁纸 / 演出所在显示器的输出卡不一致时提示一次，默认开启。</summary>
+    public bool GpuTopologyCheckEnabled { get; set; } = true;
+
+    /// <summary>
+    /// 已经提示过跨卡输出的拓扑签名（渲染卡与输出卡的物理标识）。
+    /// 拓扑变了说明换了显卡偏好或显示器插口，值得重新提示一次。
+    /// </summary>
+    public string GpuMismatchNoticeSignature { get; set; } = string.Empty;
 
     /// <summary>
     /// 插件设置项的值，键是「插件id.设置项key」。
@@ -433,10 +460,38 @@ public enum WallpaperScaleMode
     Center
 }
 
+/// <summary>视频壁纸加载方式。数值按存盘用，只能追加不能重排。</summary>
+public enum WallpaperVideoLoadMode
+{
+    MemoryCache,
+    Disk
+}
+
 /// <summary>任务栏控制器停靠位置。数值按存盘用，只能追加不能重排。</summary>
 public enum TaskbarControllerPosition
 {
     Right,
     Left,
     Auto
+}
+
+/// <summary>任务栏控制器封面边缘的播放进度样式。数值按存盘用，只能追加不能重排。</summary>
+public enum TaskbarCoverProgressStyle
+{
+    Off,
+    Line,
+    Fill
+}
+
+/// <summary>悬停任务栏控制器封面时的放大方式。数值按存盘用，只能追加不能重排。</summary>
+public enum TaskbarCoverHoverMode
+{
+    /// <summary>轻微放大：约 1.1 倍，只在栏内变化。</summary>
+    Slight,
+    /// <summary>原地放大：以封面底边为轴长到 2 倍，顶出任务栏上方，同时推开右侧文字与按钮。</summary>
+    Zoom,
+    /// <summary>大图预览：在封面上方弹出独立大图卡片。</summary>
+    Preview,
+    /// <summary>不放大：保持原样，只留悬停高亮。</summary>
+    None
 }

@@ -15,6 +15,7 @@ namespace DimensionalRadio.Plugins.DynamicWeather;
 
 internal sealed record WeatherWidgetConfig(
     string CityQuery,
+    string Source,
     bool Compact,
     string Theme,
     bool AutoInverse,
@@ -98,7 +99,7 @@ internal sealed class DynamicWeatherWindow : Window, IManagedPanelWindow
     private readonly float[] _audioBands = new float[8];
     private CancellationTokenSource? _fetchCts;
     private bool _dragging;
-    private Point _dragStartScreen;
+    private PanelWindowDrag.Origin _dragOrigin;
     private double _dragStartLeft;
     private double _dragStartTop;
     private double _lastDragLeft;
@@ -439,7 +440,7 @@ internal sealed class DynamicWeatherWindow : Window, IManagedPanelWindow
 
         try
         {
-            var data = await _service.FetchAsync(_config.CityQuery, _context.Log, cts.Token);
+            var data = await _service.FetchAsync(_config.CityQuery, _config.Source, _context.Log, cts.Token);
             if (cts.IsCancellationRequested) return;
             await Dispatcher.InvokeAsync(() =>
             {
@@ -716,8 +717,8 @@ internal sealed class DynamicWeatherWindow : Window, IManagedPanelWindow
 
         if (_config.Locked) return;
 
+        if (!PanelWindowDrag.TryBegin(this, out _dragOrigin)) return;
         _dragging = true;
-        _dragStartScreen = PointToScreen(e.GetPosition(this));
         _dragStartLeft = Left;
         _dragStartTop = Top;
         _lastDragLeft = Left;
@@ -745,17 +746,15 @@ internal sealed class DynamicWeatherWindow : Window, IManagedPanelWindow
             _canvas.SetPointer(e.GetPosition(_canvas));
             return;
         }
-        var current = PointToScreen(e.GetPosition(this));
-        var nextLeft = _dragStartLeft + (current.X - _dragStartScreen.X);
-        var nextTop = _dragStartTop + (current.Y - _dragStartScreen.Y);
+        // 直接按设备像素搬窗口（SetWindowPos），缩放屏下也跟手；WPF 的 Left/Top 松手时再对齐。
+        var delta = PanelWindowDrag.Move(this, _dragOrigin);
+        var nextLeft = _dragStartLeft + delta.X;
+        var nextTop = _dragStartTop + delta.Y;
 
         // 把窗口位移差喂给天气粒子引擎，产生真实物理惯性
         _canvas.InjectWindowVelocity(nextLeft - _lastDragLeft, nextTop - _lastDragTop);
         _lastDragLeft = nextLeft;
         _lastDragTop = nextTop;
-
-        Left = nextLeft;
-        Top = nextTop;
         _manualMoved = true;
     }
 
@@ -764,6 +763,10 @@ internal sealed class DynamicWeatherWindow : Window, IManagedPanelWindow
         if (!_dragging) return;
         _dragging = false;
         ReleaseMouseCapture();
+
+        // 把 WPF 侧的 Left/Top 和真实位置对齐，后面存记忆、吸附都读它
+        Left = _lastDragLeft;
+        Top = _lastDragTop;
         SavePosition();
     }
 

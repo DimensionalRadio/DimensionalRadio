@@ -416,6 +416,20 @@
                                 <Grid Margin="0,12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="正在播放显示热评" FontSize="{StaticResource Fs13}" />
+                                        <TextBlock Text="歌词页下方轮播显示当前歌曲的网易云热评和光玉寄语" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding NowPlayingShowHotComments}" />
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="150" />
                                         <ColumnDefinition Width="52" />
                                     </Grid.ColumnDefinitions>
@@ -495,6 +509,69 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="显示实时歌词" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                         <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding TaskbarControllerShowLyrics}" />
+                                    </Grid>
+
+                                    <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                    <Grid Margin="0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="封面进度" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="关闭" Command="{Binding SelectTaskbarCoverProgressOffCommand}"
+                                                    Style="{StaticResource SettingsTabButton}" Tag="{Binding IsTaskbarCoverProgressOff}"
+                                                    Padding="10,5" Margin="0,0,4,0" />
+                                            <Button Content="细线" Command="{Binding SelectTaskbarCoverProgressLineCommand}"
+                                                    Style="{StaticResource SettingsTabButton}" Tag="{Binding IsTaskbarCoverProgressLine}"
+                                                    Padding="10,5" Margin="0,0,4,0" />
+                                            <Button Content="注水" Command="{Binding SelectTaskbarCoverProgressFillCommand}"
+                                                    Style="{StaticResource SettingsTabButton}" Tag="{Binding IsTaskbarCoverProgressFill}"
+                                                    Padding="10,5" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                    <Grid Margin="0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="悬停封面" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="轻微放大" Command="{Binding SelectTaskbarCoverHoverSlightCommand}"
+                                                    Style="{StaticResource SettingsTabButton}" Tag="{Binding IsTaskbarCoverHoverSlight}"
+                                                    Padding="10,5" Margin="0,0,4,0" />
+                                            <Button Content="原地放大" Command="{Binding SelectTaskbarCoverHoverZoomCommand}"
+                                                    Style="{StaticResource SettingsTabButton}" Tag="{Binding IsTaskbarCoverHoverZoom}"
+                                                    Padding="10,5" Margin="0,0,4,0" />
+                                            <Button Content="大图预览" Command="{Binding SelectTaskbarCoverHoverPreviewCommand}"
+                                                    Style="{StaticResource SettingsTabButton}" Tag="{Binding IsTaskbarCoverHoverPreview}"
+                                                    Padding="10,5" Margin="0,0,4,0" />
+                                            <Button Content="不放大" Command="{Binding SelectTaskbarCoverHoverNoneCommand}"
+                                                    Style="{StaticResource SettingsTabButton}" Tag="{Binding IsTaskbarCoverHoverNone}"
+                                                    Padding="10,5" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                    <Grid Margin="0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="点击封面" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="打开次元电台" Command="{Binding SelectTaskbarCoverClickNowPlayingCommand}"
+                                                    Style="{StaticResource SettingsTabButton}" Tag="{Binding IsTaskbarCoverClickNowPlaying}"
+                                                    Padding="10,5" Margin="0,0,4,0" />
+                                            <Button Content="打开播放器" Command="{Binding SelectTaskbarCoverClickPlayerCommand}"
+                                                    Style="{StaticResource SettingsTabButton}" Tag="{Binding IsTaskbarCoverClickPlayer}"
+                                                    Padding="10,5" />
+                                        </StackPanel>
                                     </Grid>
 
                                     <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
@@ -620,6 +697,19 @@
                                     <ComboBox Grid.Column="1" Style="{StaticResource Dropdown}" MinWidth="140"
                                               ItemsSource="{Binding WallpaperScaleModes}"
                                               SelectedItem="{Binding SelectedWallpaperScaleMode}" />
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="视频加载方式" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" Style="{StaticResource Dropdown}" MinWidth="210"
+                                              ItemsSource="{Binding WallpaperVideoLoadModes}"
+                                              SelectedItem="{Binding SelectedWallpaperVideoLoadMode}" />
                                 </Grid>
 
                                 <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />

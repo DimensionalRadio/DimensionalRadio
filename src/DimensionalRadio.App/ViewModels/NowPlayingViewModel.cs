@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -8,7 +9,10 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DimensionalRadio.App.Views;
 using DimensionalRadio.Core;
+using DimensionalRadio.Core.Media.Comments;
+using DimensionalRadio.Core.Media.Notes;
 using DimensionalRadio.Core.Models;
+using DimensionalRadio.Core.Storage;
 using DimensionalRadio.Core.Wallpaper;
 using DimensionalRadio.Plugins;
 using Microsoft.Win32;
@@ -28,6 +32,21 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
     private string _lastTrackKey = string.Empty;
     private int? _lastMatchedWorkId;
 
+    // 歌词页下方的信息框有两路数据：网易云热评，和麻枝准相关曲目才有的「献给麻枝准先生的光玉」（优先展示）。
+    private const int KeyWishBatchSize = 10;
+    private string? _noteSongId;
+    private CancellationTokenSource? _noteCts;
+    private IReadOnlyList<NoteCardItem> _hotNoteItems = [];
+    private CancellationTokenSource? _wishCts;
+    private IReadOnlyList<NoteCardItem> _wishNoteItems = [];
+    private bool _wishMatched;
+    // 用户手动切过的来源，只对当前这首歌生效；切歌回到自动（光玉寄语优先）。
+    private NoteOrigin? _noteManual;
+    // 设置里的「正在播放显示热评」总开关；关掉后两路都不拉、框也不显示。
+    private bool _noteEnabled;
+    // 系统显示语言：光玉寄语按它选译文，对不上的外语原文会被清洗掉。
+    private static readonly string SystemLanguage = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+
     /// <summary>只在程序集里创建，LyricsBoard 是 internal 的，构造也跟着 internal。</summary>
     internal NowPlayingViewModel(RadioRuntime runtime, PlaybackProgress progress, PluginHost host, LyricsBoard lyricsBoard)
     {
@@ -35,9 +54,16 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         _host = host;
         _lyricsBoard = lyricsBoard;
         Progress = progress;
+        _noteEnabled = runtime.Settings.NowPlayingShowHotComments;
+        _runtime.SettingsChanged += OnSettingsChanged;
         _lyricsBoard.Updated += OnLyricFrameUpdated;
         _lyricsBoard.SourcesChanged += RefreshLyricSource;
+        _lyricsBoard.TrackChanged += ResetNotes;
+        _lyricsBoard.NetEaseSongChanged += RefreshNotes;
+        _lyricsBoard.KeyWishChanged += RefreshWishNotes;
         RefreshLyricSource();
+        RefreshNotes();
+        RefreshWishNotes();
         HasLyricsPanelPlugin = CheckHasLyricsPanelPlugin();
     }
 
@@ -184,6 +210,12 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private bool _isLyricsView;
     [ObservableProperty] private bool _hasLyricsPanelPlugin;
 
+    /// <summary>歌词页下方信息框的来源标识；当前显示的是哪一路（光玉寄语或网易云热评）。</summary>
+    [ObservableProperty] private NoteCardSource _noteSource = NoteCardSources.NetEaseHot;
+
+    /// <summary>歌词页下方信息框的条目，整批替换；空列表时框自动收起。</summary>
+    [ObservableProperty] private IReadOnlyList<NoteCardItem> _noteItems = [];
+
     public bool IsWorkbenchView => !IsLyricsView;
     public bool ShowLyricsModeSource => IsLyricsView && HasLyricSources;
 
@@ -246,6 +278,219 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         else
             LyricSourceLabel = "歌词源：自动";
     }
+
+    /// <summary>设置页改了「正在播放显示热评」：关掉就撤掉请求和数据收框，打开再按当前曲目重新拉。</summary>
+    private void OnSettingsChanged(object? sender, RadioSettings settings) =>
+        Application.Current?.Dispatcher.InvokeAsync(() =>
+        {
+            var enabled = settings.NowPlayingShowHotComments;
+            if (enabled == _noteEnabled) return;
+
+            _noteEnabled = enabled;
+            _noteSongId = null;
+            CancelHotNotes();
+            CancelWishNotes();
+            _wishMatched = false;
+            _hotNoteItems = [];
+            _wishNoteItems = [];
+            _noteManual = null;
+            ApplyNoteDisplay();
+
+            if (!enabled) return;
+            RefreshNotes();
+            RefreshWishNotes();
+        });
+
+    /// <summary>切歌了：两路数据一起清掉，手动选过的来源也回到自动。</summary>
+    private void ResetNotes()
+    {
+        _noteSongId = null;
+        CancelHotNotes();
+        CancelWishNotes();
+        _wishMatched = false;
+        _hotNoteItems = [];
+        _wishNoteItems = [];
+        _noteManual = null;
+        ApplyNoteDisplay();
+    }
+
+    /// <summary>当前曲目的网易云 ID 变了：撤掉旧热评，按新 ID 重新拉；显示哪一路交给统一裁决。</summary>
+    private void RefreshNotes()
+    {
+        if (!_noteEnabled) return;
+
+        var songId = _lyricsBoard.NetEaseSongId;
+        if (string.Equals(songId, _noteSongId, StringComparison.Ordinal)) return;
+
+        _noteSongId = songId;
+        CancelHotNotes();
+
+        // 切歌先把上一首的摘掉，新歌的回来再上，别挂着别人的评论。
+        if (_hotNoteItems.Count > 0) _hotNoteItems = [];
+        ApplyNoteDisplay();
+
+        if (string.IsNullOrWhiteSpace(songId)) return;
+
+        var cts = new CancellationTokenSource();
+        _noteCts = cts;
+        _ = LoadHotNotesAsync(songId, cts);
+    }
+
+    private async Task LoadHotNotesAsync(string songId, CancellationTokenSource cts)
+    {
+        try
+        {
+            var comments = await _runtime.NetEaseComments.GetHotAsync(songId, cts.Token);
+            if (cts.IsCancellationRequested || !string.Equals(_noteSongId, songId, StringComparison.Ordinal)) return;
+
+            _hotNoteItems = comments
+                .Select(comment => new NoteCardItem(CompactComment(comment.Content), CommentByline(comment), comment.Content))
+                .ToArray();
+            ApplyNoteDisplay();
+            RadioLog.Info($"[网易云热评] {songId} 拿到 {comments.Count} 条热评");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn($"[网易云热评] {songId} 加载失败", exception);
+        }
+    }
+
+    /// <summary>当前曲目是不是麻枝准相关的变了：命中就拉一批光玉寄语，不命中撤掉。</summary>
+    private void RefreshWishNotes()
+    {
+        if (!_noteEnabled) return;
+
+        var matched = _lyricsBoard.KeyWishMatched;
+        if (matched == _wishMatched) return;
+
+        _wishMatched = matched;
+        CancelWishNotes();
+        if (_wishNoteItems.Count > 0) _wishNoteItems = [];
+        ApplyNoteDisplay();
+
+        if (!matched) return;
+
+        var cts = new CancellationTokenSource();
+        _wishCts = cts;
+        _ = LoadWishNotesAsync(cts);
+    }
+
+    private async Task LoadWishNotesAsync(CancellationTokenSource cts)
+    {
+        try
+        {
+            // 接口每次随机给一批，本地轮换展示，省得每 15 秒都去敲一次接口，也不会永远只看到最新那几条。
+            var wishes = await _runtime.KeyWishes.GetRandomAsync(KeyWishBatchSize, cts.Token);
+            if (cts.IsCancellationRequested) return;
+
+            // 按系统语言选译文；既没有对应译文、原文又不是系统语言的条目直接清洗掉不展示。
+            _wishNoteItems = wishes
+                .Select(wish => (Wish: wish, Text: KeyWishText.Pick(wish, SystemLanguage)))
+                .Where(pair => !string.IsNullOrWhiteSpace(pair.Text))
+                .Select(pair => ToWishNote(pair.Wish, pair.Text!))
+                .ToArray();
+            ApplyNoteDisplay();
+            RadioLog.Info($"[光玉寄语] 拿到 {wishes.Count} 条，保留 {_wishNoteItems.Count} 条（{SystemLanguage}）");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("[光玉寄语] 加载失败", exception);
+        }
+    }
+
+    /// <summary>
+    /// 裁决框里现在显示哪一路：用户手动切过就听用户的（那一路有内容才算），
+    /// 否则光玉寄语优先，其次网易云热评；两路都没内容就收起。
+    /// </summary>
+    private void ApplyNoteDisplay()
+    {
+        var origin = _noteEnabled ? ChooseNoteOrigin() : null;
+        switch (origin)
+        {
+            case NoteOrigin.KeyWish:
+                NoteSource = NoteCardSources.KeyMemorial;
+                NoteItems = _wishNoteItems;
+                break;
+            case NoteOrigin.NetEaseHot:
+                NoteSource = NoteCardSources.NetEaseHot;
+                NoteItems = _hotNoteItems;
+                break;
+            default:
+                NoteSource = NoteCardSources.NetEaseHot;
+                NoteItems = [];
+                break;
+        }
+
+        SwitchNoteSourceCommand.NotifyCanExecuteChanged();
+    }
+
+    private NoteOrigin? ChooseNoteOrigin()
+    {
+        var hasWish = _wishNoteItems.Count > 0;
+        var hasHot = _hotNoteItems.Count > 0;
+
+        if (_noteManual == NoteOrigin.KeyWish && hasWish) return NoteOrigin.KeyWish;
+        if (_noteManual == NoteOrigin.NetEaseHot && hasHot) return NoteOrigin.NetEaseHot;
+        if (hasWish) return NoteOrigin.KeyWish;
+        return hasHot ? NoteOrigin.NetEaseHot : null;
+    }
+
+    /// <summary>两路都有内容时框上才出现来源切换。</summary>
+    private bool CanSwitchNoteSource() => _wishNoteItems.Count > 0 && _hotNoteItems.Count > 0;
+
+    [RelayCommand(CanExecute = nameof(CanSwitchNoteSource))]
+    private void SwitchNoteSource()
+    {
+        var current = ChooseNoteOrigin() ?? NoteOrigin.NetEaseHot;
+        _noteManual = current == NoteOrigin.KeyWish ? NoteOrigin.NetEaseHot : NoteOrigin.KeyWish;
+        ApplyNoteDisplay();
+    }
+
+    private void CancelHotNotes()
+    {
+        _noteCts?.Cancel();
+        _noteCts?.Dispose();
+        _noteCts = null;
+    }
+
+    private void CancelWishNotes()
+    {
+        _wishCts?.Cancel();
+        _wishCts?.Dispose();
+        _wishCts = null;
+    }
+
+    /// <summary>把一条按系统语言清洗过文本的留言转成框里的一条；弹层保留原文的换行格式。</summary>
+    private static NoteCardItem ToWishNote(KeyWishItem wish, string text)
+    {
+        var byline = string.Join(" · ", new[] { wish.Author, wish.Language }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        return new NoteCardItem(CompactComment(text), byline, text);
+    }
+
+    /// <summary>评论里的换行和连续空白折成一个空格，框里按自然换行排。</summary>
+    private static string CompactComment(string content) =>
+        string.Join(' ', content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>署名行：昵称 · 82.3万赞。</summary>
+    private static string CommentByline(NetEaseHotComment comment)
+    {
+        var likes = comment.Likes switch
+        {
+            >= 100_000_000 => $"{FormatLikes(comment.Likes / 100_000_000.0)}亿赞",
+            >= 10_000 => $"{FormatLikes(comment.Likes / 10_000.0)}万赞",
+            _ => $"{Math.Max(0, comment.Likes)}赞"
+        };
+
+        return string.IsNullOrWhiteSpace(comment.Author) ? likes : $"{comment.Author} · {likes}";
+    }
+
+    private static string FormatLikes(double value) => value.ToString("0.#", CultureInfo.InvariantCulture);
 
     [RelayCommand]
     private void AutoMatchLyrics()
@@ -447,6 +692,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         HasLyricsImporter = _host.LyricsImporters.Any();
         HasLyricsPanelPlugin = CheckHasLyricsPanelPlugin();
         RefreshLyricSource();
+        RefreshNotes();
 
         if (_host.LyricsPlugins.Count == 0)
         {
@@ -522,7 +768,8 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         if (!ReferenceEquals(_lastArtworkBytes, playback.Artwork))
         {
             _lastArtworkBytes = playback.Artwork;
-            Cover = ArtworkImage.Create(playback.Artwork);
+            // 封面舞台 316px、背景虚化 640px，统一按 640 解码。
+            Cover = ArtworkImage.Create(playback.Artwork, 640);
             HasCover = Cover is not null;
         }
 

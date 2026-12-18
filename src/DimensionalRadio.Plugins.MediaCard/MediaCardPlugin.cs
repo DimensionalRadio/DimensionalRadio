@@ -41,7 +41,7 @@ public sealed class MediaCardPlugin : ILyricsPanelPlugin, ILockablePanelPlugin
         new("spectrumMode", "卡片频谱", "静息态在右下角或底边显示实时音频频谱",
             PluginSettingType.Choice, "右下角迷你", ["关闭", "右下角迷你", "底边沉浸式"], "频谱", null, null),
         new("spectrumStyle", "频谱样式", "",
-            PluginSettingType.Choice, "柱状", ["柱状", "对称柱状", "像素柱", "波形", "光点", "面积"], "频谱", null, null),
+            PluginSettingType.Choice, SpectrumStyleCatalog.NameOf(SpectrumStyle.Bars), SpectrumStyleCatalog.Names, "频谱", null, null),
         new("spectrumBands", "柱数", "",
             PluginSettingType.Choice, "16", ["12", "16", "20", "24", "32"], "频谱", null, null),
         new("spectrumSensitivity", "灵敏度", "百分比",
@@ -115,15 +115,8 @@ public sealed class MediaCardPlugin : ILyricsPanelPlugin, ILockablePanelPlugin
             Locked: ReadBool("locked")));
     }
 
-    private static SpectrumStyle ParseStyle(string value) => value switch
-    {
-        "对称柱状" => SpectrumStyle.MirroredBars,
-        "像素柱" => SpectrumStyle.PixelBars,
-        "波形" => SpectrumStyle.Waveform,
-        "光点" => SpectrumStyle.Dots,
-        "面积" => SpectrumStyle.Area,
-        _ => SpectrumStyle.Bars
-    };
+    private static SpectrumStyle ParseStyle(string value) =>
+        SpectrumStyleCatalog.TryParse(value, out var style) ? style : SpectrumStyle.Bars;
 
     private void WriteSetting(string key, string value)
     {

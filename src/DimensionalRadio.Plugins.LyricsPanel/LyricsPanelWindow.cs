@@ -38,6 +38,12 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
     private const double PanelWidth = 780;
     private const double PanelHeight = 420;
 
+    /// <summary>
+    /// 行槽的实际排版宽度。桌面挂件恒等于 780；嵌入模式跟宿主走，
+    /// 宿主多宽就排多宽，不再死定 780 导致超长行被宿主裁尾。
+    /// </summary>
+    private double _layoutWidth = PanelWidth;
+
     /// <summary>每行的槽高：主字 30 + 副行两格 32 + 上下留白。有和声的歌多一格。</summary>
     private const double BaseSlot = 96;
     private const double EchoSlot = 112;
@@ -255,7 +261,9 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         root.Children.Add(_lockButton);
         if (embedded)
         {
-            root.Width = PanelWidth;
+            // 宽度交给宿主决定：root 撑满宿主，SizeChanged 回灌排版宽度。
+            // 唱片槽 780、正在播放页全宽，同一份实现各自排各自的。
+            root.SizeChanged += (_, args) => ApplyLayoutWidth(args.NewSize.Width);
             root.Height = PanelHeight;
             _lockButton.Visibility = Visibility.Collapsed;
         }
@@ -413,6 +421,25 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         Opacity = opacity,
         IsHitTestVisible = false
     };
+
+    /// <summary>
+    /// 嵌入模式的可视宽度跟着宿主走：行槽、副行、和声全部按这个宽排。
+    /// 宽度变了就地重建行，下一帧 Render 会自己跳回当前句。
+    /// </summary>
+    private void ApplyLayoutWidth(double width)
+    {
+        if (width < 240) width = 240;
+        if (Math.Abs(width - _layoutWidth) < 1) return;
+
+        _layoutWidth = width;
+        _canvas.Width = width;
+        _echoLayer.Width = width;
+        _dots.Width = width;
+        foreach (var block in new[] { _background, _backgroundDone, _backgroundCurrent, _translation, _romanization })
+            block.Width = width;
+
+        if (_document is not null) Rebuild(_document);
+    }
 
     /// <summary>宿主喊的重摆：锁定、置顶、副行开关都跟设置同步；副行改了就地重摆，不用重建行。</summary>
     public void ApplyConfig(bool locked, bool topmost, bool translation, bool romanization, bool background,
@@ -647,7 +674,11 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
             }
 
             _sweepElapsed = frame.Elapsed;
-            if (row >= 0) UpdateGlyphs(_lines[row], frame.Elapsed);
+            if (row >= 0)
+            {
+                UpdateGlyphs(_lines[row], frame.Elapsed);
+                UpdateMarquee(_lines[row], frame.Elapsed);
+            }
             return;
         }
 
@@ -720,7 +751,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
 
         var root = new Grid
         {
-            Width = PanelWidth,
+            Width = _layoutWidth,
             Height = TextHeight,
             // 左对齐时以左缘为缩放轴，当前句放大后右扩，不会被推到面板外；
             // 居中布局仍按原来的中心轴放大。
@@ -730,14 +761,18 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         root.Children.Add(baseText);
 
         var scale = new ScaleTransform(1, 1);
-        root.RenderTransform = scale;
+        var slide = new TranslateTransform();
+        var transform = new TransformGroup();
+        transform.Children.Add(scale);
+        transform.Children.Add(slide);
+        root.RenderTransform = transform;
 
         var blur = new BlurEffect { Radius = 0, RenderingBias = RenderingBias.Performance };
         root.Effect = blur;
 
         var glyphLayer = new Canvas
         {
-            Width = PanelWidth,
+            Width = _layoutWidth,
             Height = TextHeight,
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed,
@@ -748,7 +783,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         // 逐字块等这一行快唱到时再建，切歌词源不会一次造几百个控件卡住主线程。
         var glyphs = new List<GlyphView>();
 
-        return new LineView(line, root, baseText, scale, blur, glyphLayer, glyphs);
+        return new LineView(line, root, baseText, scale, slide, blur, glyphLayer, glyphs);
     }
 
     /// <summary>
@@ -777,7 +812,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
     {
         var block = new TextBlock
         {
-            Width = PanelWidth,
+            Width = _layoutWidth,
             TextAlignment = _leftAligned ? TextAlignment.Left : TextAlignment.Center,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -862,7 +897,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         if (glyphs.Count == 0 && text.Length > 0)
         {
             var width = Math.Max(1, TextWidth(measure, text, FontWeights.SemiBold) + 0.5);
-            var left = _leftAligned ? 0 : Math.Max(0, (PanelWidth - width) / 2);
+            var left = _leftAligned ? 0 : Math.Max(0, (_layoutWidth - width) / 2);
             glyphs.Add(CreateGlyph(text, left, width, line.Start, line.End, false, layer,
                 baseColor, primaryColor));
         }
@@ -1002,9 +1037,15 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
             AnimateBlur(view.Blur, blurTarget);
 
             if (active)
+            {
                 ShowGlyphLine(view, row < 0 ? 0 : elapsed);
+                PrepareMarquee(view);
+            }
             else
+            {
                 HideGlyphLine(view);
+                StopMarquee(view);
+            }
         }
 
         UpdateSubtitles(gap || collapsing ? -1 : lineIndex);
@@ -1170,12 +1211,15 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         if (view.GlyphsBuilt || view.Source.Words.Count == 0) return;
 
         // 底字必须先量过一次，Rects 才拿得到每个字的坐标。
-        view.Base.Measure(new Size(PanelWidth, TextHeight));
-        view.Base.Arrange(new Rect(0, 0, PanelWidth, TextHeight));
+        // 量的时候先关省略号：行比面板宽时后面的字才有真实坐标，不然逐字块整段丢尾巴。
+        view.Base.TextTrimming = TextTrimming.None;
+        view.Base.Measure(new Size(_layoutWidth, TextHeight));
+        view.Base.Arrange(new Rect(0, 0, _layoutWidth, TextHeight));
         view.Base.UpdateLayout();
 
         view.GlyphLayer.Children.Clear();
         view.Glyphs.AddRange(BuildGlyphs(view.Source, view.Base, view.GlyphLayer));
+        view.Base.TextTrimming = TextTrimming.CharacterEllipsis;
         view.GlyphsBuilt = true;
     }
 
@@ -1201,6 +1245,55 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
     {
         view.GlyphLayer.Visibility = Visibility.Collapsed;
         view.Base.Opacity = 1;
+    }
+
+    /// <summary>
+    /// 当前行激活时量一次溢出量：文字比可视宽度长才走跑马灯。
+    /// 当前行有 1.42 倍的激活放大，看到的宽度是布局宽乘放大倍数，
+    /// 溢出量按放大后的视觉宽算，不然滑到头句尾还是被裁掉一截。
+    /// 位置不在启动时定死，每帧按行的真实时间算，见 UpdateMarquee。
+    /// </summary>
+    private void PrepareMarquee(LineView view)
+    {
+        var text = view.Source.Text;
+        var overflow = text.Length == 0
+            ? 0
+            : TextWidth(view.Base, text, FontWeights.SemiBold) * ActiveScale - _layoutWidth;
+
+        view.MarqueeOverflow = Math.Max(0, overflow);
+        // 行放不下时底字层的省略号先关掉，跑马灯走的就是整行，挂着省略号会穿帮。
+        view.Base.TextTrimming = view.MarqueeOverflow > 0 ? TextTrimming.None : TextTrimming.CharacterEllipsis;
+        // 起手先摆到句头露出的位置，别等第一帧才落位。
+        UpdateMarquee(view, 0);
+    }
+
+    /// <summary>
+    /// 跑马灯跟着唱的进度走：行开始露句头，唱到句尾刚好停在最右，暂停就停、拖动就跳，
+    /// 和逐字擦亮同一套时钟。Elapsed 是行内已唱秒数（见 LyricsPanelFrame 注释），
+    /// 直接除以行时长就是进度。嵌入面板靠左起排，句头本来就在可视区里；
+    /// 居中的桌面挂件两边各溢一半，起点先右移半格露出句头。
+    /// </summary>
+    private void UpdateMarquee(LineView view, double elapsed)
+    {
+        if (view.MarqueeOverflow <= 0) return;
+
+        // 滑动占行的前 75%，剩下时间停在句尾给人读：行短时至少句尾能停一下，
+        // 行长时顺带把滑动降速到可读的范围。
+        const double marqueeShare = 0.75;
+        var span = Math.Max(0.1, (view.Source.End - view.Source.Start) * marqueeShare);
+        var progress = Math.Clamp(elapsed / span, 0, 1);
+        var from = _leftAligned ? 0 : view.MarqueeOverflow / 2;
+        var to = _leftAligned ? -view.MarqueeOverflow : -view.MarqueeOverflow / 2;
+
+        view.Slide.X = from + (to - from) * progress;
+    }
+
+    /// <summary>回到普通行：归位、收省略号。</summary>
+    private static void StopMarquee(LineView view)
+    {
+        view.MarqueeOverflow = 0;
+        view.Base.TextTrimming = TextTrimming.CharacterEllipsis;
+        view.Slide.X = 0;
     }
 
     private static void UpdateGlyphs(LineView view, double lineElapsed)
@@ -1630,6 +1723,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
 
         var view = _lines[_sweepIndex];
         UpdateGlyphs(view, elapsed);
+        UpdateMarquee(view, elapsed);
 
         if (_echoShown && view.Source.Background is { } echo)
             FreezeLayer(_background, _backgroundDone, _backgroundCurrent, echo.Text, echo.Words, view.Source.Start,
@@ -1795,7 +1889,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
     {
         var breath = CreateBreathingDots();
         _gapDots = breath.Dots;
-        _dots.Width = PanelWidth;
+        _dots.Width = _layoutWidth;
         _dots.Height = TextHeight;
         _dots.Children.Add(breath.Row);
         _dots.HorizontalAlignment = HorizontalAlignment.Left;
@@ -2155,7 +2249,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
 
     /// <summary>一行歌词：整行底字负责非当前时的样子，逐字层负责当前行的真实动画。</summary>
     private sealed class LineView(LyricLine source, Grid root, TextBlock baseText,
-        ScaleTransform scale, BlurEffect blur, Canvas glyphLayer, List<GlyphView> glyphs)
+        ScaleTransform scale, TranslateTransform slide, BlurEffect blur, Canvas glyphLayer, List<GlyphView> glyphs)
     {
         public LyricLine Source { get; } = source;
 
@@ -2165,6 +2259,12 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         public TextBlock Base { get; } = baseText;
 
         public ScaleTransform Scale { get; } = scale;
+
+        /// <summary>超长行跑马灯的横向平移，和放大缩放互相不干扰。</summary>
+        public TranslateTransform Slide { get; } = slide;
+
+        /// <summary>当前行文字超出可视宽度的量，0 表示这行放得下不走跑马灯。</summary>
+        public double MarqueeOverflow { get; set; }
 
         public BlurEffect Blur { get; } = blur;
 

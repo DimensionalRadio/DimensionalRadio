@@ -74,49 +74,27 @@ public static class AppUpdateChecker
                 ReleasesPageUrl);
         }
 
+        UpdatePolicy? policy = null;
+
         try
         {
-            var policyTask = FetchUpdatePolicyAsync(currentVersion, mirror, cancellationToken);
+            // 先拿强更策略：它决定能不能继续用，不能因为 Release API 挂了就把人放过去。
+            // 策略本身走不走缓存的直连线路，失败时返回 null，不影响普通更新检查。
+            policy = await FetchUpdatePolicyAsync(currentVersion, cancellationToken);
+            var isMandatory = IsMandatoryPolicy(policy, currentVersion);
+
             using var response = await SendApiWithMirrorAsync(LatestReleaseApi, currentVersion, mirror, cancellationToken);
-            var policy = await policyTask;
-            var isMandatory = policy is not null &&
-                              !string.IsNullOrWhiteSpace(policy.MinVersion) &&
-                              IsNewerVersion(currentVersion, policy.MinVersion);
 
             // 仓库刚建立尚未发布首个 Release 时返回 404，按已是最新处理；但命中强更策略时仍需拦截。
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                if (isMandatory)
-                {
-                    var minVer = NormalizeVersionText(policy!.MinVersion!);
-                    return new AppUpdateResult(
-                        AppUpdateStatus.UpdateAvailable,
-                        currentVersion,
-                        minVer,
-                        $"v{minVer}",
-                        "当前版本过低，请前往发布页下载最新版本。",
-                        ReleasesPageUrl,
-                        IsMandatory: true,
-                        MandatoryReason: policy.Reason);
-                }
+                if (isMandatory) return MandatoryPolicyResult(policy!, currentVersion);
                 return new AppUpdateResult(AppUpdateStatus.UpToDate, currentVersion, currentVersion);
             }
 
             if (!response.IsSuccessStatusCode)
             {
-                if (isMandatory)
-                {
-                    var minVer = NormalizeVersionText(policy!.MinVersion!);
-                    return new AppUpdateResult(
-                        AppUpdateStatus.UpdateAvailable,
-                        currentVersion,
-                        minVer,
-                        $"v{minVer}",
-                        "当前版本过低，请前往发布页下载最新版本。",
-                        ReleasesPageUrl,
-                        IsMandatory: true,
-                        MandatoryReason: policy.Reason);
-                }
+                if (isMandatory) return MandatoryPolicyResult(policy!, currentVersion);
                 return new AppUpdateResult(AppUpdateStatus.Failed, currentVersion,
                     ErrorMessage: $"无法连接更新服务（HTTP {(int)response.StatusCode}）");
             }
@@ -125,19 +103,7 @@ public static class AppUpdateChecker
             var release = JsonSerializer.Deserialize<GitHubRelease>(json, JsonOptions);
             if (release is null || string.IsNullOrWhiteSpace(release.TagName))
             {
-                if (isMandatory)
-                {
-                    var minVer = NormalizeVersionText(policy!.MinVersion!);
-                    return new AppUpdateResult(
-                        AppUpdateStatus.UpdateAvailable,
-                        currentVersion,
-                        minVer,
-                        $"v{minVer}",
-                        "当前版本过低，请前往发布页下载最新版本。",
-                        ReleasesPageUrl,
-                        IsMandatory: true,
-                        MandatoryReason: policy.Reason);
-                }
+                if (isMandatory) return MandatoryPolicyResult(policy!, currentVersion);
                 return new AppUpdateResult(AppUpdateStatus.UpToDate, currentVersion, currentVersion);
             }
 
@@ -178,11 +144,13 @@ public static class AppUpdateChecker
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            if (IsMandatoryPolicy(policy, currentVersion)) return MandatoryPolicyResult(policy!, currentVersion);
             return new AppUpdateResult(AppUpdateStatus.Failed, currentVersion, ErrorMessage: "检查更新超时，请检查网络连接");
         }
         catch (Exception exception)
         {
             RadioLog.Warn("检查更新失败", exception);
+            if (IsMandatoryPolicy(policy, currentVersion)) return MandatoryPolicyResult(policy!, currentVersion);
             return new AppUpdateResult(AppUpdateStatus.Failed, currentVersion, ErrorMessage: "检查更新失败，请稍后重试");
         }
     }
@@ -265,11 +233,14 @@ public static class AppUpdateChecker
         Directory.CreateDirectory(updatesDir);
         var safeName = Path.GetFileName(fileName);
         var targetPath = Path.Combine(updatesDir, safeName);
-        var tempPath = targetPath + ".downloading";
+        // 每次下载使用独立临时文件，避免并行触发更新时互相覆盖或清理对方的进度。
+        var tempPath = $"{targetPath}.{Guid.NewGuid():N}.downloading";
 
         var expected = NormalizeSha256(expectedSha256);
         if (expected is null && !string.IsNullOrWhiteSpace(checksumFileUrl))
             expected = await TryFetchExpectedSha256Async(checksumFileUrl, safeName, mirror, cancellationToken);
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         var candidates = mirror switch
         {
@@ -281,61 +252,74 @@ public static class AppUpdateChecker
         downloadClient.DefaultRequestHeaders.UserAgent.ParseAdd("DimensionalRadio/1.0");
 
         Exception? lastError = null;
-        foreach (var url in candidates)
+        try
         {
-            try
+            foreach (var url in candidates)
             {
-                using var response = await downloadClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-                if (!response.IsSuccessStatusCode)
+                try
                 {
-                    lastError = new HttpRequestException($"HTTP {(int)response.StatusCode}");
-                    continue;
-                }
-
-                var total = response.Content.Headers.ContentLength ?? -1L;
-                await using (var remote = await response.Content.ReadAsStreamAsync(cancellationToken))
-                await using (var local = File.Create(tempPath))
-                {
-                    var buffer = new byte[81920];
-                    long copied = 0;
-                    int read;
-                    while ((read = await remote.ReadAsync(buffer, cancellationToken)) > 0)
+                    using var response = await downloadClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                    if (!response.IsSuccessStatusCode)
                     {
-                        await local.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-                        copied += read;
-                        if (total > 0) progress?.Report(Math.Clamp((double)copied / total, 0, 1));
+                        lastError = new HttpRequestException($"HTTP {(int)response.StatusCode}");
+                        continue;
                     }
-                }
 
-                if (string.IsNullOrWhiteSpace(expected))
+                    var total = response.Content.Headers.ContentLength ?? -1L;
+                    await using (var remote = await response.Content.ReadAsStreamAsync(cancellationToken))
+                    await using (var local = File.Create(tempPath))
+                    {
+                        var buffer = new byte[81920];
+                        long copied = 0;
+                        int read;
+                        while ((read = await remote.ReadAsync(buffer, cancellationToken)) > 0)
+                        {
+                            await local.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                            copied += read;
+                            if (total > 0) progress?.Report(Math.Clamp((double)copied / total, 0, 1));
+                        }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(expected))
+                    {
+                        if (File.Exists(tempPath)) File.Delete(tempPath);
+                        throw new InvalidDataException("无法获取安装包 SHA-256 校验值，已取消安装");
+                    }
+
+                    var actual = await ComputeFileSha256Async(tempPath, cancellationToken);
+                    if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (File.Exists(tempPath)) File.Delete(tempPath);
+                        throw new InvalidDataException($"安装包 SHA-256 校验未通过，已拦截（期望 {expected[..12]}…，实际 {actual[..12]}…）");
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    File.Move(tempPath, targetPath, overwrite: true);
+                    progress?.Report(1.0);
+                    return targetPath;
+                }
+                catch (InvalidDataException)
                 {
-                    if (File.Exists(tempPath)) File.Delete(tempPath);
-                    throw new InvalidDataException("无法获取安装包 SHA-256 校验值，已取消安装");
+                    throw;
                 }
-
-                var actual = await ComputeFileSha256Async(tempPath, cancellationToken);
-                if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                catch (OperationCanceledException)
                 {
-                    if (File.Exists(tempPath)) File.Delete(tempPath);
-                    throw new InvalidDataException($"安装包 SHA-256 校验未通过，已拦截（期望 {expected[..12]}…，实际 {actual[..12]}…）");
+                    throw;
                 }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    if (File.Exists(tempPath)) try { File.Delete(tempPath); } catch { }
+                }
+            }
 
-                File.Move(tempPath, targetPath, overwrite: true);
-                progress?.Report(1.0);
-                return targetPath;
-            }
-            catch (InvalidDataException)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                lastError = ex;
-                if (File.Exists(tempPath)) try { File.Delete(tempPath); } catch { }
-            }
+            throw lastError ?? new HttpRequestException("下载更新失败");
         }
-
-        throw lastError ?? new HttpRequestException("下载更新失败");
+        catch (OperationCanceledException)
+        {
+            if (File.Exists(tempPath)) try { File.Delete(tempPath); } catch { }
+            throw;
+        }
     }
 
     private static async Task<string?> TryFetchExpectedSha256Async(
@@ -362,6 +346,10 @@ public static class AppUpdateChecker
                 var text = await resp.Content.ReadAsStringAsync(cancellationToken);
                 var parsed = ParseSha256FromChecksumFile(text, targetFileName);
                 if (parsed is not null) return parsed;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch
             {
@@ -471,35 +459,50 @@ public static class AppUpdateChecker
         return lat > cur;
     }
 
+    private static bool IsMandatoryPolicy(UpdatePolicy? policy, string currentVersion) =>
+        policy is not null &&
+        !string.IsNullOrWhiteSpace(policy.MinVersion) &&
+        IsNewerVersion(currentVersion, policy.MinVersion);
+
+    /// <summary>Release API 不可用时也按策略拦住旧版本：只给发布页，用户仍能下载安装。</summary>
+    private static AppUpdateResult MandatoryPolicyResult(UpdatePolicy policy, string currentVersion)
+    {
+        var minVer = NormalizeVersionText(policy.MinVersion!);
+        return new AppUpdateResult(
+            AppUpdateStatus.UpdateAvailable,
+            currentVersion,
+            minVer,
+            $"v{minVer}",
+            "当前版本过低，请前往发布页下载最新版本。",
+            ReleasesPageUrl,
+            IsMandatory: true,
+            MandatoryReason: policy.Reason);
+    }
+
     private static async Task<UpdatePolicy?> FetchUpdatePolicyAsync(
         string currentVersion,
-        PluginMirror mirror,
         CancellationToken cancellationToken)
     {
-        var primary = PluginCatalog.BuildRawUrl(mirror, Repo, "main", "update-policy.json");
-        var urls = mirror == PluginMirror.GitHub
-            ? new[] { primary }
-            : new[] { primary, PluginCatalog.BuildRawUrl(PluginMirror.GitHub, Repo, "main", "update-policy.json") };
+        // 强制更新策略不能走 jsDelivr / jsdMirror / Bili33 这类可能缓存数小时的镜像：
+        // 用户明明该被拦下，却因为读到旧策略继续用旧版，正是这套机制最需要避免的漏网。
+        var json = await PluginCatalog.FetchUncachedRawAsync(
+            Repo,
+            "main",
+            "update-policy.json",
+            $"DimensionalRadio/{NormalizeVersionText(currentVersion)}",
+            cancellationToken);
 
-        foreach (var url in urls)
+        if (string.IsNullOrWhiteSpace(json)) return null;
+
+        try
         {
-            try
-            {
-                using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.UserAgent.Add(new ProductInfoHeaderValue("DimensionalRadio", NormalizeVersionText(currentVersion)));
-                using var resp = await Http.SendAsync(req, cancellationToken);
-                if (!resp.IsSuccessStatusCode) continue;
-
-                var json = await resp.Content.ReadAsStringAsync(cancellationToken);
-                return JsonSerializer.Deserialize<UpdatePolicy>(json, JsonOptions);
-            }
-            catch
-            {
-                // 断网或拉取策略失败时不阻断启动。
-            }
+            return JsonSerializer.Deserialize<UpdatePolicy>(json, JsonOptions);
         }
-
-        return null;
+        catch (JsonException)
+        {
+            RadioLog.Warn("update-policy.json 不是有效的 JSON，本次按无强更策略处理");
+            return null;
+        }
     }
 
     private sealed class UpdatePolicy

@@ -248,7 +248,7 @@
             </Grid.RowDefinitions>
 
             <!-- 舞台眉标 -->
-            <Grid Grid.Row="0">
+            <Grid Grid.Row="0" Visibility="{Binding ShowStageHeader, Converter={StaticResource BoolToVisibility}}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -460,7 +460,7 @@
                 <ScaleTransform ScaleX="{Binding ContentScale}" ScaleY="{Binding ContentScale}" />
             </Grid.LayoutTransform>
 
-            <Grid VerticalAlignment="Top">
+            <Grid VerticalAlignment="Top" Visibility="{Binding ShowStageHeader, Converter={StaticResource BoolToVisibility}}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -649,7 +649,7 @@
                 <ScaleTransform ScaleX="{Binding ContentScale}" ScaleY="{Binding ContentScale}" />
             </Grid.LayoutTransform>
 
-            <Grid VerticalAlignment="Top">
+            <Grid VerticalAlignment="Top" Visibility="{Binding ShowStageHeader, Converter={StaticResource BoolToVisibility}}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -800,7 +800,7 @@
                 <ScaleTransform ScaleX="{Binding ContentScale}" ScaleY="{Binding ContentScale}" />
             </Grid.LayoutTransform>
 
-            <Grid VerticalAlignment="Top">
+            <Grid VerticalAlignment="Top" Visibility="{Binding ShowStageHeader, Converter={StaticResource BoolToVisibility}}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -926,7 +926,7 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="0" Height="30">
+            <Grid Grid.Row="0" Height="30" Visibility="{Binding ShowStageHeader, Converter={StaticResource BoolToVisibility}}">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse Width="5" Height="5" Fill="#E7C6FF" Margin="0,0,10,0" />
                     <TextBlock Text="{Binding ShowEnglishName}" FontSize="{StaticResource Fs10}" FontWeight="SemiBold"

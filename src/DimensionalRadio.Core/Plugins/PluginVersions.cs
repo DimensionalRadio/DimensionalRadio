@@ -18,6 +18,9 @@ public static class PluginVersions
         return wanted > current;
     }
 
+    /// <summary>策略文件里的最低版本是不是一个能解析的版本号，防止一个笔误把整批插件拦掉。</summary>
+    public static bool IsValid(string text) => TryParse(text, out _);
+
     /// <summary>去掉 -beta / +build 这种尾巴，只拿数字段比。</summary>
     private static bool TryParse(string text, [NotNullWhen(true)] out Version? version)
     {

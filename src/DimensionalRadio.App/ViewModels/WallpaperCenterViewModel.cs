@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DimensionalRadio.App.Views;
@@ -15,6 +16,7 @@ using DimensionalRadio.Core;
 using DimensionalRadio.Core.Netdisk;
 using DimensionalRadio.Core.Models;
 using DimensionalRadio.Core.Plugins;
+using DimensionalRadio.Core.Storage;
 using DimensionalRadio.Core.Wallpaper;
 
 namespace DimensionalRadio.App.ViewModels;
@@ -70,17 +72,38 @@ public sealed partial class WallpaperCard(WallpaperEntry entry) : ObservableObje
 
     [ObservableProperty] private ImageSource? _thumbnail;
     [ObservableProperty] private bool _isDownloading;
-    [ObservableProperty] private bool _isDownloaded;
     [ObservableProperty] private bool _isDesktop;
 
+    /// <summary>视口加载器用：离屏后递增，旧请求的结果按代号丢弃。</summary>
+    internal int ThumbnailGeneration;
+    internal bool ThumbnailLoading;
+    internal bool ThumbnailAttempted;
+    internal CancellationTokenSource? ThumbnailCts;
+
+    private string? _localPath;
+
     /// <summary>下载落盘的位置，重新下载时直接覆盖这一份。</summary>
-    public string? LocalPath { get; set; }
+    public string? LocalPath
+    {
+        get => _localPath;
+        set
+        {
+            _localPath = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasLocalFile));
+            OnPropertyChanged(nameof(DownloadText));
+        }
+    }
+
+    /// <summary>
+    /// 是否已下载只认磁盘上的文件。索引和场景记录只是元信息，文件被用户删了就是没有。
+    /// </summary>
+    public bool HasLocalFile => !string.IsNullOrWhiteSpace(_localPath) && File.Exists(_localPath);
 
     public bool CanDownload => !IsDownloading && !string.IsNullOrWhiteSpace(Entry.Download);
     public bool CanSetDesktop => !IsDownloading;
 
-    public string DownloadText => IsDownloading ? "下载中" : IsDownloaded ? "重下" : "下载";
-
+    public string DownloadText => IsDownloading ? "下载中" : HasLocalFile ? "重下" : "下载";
     public string DesktopText => IsDesktop ? "退出桌面" : "设为桌面";
 
     partial void OnIsDownloadingChanged(bool value)
@@ -89,8 +112,6 @@ public sealed partial class WallpaperCard(WallpaperEntry entry) : ObservableObje
         OnPropertyChanged(nameof(CanSetDesktop));
         OnPropertyChanged(nameof(DownloadText));
     }
-
-    partial void OnIsDownloadedChanged(bool value) => OnPropertyChanged(nameof(DownloadText));
 
     partial void OnIsDesktopChanged(bool value) => OnPropertyChanged(nameof(DesktopText));
 }
@@ -120,17 +141,44 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     private readonly PluginHost _plugins;
     private readonly QqShareClient _qq = new();
     private readonly List<WallpaperCard> _allWallpapers = [];
+    private readonly HashSet<WallpaperCard> _onlineActive = [];
+    private readonly VideoMetadataViewportLoader _localMetadata;
     private readonly object _indexLock = new();
     private readonly Dictionary<string, DownloadedWallpaperRecord> _downloadIndex = LoadDownloadIndex();
+    private readonly DispatcherTimer _reconcileTimer;
     private CancellationTokenSource _localCts = new();
+    private FileSystemWatcher? _videoWatcher;
+    private string? _watchedFolder;
 
     public WallpaperCenterViewModel(RadioRuntime runtime, DownloadCenter downloads, PluginHost plugins)
     {
         _runtime = runtime;
         _downloads = downloads;
         _plugins = plugins;
-        _runtime.SettingsChanged += (_, _) => Application.Current?.Dispatcher.BeginInvoke(RefreshDesktopFlags);
+        _localMetadata = new VideoMetadataViewportLoader(Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher);
+
+        // 资源管理器里删、移、改名不会经过程序，盯住下载目录后延迟一拍再对账，避开连续事件和写了一半的文件。
+        _reconcileTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(300)
+        };
+        _reconcileTimer.Tick += (_, _) => ReconcileFromDisk(refreshLocal: true);
+
+        _runtime.SettingsChanged += OnSettingsChanged;
+        EnsureVideoWatcher();
         _ = LoadOnlineAsync();
+    }
+
+    /// <summary>窗口关闭时断开目录监听和设置订阅。</summary>
+    public void Detach()
+    {
+        _runtime.SettingsChanged -= OnSettingsChanged;
+        _reconcileTimer.Stop();
+        _videoWatcher?.Dispose();
+        _videoWatcher = null;
+        _localCts.Cancel();
+        ResetOnlineThumbnails();
+        _localMetadata.Dispose();
     }
 
     public ObservableCollection<WallpaperCard> Wallpapers { get; } = [];
@@ -241,6 +289,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 .Where(card => card.IsDownloading)
                 .ToDictionary(card => IndexKey(card.Entry), StringComparer.OrdinalIgnoreCase);
 
+            ResetOnlineThumbnails();
             _allWallpapers.Clear();
             foreach (var item in items)
             {
@@ -260,8 +309,6 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             RefreshDesktopFlags();
             StatusText = OnlineSummary;
             OnPropertyChanged(nameof(EmptyText));
-
-            foreach (var card in _allWallpapers) _ = LoadThumbnailAsync(card);
         }
         catch (Exception exception)
         {
@@ -284,6 +331,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     /// <summary>标签只做筛选，不改仓库里的原始顺序；4K 没打标签时按分辨率兜底。</summary>
     private void ApplyFilter()
     {
+        ResetOnlineThumbnails();
         Wallpapers.Clear();
         foreach (var card in _allWallpapers.Where(card => MatchesTag(card.Entry, SelectedTag)))
             Wallpapers.Add(card);
@@ -291,6 +339,38 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(EmptyText));
     }
+
+    /// <summary>壁纸中心视图回调：只加载并保留当前在线列表视口附近的封面。</summary>
+    public void UpdateOnlineVisibleRange(int first, int last)
+    {
+        if (first < 0) first = 0;
+        if (last >= Wallpapers.Count) last = Wallpapers.Count - 1;
+        if (first > last)
+        {
+            first = 0;
+            last = -1;
+        }
+
+        var next = new HashSet<WallpaperCard>();
+        for (var i = first; i <= last; i++) next.Add(Wallpapers[i]);
+
+        foreach (var card in _onlineActive)
+        {
+            if (!next.Contains(card)) ReleaseThumbnail(card);
+        }
+
+        _onlineActive.Clear();
+        foreach (var card in next)
+        {
+            _onlineActive.Add(card);
+            if (card.Thumbnail is null && !card.ThumbnailLoading && !card.ThumbnailAttempted)
+                StartThumbnailLoad(card);
+        }
+    }
+
+    /// <summary>壁纸中心视图回调：本地视频缩略图同样按视口加载、离屏释放。</summary>
+    public void UpdateLocalVisibleRange(int first, int last) =>
+        _localMetadata.UpdateVisibleRange(LocalVideos, first, last);
 
     private static bool MatchesTag(WallpaperEntry entry, string tag)
     {
@@ -311,6 +391,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         _localCts.Dispose();
         _localCts = new CancellationTokenSource();
         var token = _localCts.Token;
+        EnsureVideoWatcher();
 
         OnPropertyChanged(nameof(LocalFolder));
         IsLocalLoading = true;
@@ -319,11 +400,16 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
         try
         {
+            // 用户可能在资源管理器里直接删了视频：先按真实文件对账，再列本地壁纸。
+            await _runtime.ReconcileVideoMemoriesAsync();
+            if (token.IsCancellationRequested) return;
+
             var list = await Task.Run(() => VideoDirectoryScanner.Scan(_runtime), token);
             if (token.IsCancellationRequested) return;
 
             LocalVideos.Clear();
             foreach (var item in list) LocalVideos.Add(item);
+            _localMetadata.Reset();
             RestoreDownloadedStates();
             RefreshDesktopFlags();
 
@@ -331,8 +417,6 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 ? "下载目录里还没有视频"
                 : $"共 {list.Count} 个视频 · 总占用 {FormatBytes(list.Sum(item => item.Bytes))}";
             StatusText = LocalSummary;
-
-            VideoDirectoryScanner.LoadMetadata(LocalVideos, Application.Current?.Dispatcher, token);
         }
         catch (OperationCanceledException)
         {
@@ -348,6 +432,91 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             IsLocalLoading = false;
             OnPropertyChanged(nameof(IsLocalEmpty));
         }
+    }
+
+    private void OnSettingsChanged(object? sender, RadioSettings settings)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            var folderChanged = EnsureVideoWatcher();
+            if (folderChanged) ReconcileFromDisk(refreshLocal: true);
+            else RefreshDesktopFlags();
+        }));
+    }
+
+    /// <summary>下载目录或默认场景变了：重新认领文件，并把「下载 / 重下」按真实文件重算。</summary>
+    private void ReconcileFromDisk(bool refreshLocal)
+    {
+        _reconcileTimer.Stop();
+        _ = _runtime.ReconcileVideoMemoriesAsync();
+        RestoreDownloadedStates();
+        RefreshDesktopFlags();
+        if (refreshLocal && IsLocalTab) _ = RefreshLocalAsync();
+    }
+
+    /// <summary>盯住下载目录。目录不存在或换了位置就重建监听，返回是否发生了切换。</summary>
+    private bool EnsureVideoWatcher()
+    {
+        var folder = _runtime.Settings.VideoDirectory;
+        if (_videoWatcher is not null && string.Equals(_watchedFolder, folder, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        _videoWatcher?.Dispose();
+        _videoWatcher = null;
+        _watchedFolder = folder;
+
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return true;
+
+        FileSystemWatcher? watcher = null;
+        try
+        {
+            watcher = new FileSystemWatcher(folder)
+            {
+                IncludeSubdirectories = false,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
+                InternalBufferSize = 32 * 1024
+            };
+            watcher.Created += OnVideoDirectoryChanged;
+            watcher.Deleted += OnVideoDirectoryChanged;
+            watcher.Renamed += OnVideoDirectoryRenamed;
+            watcher.EnableRaisingEvents = true;
+            _videoWatcher = watcher;
+        }
+        catch (Exception exception)
+        {
+            watcher?.Dispose();
+            RadioLog.Warn($"监听壁纸目录失败：{folder}", exception);
+        }
+
+        return true;
+    }
+
+    private void OnVideoDirectoryChanged(object sender, FileSystemEventArgs e)
+    {
+        if (IsTemporaryPart(e.Name)) return;
+        ScheduleReconcile();
+    }
+
+    private void OnVideoDirectoryRenamed(object sender, RenamedEventArgs e)
+    {
+        if (IsTemporaryPart(e.Name) && IsTemporaryPart(e.OldName)) return;
+        ScheduleReconcile();
+    }
+
+    private static bool IsTemporaryPart(string? name) =>
+        name is not null && name.EndsWith(".part", StringComparison.OrdinalIgnoreCase);
+
+    private void ScheduleReconcile()
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+
+        dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (dispatcher.HasShutdownStarted) return;
+            _reconcileTimer.Stop();
+            _reconcileTimer.Start();
+        }));
     }
 
     private static string FormatBytes(long bytes)
@@ -446,10 +615,11 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             return;
         }
 
-        if (card.LocalPath is null || !File.Exists(card.LocalPath))
+        if (!card.HasLocalFile)
             await DownloadAsync(card);
 
-        if (card.LocalPath is null || !File.Exists(card.LocalPath))
+        var localPath = card.LocalPath;
+        if (!card.HasLocalFile || string.IsNullOrWhiteSpace(localPath))
         {
             if (string.IsNullOrWhiteSpace(StatusText)) StatusText = "先下载完再设桌面";
             return;
@@ -462,7 +632,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             _ => SceneResourceType.Video
         };
 
-        var error = await _runtime.SetDefaultSceneAsync(card.LocalPath, type, card.Title);
+        var error = await _runtime.SetDefaultSceneAsync(localPath, type, card.Title);
         StatusText = error ?? $"已把「{card.Title}」设为桌面";
         RefreshDesktopFlags();
     }
@@ -552,6 +722,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         try
         {
             Directory.CreateDirectory(LocalFolder);
+            EnsureVideoWatcher();
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(LocalFolder) { UseShellExecute = true });
         }
         catch (Exception exception)
@@ -565,7 +736,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     {
         var path = _runtime.Settings.DefaultScenePath;
         foreach (var card in _allWallpapers)
-            card.IsDesktop = card.LocalPath is not null &&
+            card.IsDesktop = card.HasLocalFile &&
                              string.Equals(card.LocalPath, path, StringComparison.OrdinalIgnoreCase);
 
         foreach (var item in LocalVideos)
@@ -591,11 +762,15 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
         try
         {
-            var source = await ResolveSourceAsync(entry);
+            var source = await ResolveSourceAsync(entry, task.Token);
             var folder = _runtime.Settings.VideoDirectory;
             Directory.CreateDirectory(folder);
+            EnsureVideoWatcher();
 
-            var progress = new Progress<double>(value => task.Progress = value);
+            var progress = new Progress<double>(value =>
+            {
+                if (!task.IsFinished && !task.Token.IsCancellationRequested) task.Progress = value;
+            });
             var path = await DownloadFileAsync(
                 source.Url,
                 source.FileName,
@@ -603,13 +778,13 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 entry,
                 folder,
                 card.LocalPath,
-                progress);
+                progress,
+                task.Token);
 
             if (previousPath is not null && !string.Equals(path, previousPath, StringComparison.OrdinalIgnoreCase))
                 StatusText = $"原文件被占用，已另存为 {Path.GetFileName(path)}";
 
             card.LocalPath = path;
-            card.IsDownloaded = true;
             var key = IndexKey(entry);
             if (!string.IsNullOrEmpty(key))
             {
@@ -621,6 +796,11 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             }
             RefreshDesktopFlags();
             _downloads.Finish(task, "完成");
+        }
+        catch (OperationCanceledException) when (task.Token.IsCancellationRequested)
+        {
+            StatusText = "已取消";
+            _downloads.Finish(task, "已取消", cancelled: true);
         }
         catch (QqShareException exception)
         {
@@ -650,11 +830,13 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     }
 
     /// <summary>QQ 分享先解析成直链和 Cookie，普通链接原样返回。</summary>
-    private async Task<(string Url, string? FileName, string? Cookie)> ResolveSourceAsync(WallpaperEntry entry)
+    private async Task<(string Url, string? FileName, string? Cookie)> ResolveSourceAsync(
+        WallpaperEntry entry,
+        CancellationToken cancellationToken)
     {
         if (!QqShareClient.IsSupported(entry.Download)) return (entry.Download, null, null);
 
-        var file = await _qq.ParseAsync(entry.Download);
+        var file = await _qq.ParseAsync(entry.Download, cancellationToken);
         return (file.Url, file.FileName, file.Cookie);
     }
 
@@ -665,7 +847,8 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         WallpaperEntry entry,
         string folder,
         string? existingPath,
-        IProgress<double> progress)
+        IProgress<double> progress,
+        CancellationToken cancellationToken)
     {
         var isVideo = !string.Equals(entry.Kind, "image", StringComparison.OrdinalIgnoreCase) &&
                       !string.Equals(entry.Kind, "web", StringComparison.OrdinalIgnoreCase);
@@ -686,7 +869,8 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(cookie))
             request.Headers.TryAddWithoutValidation("Cookie", cookie);
 
-        using var response = await DownloadHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        using var response = await DownloadHttp.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
 
@@ -707,7 +891,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         try
         {
             var total = response.Content.Headers.ContentLength ?? entry.SizeBytes;
-            await using var remote = await response.Content.ReadAsStreamAsync();
+            await using var remote = await response.Content.ReadAsStreamAsync(cancellationToken);
             using var md5 = expectedMd5 is null ? null : IncrementalHash.CreateHash(HashAlgorithmName.MD5);
 
             var buffer = new byte[81920];
@@ -717,13 +901,13 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             await using (var local = File.Create(temp))
             {
                 int read;
-                while ((read = await remote.ReadAsync(buffer.AsMemory())) > 0)
+                while ((read = await remote.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0)
                 {
                     copied += read;
                     if (copied > MaxWallpaperBytes)
                         throw new InvalidDataException("壁纸文件体积异常过大，已取消下载");
 
-                    await local.WriteAsync(buffer.AsMemory(0, read));
+                    await local.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                     md5?.AppendData(buffer, 0, read);
                     if (total > 0) progress.Report(Math.Clamp((double)copied / total, 0, 1));
                 }
@@ -880,16 +1064,21 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     private static string IndexKey(WallpaperEntry entry) =>
         !string.IsNullOrWhiteSpace(entry.Id) ? entry.Id.Trim() : entry.Title.Trim();
 
-    /// <summary>从持久化索引和本地视频目录还原在线壁纸的「已下载」状态，同时认领历史版本留下的老文件。</summary>
+    /// <summary>
+    /// 以磁盘上真实存在的文件为准对账在线壁纸：索引只负责认出文件对应哪条壁纸，
+    /// 索引里的路径没了就按文件名、大小和仓库 MD5 从现有文件里把它找回来。
+    /// </summary>
     private void RestoreDownloadedStates()
     {
         if (_allWallpapers.Count == 0) return;
 
-        var existingFiles = EnumerateVideoFiles();
+        var files = EnumerateLocalFiles();
+        var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var dirty = false;
 
         lock (_indexLock)
         {
+            // 先把索引记录里路径仍然存在的文件认领掉，避免后面按名字匹配时被别的条目抢走。
             foreach (var card in _allWallpapers)
             {
                 if (card.IsDownloading) continue;
@@ -897,19 +1086,14 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 var entry = card.Entry;
                 var key = IndexKey(entry);
                 var expectedMd5 = NormalizeMd5(entry.Md5 ?? string.Empty);
+                string? matched = null;
 
-                if (!string.IsNullOrEmpty(key) && _downloadIndex.TryGetValue(key, out var rec))
+                if (!string.IsNullOrEmpty(key) && _downloadIndex.TryGetValue(key, out var record))
                 {
-                    if (File.Exists(rec.Path))
+                    if (File.Exists(record.Path) && Md5MatchesExpected(expectedMd5, record.Md5))
                     {
-                        var md5Matches = expectedMd5 is null || string.IsNullOrEmpty(rec.Md5) ||
-                                         string.Equals(expectedMd5, rec.Md5, StringComparison.OrdinalIgnoreCase);
-                        if (md5Matches)
-                        {
-                            card.LocalPath = rec.Path;
-                            card.IsDownloaded = true;
-                            continue;
-                        }
+                        matched = record.Path;
+                        claimed.Add(matched);
                     }
                     else
                     {
@@ -918,21 +1102,26 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                     }
                 }
 
-                var matched = FindExistingMatch(entry, existingFiles);
-                if (matched is not null)
+                card.LocalPath = matched;
+            }
+
+            // 再处理没有可用索引的条目：只从真实存在且尚未被认领的文件里找。
+            foreach (var card in _allWallpapers)
+            {
+                if (card.IsDownloading || card.LocalPath is not null) continue;
+
+                var entry = card.Entry;
+                var expectedMd5 = NormalizeMd5(entry.Md5 ?? string.Empty);
+                var matched = FindExistingMatch(entry, files, claimed, expectedMd5);
+                card.LocalPath = matched;
+
+                if (matched is null) continue;
+
+                var key = IndexKey(entry);
+                if (!string.IsNullOrEmpty(key))
                 {
-                    card.LocalPath = matched;
-                    card.IsDownloaded = true;
-                    if (!string.IsNullOrEmpty(key))
-                    {
-                        _downloadIndex[key] = new DownloadedWallpaperRecord(matched, expectedMd5);
-                        dirty = true;
-                    }
-                }
-                else
-                {
-                    card.LocalPath = null;
-                    card.IsDownloaded = false;
+                    _downloadIndex[key] = new DownloadedWallpaperRecord(matched, expectedMd5);
+                    dirty = true;
                 }
             }
 
@@ -940,36 +1129,74 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         }
     }
 
-    private List<(string FullPath, string Stem, long Size)> EnumerateVideoFiles()
+    private static bool Md5MatchesExpected(string? expectedMd5, string? recordedMd5) =>
+        expectedMd5 is null || string.IsNullOrEmpty(recordedMd5) ||
+        string.Equals(expectedMd5, recordedMd5, StringComparison.OrdinalIgnoreCase);
+
+    private sealed class LocalWallpaperFile(string fullPath, long size)
+    {
+        private bool _md5Read;
+        private string? _md5;
+
+        public string FullPath { get; } = fullPath;
+        public string Stem { get; } = Path.GetFileNameWithoutExtension(fullPath);
+        public long Size { get; } = size;
+
+        /// <summary>只有文件名对不上时才读内容算 MD5，同一轮对账里每份文件最多算一次。</summary>
+        public string? ReadMd5()
+        {
+            if (_md5Read) return _md5;
+            _md5Read = true;
+
+            try
+            {
+                using var stream = File.OpenRead(FullPath);
+                _md5 = Convert.ToHexString(MD5.HashData(stream)).ToLowerInvariant();
+            }
+            catch
+            {
+                _md5 = null;
+            }
+
+            return _md5;
+        }
+    }
+
+    private List<LocalWallpaperFile> EnumerateLocalFiles()
     {
         var folder = _runtime.Settings.VideoDirectory;
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return [];
 
+        var files = new List<LocalWallpaperFile>();
         try
         {
-            return Directory.EnumerateFiles(folder)
-                .Select(path =>
+            foreach (var path in Directory.EnumerateFiles(folder))
+            {
+                if (path.EndsWith(".part", StringComparison.OrdinalIgnoreCase)) continue;
+
+                try
                 {
-                    try
-                    {
-                        var info = new FileInfo(path);
-                        return (path, Path.GetFileNameWithoutExtension(path), info.Length);
-                    }
-                    catch
-                    {
-                        return (string.Empty, string.Empty, 0L);
-                    }
-                })
-                .Where(item => !string.IsNullOrEmpty(item.Item1))
-                .ToList();
+                    files.Add(new LocalWallpaperFile(path, new FileInfo(path).Length));
+                }
+                catch
+                {
+                    // 枚举时文件刚好被删或移走，跳过即可。
+                }
+            }
         }
         catch
         {
             return [];
         }
+
+        return files;
     }
 
-    private static string? FindExistingMatch(WallpaperEntry entry, List<(string FullPath, string Stem, long Size)> files)
+    private static string? FindExistingMatch(
+        WallpaperEntry entry,
+        List<LocalWallpaperFile> files,
+        HashSet<string> claimed,
+        string? expectedMd5)
     {
         if (files.Count == 0) return null;
 
@@ -983,9 +1210,27 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
         foreach (var file in files)
         {
+            if (claimed.Contains(file.FullPath)) continue;
             if (entry.SizeBytes > 0 && file.Size != entry.SizeBytes) continue;
             if (MatchesStem(file.Stem, titleStem) || (!string.IsNullOrEmpty(idStem) && MatchesStem(file.Stem, idStem)))
+            {
+                claimed.Add(file.FullPath);
                 return file.FullPath;
+            }
+        }
+
+        // 用户可能给文件改过名：名字对不上时，用仓库登记的大小和 MD5 确认身份。
+        if (expectedMd5 is null) return null;
+
+        foreach (var file in files)
+        {
+            if (claimed.Contains(file.FullPath) || file.Size <= 0) continue;
+            if (entry.SizeBytes > 0 && file.Size != entry.SizeBytes) continue;
+            if (string.Equals(file.ReadMd5(), expectedMd5, StringComparison.OrdinalIgnoreCase))
+            {
+                claimed.Add(file.FullPath);
+                return file.FullPath;
+            }
         }
 
         return null;
@@ -1040,29 +1285,72 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         return compact.Length == 32 ? compact : null;
     }
 
-    /// <summary>封面下到内存再解，别让 Image 自己拉 URL —— 换源和缓存都不受控。</summary>
-    private static async Task LoadThumbnailAsync(WallpaperCard card)
+    /// <summary>封面按视口需要才下到内存再解，别让 Image 自己拉 URL —— 换源和缓存都不受控。</summary>
+    private void StartThumbnailLoad(WallpaperCard card)
     {
-        if (string.IsNullOrWhiteSpace(card.Entry.Cover)) return;
+        var cover = card.Entry.Cover;
+        if (string.IsNullOrWhiteSpace(cover)) return;
 
-        await ThumbnailGate.WaitAsync();
+        card.ThumbnailGeneration++;
+        var cts = new CancellationTokenSource();
+        card.ThumbnailCts = cts;
+        card.ThumbnailLoading = true;
+        card.ThumbnailAttempted = true;
+        _ = LoadThumbnailAsync(card, cover, card.ThumbnailGeneration, cts);
+    }
+
+    private static void ReleaseThumbnail(WallpaperCard card)
+    {
+        card.ThumbnailGeneration++;
+        var cts = card.ThumbnailCts;
+        card.ThumbnailCts = null;
+        card.ThumbnailLoading = false;
+        card.ThumbnailAttempted = false;
+        if (cts is not null)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        if (card.Thumbnail is not null) card.Thumbnail = null;
+    }
+
+    private void ResetOnlineThumbnails()
+    {
+        foreach (var card in _onlineActive) ReleaseThumbnail(card);
+        _onlineActive.Clear();
+    }
+
+    private static async Task LoadThumbnailAsync(WallpaperCard card, string cover, int generation, CancellationTokenSource cts)
+    {
+        var token = cts.Token;
         try
         {
-            var bytes = await Http.GetByteArrayAsync(card.Entry.Cover);
+            await ThumbnailGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                var bytes = await Http.GetByteArrayAsync(cover, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                var image = await Task.Run(() => DecodeThumbnail(bytes), token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
 
-            using var stream = new MemoryStream(bytes);
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            image.DecodePixelWidth = 720;
-            image.StreamSource = stream;
-            image.EndInit();
-            image.Freeze();
-
-            // 属性通知会直接摸到 Image 控件，必须回 UI 线程
-            var dispatcher = Application.Current?.Dispatcher;
-            if (dispatcher is null) return;
-            await dispatcher.InvokeAsync(() => card.Thumbnail = image);
+                // 属性通知会直接摸到 Image 控件，必须回 UI 线程；代号对不上说明已经离屏或被新请求取代。
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+                await dispatcher.InvokeAsync(() =>
+                {
+                    if (card.ThumbnailGeneration == generation && !token.IsCancellationRequested)
+                        card.Thumbnail = image;
+                });
+            }
+            finally
+            {
+                ThumbnailGate.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch
         {
@@ -1070,8 +1358,44 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         }
         finally
         {
-            ThumbnailGate.Release();
+            var dispatcher = Application.Current?.Dispatcher;
+            var released = false;
+            try
+            {
+                if (dispatcher is not null && !dispatcher.HasShutdownStarted)
+                {
+                    await dispatcher.InvokeAsync(() =>
+                    {
+                        if (ReferenceEquals(card.ThumbnailCts, cts))
+                        {
+                            card.ThumbnailCts = null;
+                            card.ThumbnailLoading = false;
+                        }
+                        cts.Dispose();
+                    });
+                    released = true;
+                }
+            }
+            catch
+            {
+                // 窗口关闭时 Dispatcher 可能已经停了，直接收尾即可。
+            }
+
+            if (!released) cts.Dispose();
         }
+    }
+
+    private static ImageSource DecodeThumbnail(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes);
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.DecodePixelWidth = 720;
+        image.StreamSource = stream;
+        image.EndInit();
+        image.Freeze();
+        return image;
     }
 
     private static HttpClient CreateClient()

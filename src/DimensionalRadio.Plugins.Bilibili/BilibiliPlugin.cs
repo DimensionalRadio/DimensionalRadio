@@ -114,6 +114,7 @@ public sealed class BilibiliPlugin : IVideoPanelPlugin, ILoginPlugin, IOpenSourc
         try
         {
             await client.DownloadAsync(stream, tempPath, progress, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 File.Move(tempPath, localPath, overwrite: true);
@@ -165,11 +166,30 @@ public sealed class BilibiliPlugin : IVideoPanelPlugin, ILoginPlugin, IOpenSourc
         var stream = await client.GetStreamAsync(video.Id, cid, QualityCode(), cancellationToken);
 
         // 文件名带 cid：同一视频的多个 P 各存各的，重复下同一 P 就覆盖缓存。
+        // 先写临时文件，完整下载后再替换；取消或失败不会留下半成品，也不会破坏已有文件。
         var path = Path.Combine(targetDirectory, $"{video.Id}-{cid}.mp4");
-        await client.DownloadAsync(stream, path, progress, cancellationToken);
+        var tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await client.DownloadAsync(stream, tempPath, progress, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                File.Move(tempPath, path, overwrite: true);
+            }
+            catch (IOException)
+            {
+                throw new PluginException("文件正被壁纸播放占用，请先暂停壁纸后重试");
+            }
 
-        _context?.Log($"已下载「{video.Title}」（{stream.Quality}）");
-        return new DownloadedVideo(path, stream.Quality);
+            _context?.Log($"已下载「{video.Title}」（{stream.Quality}）");
+            return new DownloadedVideo(path, stream.Quality);
+        }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            throw;
+        }
     }
 
     private static long PartCid(SourcePart part) => long.Parse(part.Id, CultureInfo.InvariantCulture);

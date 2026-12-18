@@ -32,4 +32,9 @@
     <ProjectReference Include="..\DimensionalRadio.Plugin.Abstractions\DimensionalRadio.Plugin.Abstractions.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 光玉联动的官方曲目识别表（tracks.v1.json），随程序打包，不联网拉 -->
+    <EmbeddedResource Include="Media\Notes\tracks.v1.json" LogicalName="DimensionalRadio.Core.Media.Notes.tracks.v1.json" />
+  </ItemGroup>
+
 </Project>

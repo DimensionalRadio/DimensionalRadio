@@ -349,7 +349,8 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
             .Where(part => !string.IsNullOrWhiteSpace(part)));
         PlaybackText = !playback.HasSession ? "无媒体" : playback.IsPlaying ? "播放中" : "已暂停";
 
-        Cover = ArtworkImage.Create(playback.Artwork);
+        // 仪表盘封面只显示 76px，按 2 倍 DPI 解码即可，避免为小图保留整张 4096 封面。
+        Cover = ArtworkImage.Create(playback.Artwork, 160);
         HasCover = Cover is not null;
 
         WorkName = state.Match.Work?.Name ?? "还没有识别到作品";
@@ -552,6 +553,8 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
+            // 场景预览只铺在卡片里，按 640 宽解码，避免 4K 预览图整张常驻。
+            image.DecodePixelWidth = 640;
             image.UriSource = new Uri(path);
             image.EndInit();
             image.Freeze();

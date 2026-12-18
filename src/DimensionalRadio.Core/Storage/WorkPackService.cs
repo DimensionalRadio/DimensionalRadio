@@ -559,7 +559,7 @@ public static partial class WorkPackService
 
         if (!string.IsNullOrWhiteSpace(scene.ResourcePath))
         {
-            var offsetKey = OffsetKeyFor(scene.ResourcePath);
+            var offsetKey = WallpaperOffsetKeys.For(scene.ResourcePath);
             if (offsetKey.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
                 sourceRef = offsetKey;
 
@@ -705,7 +705,7 @@ public static partial class WorkPackService
 
             if (!string.IsNullOrWhiteSpace(scene.ResourcePath))
             {
-                var offsetKey = OffsetKeyFor(scene.ResourcePath);
+                var offsetKey = WallpaperOffsetKeys.For(scene.ResourcePath);
                 if (offsetKey.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
                     sourceRef = offsetKey;
 
@@ -905,8 +905,9 @@ public static partial class WorkPackService
 
                 if (packScene.OffsetSeconds is { } offsetSec && !string.IsNullOrWhiteSpace(resourcePath))
                 {
-                    var key = OffsetKeyFor(resourcePath);
-                    var bvId = key.StartsWith("BV", StringComparison.OrdinalIgnoreCase) ? key : packScene.SourceRef ?? string.Empty;
+                    var key = WallpaperOffsetKeys.For(resourcePath);
+                    var bvId = WallpaperOffsetKeys.BvIdOf(resourcePath);
+                    if (string.IsNullOrEmpty(bvId)) bvId = packScene.SourceRef ?? string.Empty;
                     store.SaveWallpaperOffset(new WallpaperOffset(key, bvId, resourcePath, offsetSec, DateTimeOffset.Now));
                 }
                 else if (packScene.OffsetSeconds is { } lightOffset && !string.IsNullOrWhiteSpace(packScene.SourceRef))
@@ -999,14 +1000,5 @@ public static partial class WorkPackService
             if (work.Aliases.Any(a => string.Equals(a, target.Name, StringComparison.OrdinalIgnoreCase))) return work;
         }
         return null;
-    }
-
-    private static string OffsetKeyFor(string resourcePath)
-    {
-        var name = Path.GetFileNameWithoutExtension(resourcePath);
-        var dash = name.IndexOf('-');
-        if (name.StartsWith("BV", StringComparison.OrdinalIgnoreCase) && dash > 2)
-            return name[..dash];
-        return resourcePath.ToLowerInvariant();
     }
 }

@@ -1,15 +1,17 @@
 // 频谱视觉树，照 AF Media Bar 的 SpectrumPresentationPolicy / SpectrumVisualFactory / SpectrumVisualSet
 // 合并移植：几何常量和换算策略是一个类，形状工厂和绘制是一个类。
 // 视觉树不拥有计时器或采样，只负责把显示值和峰值画到给定的 Canvas 上。
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 
 namespace DimensionalRadio.Plugins.Shared;
 
-/// <summary>频谱显示样式，供桌面频谱与媒体卡片共用。</summary>
+/// <summary>频谱显示样式，供桌面频谱、媒体卡片与演出舞台共用。</summary>
 internal enum SpectrumStyle
 {
     Bars,
@@ -17,7 +19,102 @@ internal enum SpectrumStyle
     PixelBars,
     MirroredBars,
     Dots,
-    Area
+    Area,
+    Round,
+    Outline,
+    Lines,
+    Ghost,
+    Lightning,
+    Layers
+}
+
+/// <summary>
+/// 样式名、枚举值和图示键的对照表。桌面频谱、媒体卡片、演出页的选项都从这里取，
+/// 名字解析和选项清单不再各抄一份；新样式是从壁纸「潮汐听音室」的频谱画法里挑过来重写的。
+/// 旧版样式名留在 Aliases 里，只用来认老配置，显示和保存一律走当前名。
+/// </summary>
+internal static class SpectrumStyleCatalog
+{
+    /// <summary>演出页和桌面频谱的默认样式：镜像柱（老配置里叫「对称柱状」，照样认）。</summary>
+    public const string DefaultShowStyleName = "镜像柱";
+
+    internal readonly record struct Entry(SpectrumStyle Style, string Name, string Glyph, string[] Aliases);
+
+    public static readonly Entry[] Entries =
+    [
+        new(SpectrumStyle.Bars, "柱阵", "bars", ["柱状"]),
+        new(SpectrumStyle.MirroredBars, DefaultShowStyleName, "symmetric", ["对称柱状"]),
+        new(SpectrumStyle.PixelBars, "像素柱", "pixel", []),
+        new(SpectrumStyle.Waveform, "声波", "wave", ["波形"]),
+        new(SpectrumStyle.Dots, "光点", "dots", []),
+        new(SpectrumStyle.Area, "峰面", "area", ["面积"]),
+        new(SpectrumStyle.Round, "辉光柱", "round", ["圆头光柱"]),
+        new(SpectrumStyle.Outline, "空心框", "outline", ["描边空心"]),
+        new(SpectrumStyle.Lines, "细线", "lines", ["极简细线"]),
+        new(SpectrumStyle.Ghost, "残影", "ghost", ["峰值残影"]),
+        new(SpectrumStyle.Lightning, "电弧", "lightning", ["闪电折线"]),
+        new(SpectrumStyle.Layers, "叠浪", "layers", ["三层频带"]),
+    ];
+
+    /// <summary>全部样式名，顺序就是设置页和演出页选项的顺序。</summary>
+    public static string[] Names { get; } = [.. Entries.Select(entry => entry.Name)];
+
+    /// <summary>枚举值对应的当前样式名；表里没有就返回空串。</summary>
+    public static string NameOf(SpectrumStyle style)
+    {
+        foreach (var entry in Entries)
+            if (entry.Style == style)
+                return entry.Name;
+
+        return string.Empty;
+    }
+
+    /// <summary>当前名和旧名都认，返回对应的样式枚举。</summary>
+    public static bool TryParse(string? value, out SpectrumStyle style)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            var text = value.Trim();
+            foreach (var entry in Entries)
+            {
+                if (string.Equals(entry.Name, text, StringComparison.Ordinal) ||
+                    entry.Aliases.Any(alias => string.Equals(alias, text, StringComparison.Ordinal)))
+                {
+                    style = entry.Style;
+                    return true;
+                }
+            }
+        }
+
+        style = default;
+        return false;
+    }
+
+    /// <summary>把旧配置里的样式名归到当前名；认不出的原样返回，不在这一层兜底成某一种样式。</summary>
+    public static string NormalizeName(string? value) =>
+        TryParse(value, out var style) ? NameOf(style) : value ?? string.Empty;
+
+    /// <summary>按样式名、旧名或图示键找图示键；都不认就返回空串。</summary>
+    public static string GlyphFor(string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            var text = value.Trim();
+            foreach (var entry in Entries)
+            {
+                if (string.Equals(entry.Glyph, text, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(entry.Name, text, StringComparison.Ordinal) ||
+                    entry.Aliases.Any(alias => string.Equals(alias, text, StringComparison.Ordinal)))
+                    return entry.Glyph;
+            }
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>柱高走合成线程 ScaleY 动画的样式：柱阵、镜像柱和辉光柱。</summary>
+    public static bool UsesBarAnimation(SpectrumStyle style) =>
+        style is SpectrumStyle.Bars or SpectrumStyle.MirroredBars or SpectrumStyle.Round;
 }
 
 /// <summary>频谱几何空间中的一个采样点。</summary>
@@ -281,7 +378,10 @@ internal static class SpectrumVisualFactory
         var bar = new Border
         {
             Background = foreground,
-            CornerRadius = new CornerRadius(widthDip / 2),
+            // 辉光柱只圆顶、底部平；其余柱状样式整根是胶囊
+            CornerRadius = style == SpectrumStyle.Round
+                ? new CornerRadius(widthDip / 2, widthDip / 2, 0, 0)
+                : new CornerRadius(widthDip / 2),
             Width = widthDip,
             Height = height,
             // 普通柱从底部往上长，对称柱从中线往两边长。
@@ -358,6 +458,15 @@ internal static class SpectrumVisualFactory
 /// </summary>
 internal sealed class SpectrumVisualSet
 {
+    private const int GhostLineCount = 3;
+    private const int LayerCurveSubdivisions = 4;
+    /// <summary>辉光柱四周给自己光晕留的边，柱子和峰值帽都缩进这块里画，模糊才不会被画布边界切掉。</summary>
+    private const double RoundGlowInset = 6;
+    /// <summary>残影自己的峰值下落速度（单位/秒）：连续滑落，没有"峰值帽"那套 0.45 秒保持。</summary>
+    private const float GhostPeakFallPerSecond = 0.7f;
+    private static readonly (double Low, double High)[] LayerRanges = [(0, 0.34), (0.22, 0.74), (0.58, 1)];
+    private static readonly double[] LayerAlphas = [0.92, 0.66, 0.44];
+
     private readonly Canvas _host;
     private readonly SpectrumStyle _style;
     private readonly int _bandCount;
@@ -368,11 +477,25 @@ internal sealed class SpectrumVisualSet
     private readonly List<BarVisual> _bars = [];
     private readonly List<PixelVisual> _pixels = [];
     private readonly List<DotVisual> _dots = [];
+    private readonly List<OutlineVisual> _outlines = [];
+    private readonly List<Border> _lineBars = [];
+    private readonly List<GhostVisual> _ghosts = [];
+    private readonly List<BezierSegment> _lightningCurves = [];
+    private readonly List<LayerVisual> _layers = [];
     private readonly float[] _lastLevels;
     private readonly float[] _lastPeaks;
+    /// <summary>残影自己的下坠峰值，不借跟随器的峰值帽状态。</summary>
+    private readonly float[] _ghostPeaks;
+    private long _ghostLastTimestamp;
+    private Canvas? _neonOuter;
+    private Canvas? _neonInner;
     private Path? _curve;
     private PolyLineSegment? _curveSegment;
     private SpectrumPoint[] _curveOutline = [];
+    private Path? _lightning;
+    private PathFigure? _lightningFigure;
+    private SpectrumPoint[] _layerUpper = [];
+    private SpectrumPoint[] _layerLower = [];
     private Brush _foreground = Brushes.White;
     private SpectrumVisualTheme _theme;
 
@@ -390,8 +513,26 @@ internal sealed class SpectrumVisualSet
         _theme = theme;
         _lastLevels = new float[_bandCount];
         _lastPeaks = new float[_bandCount];
+        _ghostPeaks = new float[_bandCount];
         Build();
         ApplyForeground(foreground, theme);
+    }
+
+    /// <summary>柱状类样式实际拿来画柱子的高度；辉光柱上下各缩 RoundGlowInset，给光晕留位置。</summary>
+    private double BarLayoutHeight => _style == SpectrumStyle.Round ? Math.Max(1, _height - RoundGlowInset * 2) : _height;
+
+    /// <summary>残影自己的峰值是否已经落干净；其它样式恒为真，宿主据此决定能不能停帧。</summary>
+    internal bool IsSettled
+    {
+        get
+        {
+            if (_style != SpectrumStyle.Ghost) return true;
+            foreach (var peak in _ghostPeaks)
+                if (peak > 0.01f)
+                    return false;
+
+            return true;
+        }
     }
 
     /// <summary>把显示值画到视觉树；柱状图可选择交给合成线程动画。</summary>
@@ -403,11 +544,13 @@ internal sealed class SpectrumVisualSet
         {
             case SpectrumStyle.Bars:
             case SpectrumStyle.MirroredBars:
+            case SpectrumStyle.Round:
+                var layoutHeight = BarLayoutHeight;
                 for (var index = 0; index < _bars.Count; index++)
                 {
                     var level = ResolveLevel(levels, index);
                     var bar = _bars[index];
-                    bar.Apply(SpectrumGeometry.ResolveBarScale(level, _sensitivityPercent, _height),
+                    bar.Apply(SpectrumGeometry.ResolveBarScale(level, _sensitivityPercent, layoutHeight),
                         animate, animationDuration);
                     bar.Bar.Opacity = _theme.ResolveBarOpacity(level);
                 }
@@ -443,6 +586,21 @@ internal sealed class SpectrumVisualSet
                 }
 
                 break;
+            case SpectrumStyle.Outline:
+                ApplyOutlines(levels);
+                break;
+            case SpectrumStyle.Lines:
+                ApplyLines(levels);
+                break;
+            case SpectrumStyle.Ghost:
+                ApplyGhost(levels);
+                break;
+            case SpectrumStyle.Lightning:
+                ApplyLightning(levels);
+                break;
+            case SpectrumStyle.Layers:
+                ApplyLayers();
+                break;
         }
     }
 
@@ -456,17 +614,19 @@ internal sealed class SpectrumVisualSet
         {
             case SpectrumStyle.Bars:
             case SpectrumStyle.MirroredBars:
+            case SpectrumStyle.Round:
+                var layoutHeight = BarLayoutHeight;
                 for (var index = 0; index < _bars.Count; index++)
                 {
                     var peak = ResolveLevel(peaks, index);
                     var bar = _bars[index];
                     var visible = show && peak > SpectrumMotion.FollowerTolerance;
                     ApplyCap(bar.TopCap, bar.TopTransform, visible,
-                        SpectrumGeometry.ResolvePeakCapCenterYDip(peak, _sensitivityPercent, _height,
+                        SpectrumGeometry.ResolvePeakCapCenterYDip(peak, _sensitivityPercent, layoutHeight,
                             SpectrumGeometry.PeakCapHeightDip, bottom: false,
                             symmetric: _style == SpectrumStyle.MirroredBars));
                     ApplyCap(bar.BottomCap, bar.BottomTransform, visible,
-                        SpectrumGeometry.ResolvePeakCapCenterYDip(peak, _sensitivityPercent, _height,
+                        SpectrumGeometry.ResolvePeakCapCenterYDip(peak, _sensitivityPercent, layoutHeight,
                             SpectrumGeometry.PeakCapHeightDip, bottom: true,
                             symmetric: _style == SpectrumStyle.MirroredBars));
                 }
@@ -504,6 +664,9 @@ internal sealed class SpectrumVisualSet
                 }
 
                 break;
+            case SpectrumStyle.Ghost:
+                // 残影自己维护下坠峰值并在 ApplyLevels 里画，不借跟随器的峰值帽
+                break;
         }
     }
 
@@ -512,14 +675,18 @@ internal sealed class SpectrumVisualSet
     {
         _foreground = foreground;
         _theme = theme;
+        // 辉光柱用上实下透的渐变当灯管，其它柱状样式直接用前景色
+        var barBrush = _style == SpectrumStyle.Round ? CreateNeonBrush(foreground) : foreground;
         for (var index = 0; index < _bars.Count; index++)
         {
             var bar = _bars[index];
-            bar.Bar.Background = foreground;
+            bar.Bar.Background = barBrush;
             if (bar.TopCap is not null) bar.TopCap.Background = foreground;
             if (bar.BottomCap is not null) bar.BottomCap.Background = foreground;
             bar.Bar.Opacity = theme.ResolveBarOpacity(_lastLevels[index]);
         }
+
+        if (_style == SpectrumStyle.Round) ApplyNeonGlow(foreground);
 
         for (var index = 0; index < _pixels.Count; index++)
         {
@@ -554,6 +721,33 @@ internal sealed class SpectrumVisualSet
                 : null;
         }
 
+        foreach (var outline in _outlines)
+        {
+            outline.Frame.BorderBrush = foreground;
+            outline.Cap.Background = foreground;
+        }
+
+        foreach (var line in _lineBars) line.Background = foreground;
+
+        if (_ghosts.Count > 0)
+        {
+            foreach (var ghost in _ghosts)
+            {
+                ghost.Body.Background = foreground;
+                ghost.Trail.Background = foreground;
+                ghost.Peak.Background = foreground;
+                foreach (var glow in ghost.Glows) glow.Background = foreground;
+            }
+        }
+
+        if (_lightning is not null) _lightning.Stroke = foreground;
+
+        foreach (var layer in _layers)
+        {
+            layer.Fill.Fill = foreground;
+            layer.Stroke.Stroke = foreground;
+        }
+
         ApplyPeaks(_lastPeaks);
     }
 
@@ -562,6 +756,9 @@ internal sealed class SpectrumVisualSet
     {
         Array.Clear(_lastLevels);
         Array.Clear(_lastPeaks);
+        // 残影的自有峰值不跟着清会和静音帧打架，直接归零、下次采样重新计时
+        Array.Clear(_ghostPeaks);
+        _ghostLastTimestamp = 0;
         ApplyLevels(_lastLevels, animate: false);
         ApplyPeaks(_lastPeaks);
     }
@@ -572,6 +769,7 @@ internal sealed class SpectrumVisualSet
         {
             case SpectrumStyle.Bars:
             case SpectrumStyle.MirroredBars:
+            case SpectrumStyle.Round:
                 BuildBars();
                 break;
             case SpectrumStyle.PixelBars:
@@ -584,33 +782,90 @@ internal sealed class SpectrumVisualSet
             case SpectrumStyle.Dots:
                 BuildDots();
                 break;
+            case SpectrumStyle.Outline:
+                BuildOutlines();
+                break;
+            case SpectrumStyle.Lines:
+                BuildLines();
+                break;
+            case SpectrumStyle.Ghost:
+                BuildGhosts();
+                break;
+            case SpectrumStyle.Lightning:
+                BuildLightning();
+                break;
+            case SpectrumStyle.Layers:
+                BuildLayers();
+                break;
         }
     }
 
     private void BuildBars()
     {
-        var initialScale = SpectrumGeometry.ResolveBarScale(0, _sensitivityPercent, _height);
-        var pitch = _spanWidthDip is { } span ? span / _bandCount : SpectrumGeometry.BarPitchDip;
-        var barWidth = _spanWidthDip is not null
-            ? Math.Clamp(pitch * 0.48, 2.0, 14.0)
-            : SpectrumGeometry.BarWidthDip;
+        var isNeon = _style == SpectrumStyle.Round;
+        var layoutHeight = BarLayoutHeight;
+        var inset = isNeon ? RoundGlowInset : 0;
+        var totalWidth = _spanWidthDip ?? SpectrumGeometry.CalculateContentWidthDip(_bandCount);
+        var initialScale = SpectrumGeometry.ResolveBarScale(0, _sensitivityPercent, layoutHeight);
+
+        double pitch, barWidth;
+        if (isNeon)
+        {
+            // 辉光柱比柱阵窄一档，四周缩进一圈给光晕：柱子和光晕都落在总宽里面，不被画布边界切掉
+            pitch = (totalWidth - inset * 2) / _bandCount;
+            barWidth = Math.Clamp(pitch * 0.5, 2.2, 7.0);
+        }
+        else
+        {
+            pitch = _spanWidthDip is { } span ? span / _bandCount : SpectrumGeometry.BarPitchDip;
+            barWidth = _spanWidthDip is not null
+                ? Math.Clamp(pitch * 0.48, 2.0, 14.0)
+                : SpectrumGeometry.BarWidthDip;
+        }
+
+        // 辉光柱套两层画布：内层贴边的细光，外层大范围柔光；其它柱状样式直接画在宿主画布上
+        Canvas target = _host;
+        if (isNeon)
+        {
+            _neonInner = new Canvas
+            {
+                Width = totalWidth,
+                Height = _height,
+                IsHitTestVisible = false,
+                Effect = CreateGlow(_foreground, blurRadius: 4, opacity: 0.9)
+            };
+            _neonOuter = new Canvas
+            {
+                Width = totalWidth,
+                Height = _height,
+                IsHitTestVisible = false,
+                Effect = CreateGlow(_foreground, blurRadius: 14, opacity: 0.5)
+            };
+            _neonOuter.Children.Add(_neonInner);
+            _host.Children.Add(_neonOuter);
+            target = _neonInner;
+        }
 
         for (var index = 0; index < _bandCount; index++)
         {
-            var left = _spanWidthDip is not null
-                ? index * pitch + (pitch - barWidth) / 2
-                : SpectrumGeometry.ResolveBarLeftDip(index);
-            var (bar, scale) = SpectrumVisualFactory.CreateBar(index, _height, _style, _foreground, initialScale, barWidth, left);
-            _host.Children.Add(bar);
+            var left = isNeon
+                ? inset + index * pitch + (pitch - barWidth) / 2
+                : _spanWidthDip is not null
+                    ? index * pitch + (pitch - barWidth) / 2
+                    : SpectrumGeometry.ResolveBarLeftDip(index);
+            var (bar, scale) = SpectrumVisualFactory.CreateBar(index, layoutHeight, _style, _foreground, initialScale, barWidth, left);
+            if (isNeon) Canvas.SetTop(bar, inset);
+            target.Children.Add(bar);
             var top = SpectrumVisualFactory.CreatePeakCap(_foreground, barWidth);
             Canvas.SetLeft(top, left);
-            _host.Children.Add(top);
+            if (isNeon) Canvas.SetTop(top, inset);
+            target.Children.Add(top);
             Border? bottom = null;
             if (_style == SpectrumStyle.MirroredBars)
             {
                 bottom = SpectrumVisualFactory.CreatePeakCap(_foreground, barWidth);
                 Canvas.SetLeft(bottom, left);
-                _host.Children.Add(bottom);
+                target.Children.Add(bottom);
             }
 
             _bars.Add(new BarVisual(bar, scale, top, (TranslateTransform)top.RenderTransform,
@@ -676,6 +931,496 @@ internal sealed class SpectrumVisualSet
             _dots.Add(new DotVisual(dot, (TranslateTransform)dot.RenderTransform,
                 peak, (TranslateTransform)peak.RenderTransform));
         }
+    }
+
+    /// <summary>没有指定总宽时按柱距铺，指定了就按总宽均分，一列占一格。</summary>
+    private double ResolvePitch() => _spanWidthDip is { } span ? span / _bandCount : SpectrumGeometry.BarPitchDip;
+
+    /// <summary>柱状类样式的柱宽：默认是标准柱宽，铺满总宽时按格宽的 48% 收窄，跟柱状保持一致。</summary>
+    private double ResolveBandWidth()
+    {
+        if (_spanWidthDip is not { } span) return SpectrumGeometry.BarWidthDip;
+        return Math.Clamp(span / _bandCount * 0.48, 2.0, 14.0);
+    }
+
+    /// <summary>第 index 根柱子的左边缘，柱宽不同也能在格子里居中。</summary>
+    private double ResolveBandLeft(int index, double width)
+    {
+        if (_spanWidthDip is not null)
+        {
+            var pitch = ResolvePitch();
+            return index * pitch + (pitch - width) / 2;
+        }
+
+        return SpectrumGeometry.ResolveBarLeftDip(index) + (SpectrumGeometry.BarWidthDip - width) / 2;
+    }
+
+    private static Border CreateBlock(Brush foreground, double width, double height, double radius = 0) => new()
+    {
+        Background = foreground,
+        Width = width,
+        Height = height,
+        CornerRadius = new CornerRadius(radius),
+        IsHitTestVisible = false
+    };
+
+    /// <summary>光晕用的投影颜色：实色取本身，渐变取第一段，别的退回白色。</summary>
+    private static Color ResolveGlowColor(Brush foreground) => foreground switch
+    {
+        SolidColorBrush solid => solid.Color,
+        GradientBrush gradient when gradient.GradientStops.Count > 0 => gradient.GradientStops[0].Color,
+        _ => Colors.White
+    };
+
+    /// <summary>零偏移的柔光投影。辉光柱套两层：内层贴着灯管、外层大范围散开。</summary>
+    private static DropShadowEffect CreateGlow(Brush foreground, double blurRadius, double opacity) => new()
+    {
+        Color = ResolveGlowColor(foreground),
+        ShadowDepth = 0,
+        Direction = 0,
+        BlurRadius = blurRadius,
+        Opacity = opacity,
+        RenderingBias = RenderingBias.Quality
+    };
+
+    /// <summary>辉光柱的灯管色：顶实（全不透明）到底部只剩两成多，跟实心柱一眼分开。</summary>
+    private static Brush CreateNeonBrush(Brush foreground)
+    {
+        if (foreground is not SolidColorBrush solid) return foreground;
+
+        var color = solid.Color;
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        brush.GradientStops.Add(new GradientStop(color, 0));
+        brush.GradientStops.Add(new GradientStop(
+            Color.FromArgb((byte)Math.Round(color.A * 0.66), color.R, color.G, color.B), 0.55));
+        brush.GradientStops.Add(new GradientStop(
+            Color.FromArgb((byte)Math.Round(color.A * 0.22), color.R, color.G, color.B), 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    /// <summary>前景色换了，两层光晕的颜色跟着换。</summary>
+    private void ApplyNeonGlow(Brush foreground)
+    {
+        var color = ResolveGlowColor(foreground);
+        if (_neonInner?.Effect is DropShadowEffect inner) inner.Color = color;
+        if (_neonOuter?.Effect is DropShadowEffect outer) outer.Color = color;
+    }
+
+    /// <summary>空心框：一列一个只描边框的矩形，顶上压一条实心帽。</summary>
+    private void BuildOutlines()
+    {
+        var width = ResolveBandWidth();
+        for (var index = 0; index < _bandCount; index++)
+        {
+            var left = ResolveBandLeft(index, width);
+            var frame = new Border
+            {
+                Width = width,
+                BorderThickness = new Thickness(1),
+                BorderBrush = _foreground,
+                Background = Brushes.Transparent,
+                IsHitTestVisible = false
+            };
+            var cap = CreateBlock(_foreground, width + 2, 2, 1);
+            Canvas.SetLeft(frame, left);
+            Canvas.SetLeft(cap, left - 1);
+            _host.Children.Add(frame);
+            _host.Children.Add(cap);
+            _outlines.Add(new OutlineVisual(frame, cap));
+        }
+    }
+
+    private void ApplyOutlines(ReadOnlySpan<float> levels)
+    {
+        var floorY = _height - 3;
+        var usable = Math.Max(0, _height - 7);
+        for (var index = 0; index < _outlines.Count; index++)
+        {
+            var level = ResolveLevel(levels, index);
+            var top = floorY - Math.Max(2, level * usable);
+            var visual = _outlines[index];
+            visual.Frame.Height = Math.Max(1, floorY - top);
+            Canvas.SetTop(visual.Frame, top);
+            visual.Frame.Opacity = 0.42 + 0.5 * level;
+            Canvas.SetTop(visual.Cap, Math.Max(0, top - 1));
+            visual.Cap.Opacity = 0.55 + 0.45 * level;
+        }
+    }
+
+    /// <summary>细线：只有一排竖线，没有峰值帽和端帽，线宽压到普通柱的四成。</summary>
+    private void BuildLines()
+    {
+        var width = Math.Clamp(ResolveBandWidth() * 0.4, 2.0, 6.0);
+        for (var index = 0; index < _bandCount; index++)
+        {
+            var bar = CreateBlock(_foreground, width, 1, width / 2);
+            Canvas.SetLeft(bar, ResolveBandLeft(index, width));
+            _lineBars.Add(bar);
+            _host.Children.Add(bar);
+        }
+    }
+
+    private void ApplyLines(ReadOnlySpan<float> levels)
+    {
+        var floorY = _height - 3;
+        var usable = Math.Max(0, _height - 7);
+        for (var index = 0; index < _lineBars.Count; index++)
+        {
+            var level = ResolveLevel(levels, index);
+            var top = floorY - Math.Max(0.8, level * usable);
+            var bar = _lineBars[index];
+            bar.Height = Math.Max(0.8, floorY - top);
+            Canvas.SetTop(bar, top);
+            bar.Opacity = 0.28 + 0.68 * level;
+        }
+    }
+
+    /// <summary>
+    /// 残影：柱体压成很淡的一层（约两成透明度），主角是峰值——一条亮线，和从峰值一路滑到柱顶的下坠拖尾，
+    /// 峰值上方再叠三条递减残线。每个频段一份自己的峰值状态，不跟峰值帽开关走。
+    /// </summary>
+    private void BuildGhosts()
+    {
+        var width = ResolveBandWidth();
+        for (var index = 0; index < _bandCount; index++)
+        {
+            var left = ResolveBandLeft(index, width);
+            var trail = CreateBlock(_foreground, width, 1);
+            trail.Opacity = 0;
+            var body = CreateBlock(_foreground, width, 1);
+            Canvas.SetLeft(trail, left);
+            Canvas.SetLeft(body, left);
+            _host.Children.Add(trail);
+            _host.Children.Add(body);
+
+            // 峰值线和残线比柱体宽一圈，压在上面更醒目
+            var peak = CreateBlock(_foreground, width + 4, 1.6, 0.8);
+            peak.Opacity = 0;
+            Canvas.SetLeft(peak, left - 2);
+            _host.Children.Add(peak);
+            var glows = new Border[GhostLineCount];
+            for (var line = 0; line < glows.Length; line++)
+            {
+                glows[line] = CreateBlock(_foreground, width + 4, 1);
+                glows[line].Opacity = 0;
+                Canvas.SetLeft(glows[line], left - 2);
+                _host.Children.Add(glows[line]);
+            }
+
+            _ghosts.Add(new GhostVisual(body, trail, peak, glows));
+        }
+    }
+
+    private void ApplyGhost(ReadOnlySpan<float> levels)
+    {
+        if (_ghosts.Count == 0) return;
+
+        var timestamp = Stopwatch.GetTimestamp();
+        var elapsed = _ghostLastTimestamp == 0
+            ? 1.0 / 60
+            : Stopwatch.GetElapsedTime(_ghostLastTimestamp, timestamp).TotalSeconds;
+        _ghostLastTimestamp = timestamp;
+        var dt = Math.Clamp((float)elapsed, 0f, 0.1f);
+
+        var floorY = _height - 3;
+        var usable = Math.Max(0, _height - 7);
+        var lineGap = Math.Max(3, usable * 0.055);
+        var lineHeight = Math.Max(0.8, Math.Min(1.4, ResolveBandWidth() * 0.16));
+        for (var index = 0; index < _ghosts.Count; index++)
+        {
+            var level = ResolveLevel(levels, index);
+            // 新电平冲上去就顶到峰值，否则按 0.7/秒 连续滑落，没有保持段
+            var peak = level >= _ghostPeaks[index]
+                ? level
+                : Math.Max(level, _ghostPeaks[index] - GhostPeakFallPerSecond * dt);
+            _ghostPeaks[index] = peak;
+
+            var top = floorY - Math.Max(1, level * usable);
+            var peakY = floorY - peak * usable;
+            var visual = _ghosts[index];
+            visual.Body.Height = Math.Max(1, floorY - top);
+            Canvas.SetTop(visual.Body, top);
+            // 柱体压到两成上下；拖尾和峰值线要明显比柱体亮，下坠才看得出来
+            visual.Body.Opacity = 0.12 + 0.10 * level;
+
+            // 峰值和柱顶之间就是下坠拖尾：拉得越长说明电平掉得越多
+            var gap = top - peakY;
+            visual.Trail.Opacity = gap > 0.5 ? 0.32 : 0;
+            if (gap > 0.5)
+            {
+                Canvas.SetTop(visual.Trail, peakY);
+                visual.Trail.Height = gap;
+            }
+
+            visual.Peak.Opacity = peak > 0.02 ? 0.95 : 0;
+            if (peak > 0.02) Canvas.SetTop(visual.Peak, Math.Max(0, peakY - 0.8));
+
+            for (var line = 0; line < visual.Glows.Length; line++)
+            {
+                var glowY = peakY - (line + 1) * lineGap;
+                var visible = peak > 0.02 && glowY >= 1;
+                visual.Glows[line].Opacity = visible ? 0.42 / (line + 1) : 0;
+                if (!visible) continue;
+                Canvas.SetTop(visual.Glows[line], glowY);
+                visual.Glows[line].Height = lineHeight;
+            }
+        }
+    }
+
+    /// <summary>把频段并成的控制点数：每五段一个，最少四个、最多十二个。</summary>
+    private static int ResolveLightningControlCount(int bandCount) =>
+        Math.Clamp((int)Math.Round(bandCount / 5.0), 4, 12);
+
+    /// <summary>
+    /// 电弧：把频段并成 4–12 个控制点，峰值落在每格 0.63 处、谷底压到基线的 8%，
+    /// 用平滑三次曲线连起来。控制点先按最响的那点归一、压 1.25 次幂，再乘可用高度。
+    /// </summary>
+    private void BuildLightning()
+    {
+        var controlCount = ResolveLightningControlCount(_bandCount);
+        var segments = new PathSegmentCollection();
+        for (var index = 0; index < controlCount * 2; index++)
+        {
+            var curve = new BezierSegment();
+            _lightningCurves.Add(curve);
+            segments.Add(curve);
+        }
+
+        _lightningFigure = new PathFigure { IsClosed = false, IsFilled = false, Segments = segments };
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(_lightningFigure);
+        _lightning = new Path
+        {
+            Stroke = _foreground,
+            StrokeThickness = 1.8,
+            StrokeLineJoin = PenLineJoin.Round,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            IsHitTestVisible = false,
+            Data = geometry
+        };
+        _host.Children.Add(_lightning);
+        ApplyLightning(_lastLevels);
+    }
+
+    private void ApplyLightning(ReadOnlySpan<float> levels)
+    {
+        if (_lightningFigure is null) return;
+
+        const float valleyRatio = 0.08f;
+        const float peakPosition = 0.63f;
+        var controlCount = ResolveLightningControlCount(_bandCount);
+        var usable = Math.Max(0, _height - 10);
+        var baseY = _height - 3;
+        var totalWidth = _spanWidthDip ?? (_bandCount * SpectrumGeometry.BarPitchDip - SpectrumGeometry.BarGapDip);
+        var step = totalWidth / controlCount;
+
+        // 每个控制点取它盖住那几段的平均，最响的点定归一基准
+        Span<float> control = stackalloc float[controlCount];
+        var loudest = 0f;
+        for (var index = 0; index < controlCount; index++)
+        {
+            var from = index * _bandCount / controlCount;
+            var to = Math.Max(from + 1, (index + 1) * _bandCount / controlCount);
+            var sum = 0f;
+            var count = 0;
+            for (var band = from; band < to && band < _bandCount; band++)
+            {
+                sum += ResolveLevel(levels, band);
+                count++;
+            }
+
+            var value = count > 0 ? sum / count : 0f;
+            control[index] = value;
+            if (value > loudest) loudest = value;
+        }
+
+        Span<float> heights = stackalloc float[controlCount];
+        for (var index = 0; index < controlCount; index++)
+            heights[index] = loudest > 0
+                ? loudest * MathF.Pow(control[index] / loudest, 1.25f) * (float)usable
+                : 0f;
+
+        var x = 0.0;
+        var y = baseY - heights[0] * valleyRatio;
+        _lightningFigure.StartPoint = new Point(x, y);
+        var segment = 0;
+        for (var index = 0; index < controlCount; index++)
+        {
+            // 峰：每格偏右 0.63 处顶到该控制点的高度
+            var nextX = (index + peakPosition) * step;
+            var nextY = baseY - heights[index];
+            SetCurve(_lightningCurves[segment++], x, y, nextX, nextY);
+            x = nextX;
+            y = nextY;
+
+            // 谷：落到下一格起点，贴着基线只留 8% 的谷底高度
+            var nextHeight = index + 1 < controlCount ? heights[index + 1] : heights[index];
+            nextX = (index + 1) * step;
+            nextY = baseY - Math.Min(heights[index], nextHeight) * valleyRatio;
+            SetCurve(_lightningCurves[segment++], x, y, nextX, nextY);
+            x = nextX;
+            y = nextY;
+        }
+    }
+
+    /// <summary>两端切线水平的三次贝塞尔，手柄取横向差值的 0.42。</summary>
+    private static void SetCurve(BezierSegment curve, double fromX, double fromY, double toX, double toY)
+    {
+        var handle = (toX - fromX) * 0.42;
+        curve.Point1 = new Point(fromX + handle, fromY);
+        curve.Point2 = new Point(toX - handle, toY);
+        curve.Point3 = new Point(toX, toY);
+    }
+
+    /// <summary>叠浪：低 / 中 / 高各占一条横带，各取频谱的一段，绕各自中线上下镜像。</summary>
+    private void BuildLayers()
+    {
+        _layerUpper = new SpectrumPoint[_bandCount];
+        _layerLower = new SpectrumPoint[_bandCount];
+        if (_bandCount < 2) return;
+
+        var curvePointCount = (_bandCount - 2) * LayerCurveSubdivisions + 3;
+        for (var layer = 0; layer < LayerRanges.Length; layer++)
+        {
+            var upperPoints = new PointCollection(curvePointCount);
+            var lowerPoints = new PointCollection(curvePointCount);
+            var loopPoints = new PointCollection(curvePointCount * 2);
+            for (var index = 0; index < curvePointCount; index++)
+            {
+                upperPoints.Add(default);
+                lowerPoints.Add(default);
+            }
+
+            for (var index = 0; index < curvePointCount * 2; index++) loopPoints.Add(default);
+
+            // 注意 Points 要直接挂原集合：PolyLineSegment 的构造函数会把点拷一份，之后原地改就画不出来了
+            var upperFigure = new PathFigure
+            {
+                IsClosed = false,
+                IsFilled = false,
+                Segments = new PathSegmentCollection { new PolyLineSegment { Points = upperPoints, IsStroked = true } }
+            };
+            var lowerFigure = new PathFigure
+            {
+                IsClosed = false,
+                IsFilled = false,
+                Segments = new PathSegmentCollection { new PolyLineSegment { Points = lowerPoints, IsStroked = true } }
+            };
+            var strokeGeometry = new PathGeometry();
+            strokeGeometry.Figures.Add(upperFigure);
+            strokeGeometry.Figures.Add(lowerFigure);
+
+            var fillFigure = new PathFigure
+            {
+                IsClosed = true,
+                IsFilled = true,
+                Segments = new PathSegmentCollection { new PolyLineSegment { Points = loopPoints, IsStroked = false } }
+            };
+            var fillGeometry = new PathGeometry();
+            fillGeometry.Figures.Add(fillFigure);
+
+            var fill = new Path
+            {
+                Fill = _foreground,
+                Opacity = LayerAlphas[layer] * 0.24,
+                IsHitTestVisible = false,
+                Data = fillGeometry
+            };
+            var stroke = new Path
+            {
+                Stroke = _foreground,
+                StrokeThickness = 1.6 * (1 - layer * 0.12),
+                StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Opacity = LayerAlphas[layer],
+                IsHitTestVisible = false,
+                Data = strokeGeometry
+            };
+            _host.Children.Add(fill);
+            _host.Children.Add(stroke);
+            _layers.Add(new LayerVisual(fill, stroke, fillFigure, upperFigure, lowerFigure,
+                upperPoints, lowerPoints, loopPoints));
+        }
+
+        ApplyLayers();
+    }
+
+    private void ApplyLayers()
+    {
+        if (_layers.Count == 0) return;
+
+        var step = _spanWidthDip is { } span ? span / _bandCount : SpectrumGeometry.BarPitchDip;
+        for (var layer = 0; layer < _layers.Count; layer++)
+        {
+            var range = LayerRanges[layer];
+            var mid = _height * (layer + 1) / 4;
+            var amplitude = Math.Max(3, _height / 4 - 3);
+            for (var band = 0; band < _bandCount; band++)
+            {
+                var t = _bandCount > 1 ? band / (double)(_bandCount - 1) : 0;
+                var source = (int)Math.Round((range.Low + (range.High - range.Low) * t) * (_bandCount - 1));
+                var level = ResolveLevel(_lastLevels, Math.Clamp(source, 0, _bandCount - 1));
+                var height = Math.Pow(level, 0.72) * amplitude;
+                var x = (band + 0.5) * step;
+                _layerUpper[band] = new SpectrumPoint(x, mid - height);
+                _layerLower[band] = new SpectrumPoint(x, mid + height);
+            }
+
+            var visual = _layers[layer];
+            WriteSmooth(visual.UpperPoints, _layerUpper);
+            WriteSmooth(visual.LowerPoints, _layerLower);
+            visual.UpperFigure.StartPoint = new Point(_layerUpper[0].X, _layerUpper[0].Y);
+            visual.LowerFigure.StartPoint = new Point(_layerLower[0].X, _layerLower[0].Y);
+
+            // 填充环：上半条正向接下半条反向，首尾自然闭合
+            var curvePointCount = visual.UpperPoints.Count;
+            visual.FillFigure.StartPoint = visual.UpperPoints[0];
+            for (var index = 0; index < curvePointCount; index++)
+            {
+                visual.LoopPoints[index] = visual.UpperPoints[index];
+                visual.LoopPoints[curvePointCount + index] = visual.LowerPoints[curvePointCount - 1 - index];
+            }
+        }
+    }
+
+    /// <summary>
+    /// 把采样点写成平滑折线：第一段直线到前两点中点，之后每段以「前一个采样点」为控制点、
+    /// 两端中点为端点的二次曲线，最后一段直线收尾。跟壁纸 traceSmooth 的走法一致，只是把曲线采成折线。
+    /// </summary>
+    private static void WriteSmooth(PointCollection destination, ReadOnlySpan<SpectrumPoint> points)
+    {
+        var count = points.Length;
+        destination[0] = new Point(points[0].X, points[0].Y);
+        var write = 1;
+        for (var index = 1; index < count; index++)
+        {
+            var previous = points[index - 1];
+            var current = points[index];
+            var midX = (previous.X + current.X) / 2;
+            var midY = (previous.Y + current.Y) / 2;
+            if (index == 1)
+            {
+                destination[write++] = new Point(midX, midY);
+                continue;
+            }
+
+            var before = points[index - 2];
+            var startX = (before.X + previous.X) / 2;
+            var startY = (before.Y + previous.Y) / 2;
+            for (var sample = 1; sample <= LayerCurveSubdivisions; sample++)
+            {
+                var t = sample / (double)LayerCurveSubdivisions;
+                var rest = 1 - t;
+                destination[write++] = new Point(
+                    rest * rest * startX + 2 * rest * t * previous.X + t * t * midX,
+                    rest * rest * startY + 2 * rest * t * previous.Y + t * t * midY);
+            }
+        }
+
+        destination[write] = new Point(points[count - 1].X, points[count - 1].Y);
     }
 
     private void BuildCurve()
@@ -804,5 +1549,33 @@ internal sealed class SpectrumVisualSet
         internal TranslateTransform DotTransform { get; } = dotTransform;
         internal Ellipse Peak { get; } = peak;
         internal TranslateTransform PeakTransform { get; } = peakTransform;
+    }
+
+    private sealed class OutlineVisual(Border frame, Border cap)
+    {
+        internal Border Frame { get; } = frame;
+        internal Border Cap { get; } = cap;
+    }
+
+    private sealed class GhostVisual(Border body, Border trail, Border peak, Border[] glows)
+    {
+        internal Border Body { get; } = body;
+        internal Border Trail { get; } = trail;
+        internal Border Peak { get; } = peak;
+        internal Border[] Glows { get; } = glows;
+    }
+
+    private sealed class LayerVisual(
+        Path fill, Path stroke, PathFigure fillFigure, PathFigure upperFigure, PathFigure lowerFigure,
+        PointCollection upperPoints, PointCollection lowerPoints, PointCollection loopPoints)
+    {
+        internal Path Fill { get; } = fill;
+        internal Path Stroke { get; } = stroke;
+        internal PathFigure FillFigure { get; } = fillFigure;
+        internal PathFigure UpperFigure { get; } = upperFigure;
+        internal PathFigure LowerFigure { get; } = lowerFigure;
+        internal PointCollection UpperPoints { get; } = upperPoints;
+        internal PointCollection LowerPoints { get; } = lowerPoints;
+        internal PointCollection LoopPoints { get; } = loopPoints;
     }
 }

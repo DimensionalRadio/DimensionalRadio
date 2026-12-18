@@ -6,6 +6,29 @@ using DimensionalRadio.Core.Storage;
 
 namespace DimensionalRadio.Core.Telemetry;
 
+/// <summary>一次 GPU 过载保护现场的诊断快照；只带统计需要的字段，不带本地路径。</summary>
+public sealed record GpuOverloadReport
+{
+    public required string AppVersion { get; init; }
+    public double ProcessGpuPercent { get; init; }
+    public double SystemGpuPercent { get; init; }
+    public double CpuPercent { get; init; }
+    public double RamPercent { get; init; }
+    public double RamUsedGb { get; init; }
+    public double RamTotalGb { get; init; }
+    public int Occurrences24h { get; init; }
+    public string WallpaperName { get; init; } = string.Empty;
+    public string WallpaperWork { get; init; } = string.Empty;
+    public string VideoResolution { get; init; } = string.Empty;
+    public double VideoFps { get; init; }
+    public string VideoCodec { get; init; } = string.Empty;
+    public string VideoPixelFormat { get; init; } = string.Empty;
+    public string VideoHwdec { get; init; } = string.Empty;
+    public double VideoBitrateMbps { get; init; }
+    public string VideoQuality { get; init; } = string.Empty;
+    public string ShowName { get; init; } = string.Empty;
+}
+
 /// <summary>
 /// 极简匿名使用统计（Umami Cloud /api/send）：
 /// - 使用本地随机生成的统一匿名 ID（payload.id），支持跨天/跨网络准确去重并将启动与崩溃关联；
@@ -98,6 +121,59 @@ public static partial class UmamiTelemetry
         };
 
         SendAsync(payload);
+    }
+
+    /// <summary>
+    /// 上报一次 GPU 过载保护。和 app_error 一样走匿名事件；只在用户开着统计时发。
+    /// 记录触发时正在放什么，便于判断是片源、画质增强还是演出叠层把显卡压满的。
+    /// </summary>
+    public static void TrackGpuOverload(SettingsStore store, GpuOverloadReport report)
+    {
+        if (!store.Current.TelemetryEnabled) return;
+
+        var id = EnsureClientId(store);
+        var payload = new
+        {
+            type = "event",
+            payload = new
+            {
+                website = WebsiteId,
+                hostname = Hostname,
+                url = $"/v/{report.AppVersion}",
+                title = $"DimensionalRadio v{report.AppVersion}",
+                language = CultureInfo.CurrentUICulture.Name,
+                referrer = "",
+                id,
+                name = "gpu_overload",
+                data = new
+                {
+                    version = report.AppVersion,
+                    os = Environment.OSVersion.Version.ToString(),
+                    process_gpu = Math.Round(report.ProcessGpuPercent, 1),
+                    gpu = Math.Round(report.SystemGpuPercent, 1),
+                    cpu = Math.Round(report.CpuPercent, 1),
+                    ram = Math.Round(report.RamPercent, 1),
+                    ram_used_gb = Math.Round(report.RamUsedGb, 1),
+                    ram_total_gb = Math.Round(report.RamTotalGb, 1),
+                    occurrences_24h = report.Occurrences24h,
+                    wallpaper = SanitizeMessage(report.WallpaperName),
+                    wallpaper_work = SanitizeMessage(report.WallpaperWork),
+                    video_resolution = report.VideoResolution,
+                    video_fps = Math.Round(report.VideoFps, 1),
+                    video_codec = report.VideoCodec,
+                    video_pixfmt = report.VideoPixelFormat,
+                    video_hwdec = report.VideoHwdec,
+                    video_bitrate_mbps = Math.Round(report.VideoBitrateMbps, 1),
+                    video_quality = report.VideoQuality,
+                    show = SanitizeMessage(report.ShowName)
+                }
+            }
+        };
+
+        SendAsync(payload);
+        RadioLog.Info(
+            $"[统计] GPU 过载事件：进程 {report.ProcessGpuPercent:0.#}% / 整机 GPU {report.SystemGpuPercent:0.#}% / " +
+            $"CPU {report.CpuPercent:0.#}% / 内存 {report.RamPercent:0.#}%");
     }
 
     private static void SendAsync(object body)

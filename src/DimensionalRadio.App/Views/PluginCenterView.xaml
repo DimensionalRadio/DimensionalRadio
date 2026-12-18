@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:views="clr-namespace:DimensionalRadio.App.Views"
              mc:Ignorable="d">
 
     <UserControl.Resources>
@@ -54,6 +55,97 @@
                     <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
                 </DataTrigger>
             </Style.Triggers>
+        </Style>
+
+        <!-- 插件设置的 Choice 胶囊：点一下选中，选中态由 IsSelected 触发 -->
+        <Style x:Key="PluginChoicePill" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="{StaticResource Fs12}" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="Background" Value="{DynamicResource PanelAltBrush}" />
+            <Setter Property="Margin" Value="0,0,6,6" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Pill" CornerRadius="{StaticResource R12}" Padding="11,5"
+                                Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              TextBlock.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Pill" Property="Opacity" Value="0.86" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Pill" Property="Opacity" Value="0.32" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 插件设置的开关胶囊：标签胶囊（置顶开关区）和上下开关（行内开关）共用；选中强调色底 -->
+        <Style x:Key="PluginFlagPill" TargetType="ToggleButton">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="{StaticResource Fs12}" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="Background" Value="{DynamicResource PanelAltBrush}" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Pill" CornerRadius="{StaticResource R12}" Padding="10,5"
+                                Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              TextBlock.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Pill" Property="Opacity" Value="0.86" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Pill" Property="Opacity" Value="0.32" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 插件设置的图形开关：轨道 + 滑块，开启强调色、关闭灰底，不用文字避免歧义 -->
+        <Style x:Key="PluginToggleSwitch" TargetType="ToggleButton">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Track" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource PanelAltBrush}">
+                            <Ellipse x:Name="Knob" Width="18" Height="18" Fill="{DynamicResource MutedBrush}"
+                                     HorizontalAlignment="Left" Margin="3,0,0,0" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource OnAccentBrush}" />
+                                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right" />
+                                <Setter TargetName="Knob" Property="Margin" Value="0,0,3,0" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Track" Property="Opacity" Value="0.86" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Track" Property="Opacity" Value="0.32" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </UserControl.Resources>
 
@@ -166,23 +258,35 @@
                 </Grid>
             </Border>
 
-            <!-- 非阻塞离线提示条：仓库不可用时照常显示本地已装扩展供改设置 -->
-            <Border Grid.Row="2" Margin="0,10,0,0" CornerRadius="{StaticResource R10}" Padding="14,8"
-                    Background="{DynamicResource PanelBrush}"
-                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                    Visibility="{Binding HasOfflineBanner, Converter={StaticResource BoolToVisibility}}">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding OfflineBannerText}" FontSize="{StaticResource Fs12}"
-                               Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" />
-                    <Button Grid.Column="1" Content="重试" Style="{StaticResource GhostButton}"
-                            Padding="10,4" FontSize="{StaticResource Fs11_5}" Command="{Binding ReloadCommand}" />
-                </Grid>
-            </Border>
+            <!-- 安全策略提示条：低于最低安全版本的扩展已被宿主停用，必须更新 -->
+            <StackPanel Grid.Row="2">
+                <Border Margin="0,10,0,0" CornerRadius="{StaticResource R10}" Padding="14,8"
+                        Background="#1AEF4444"
+                        BorderBrush="#EF4444" BorderThickness="1"
+                        Visibility="{Binding ShowSecurityBanner, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Text="{Binding SecurityBannerText}" FontSize="{StaticResource Fs12}"
+                               FontWeight="SemiBold" Foreground="#F87171" VerticalAlignment="Center"
+                               TextWrapping="Wrap" />
+                </Border>
+
+                <!-- 非阻塞离线提示条：仓库不可用时照常显示本地已装扩展供改设置 -->
+                <Border Margin="0,10,0,0" CornerRadius="{StaticResource R10}" Padding="14,8"
+                        Background="{DynamicResource PanelBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        Visibility="{Binding HasOfflineBanner, Converter={StaticResource BoolToVisibility}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding OfflineBannerText}" FontSize="{StaticResource Fs12}"
+                                   Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="1" Content="重试" Style="{StaticResource GhostButton}"
+                                Padding="10,4" FontSize="{StaticResource Fs11_5}" Command="{Binding ReloadCommand}" />
+                    </Grid>
+                </Border>
+            </StackPanel>
 
             <!-- 主体：3 列紧凑图标卡片墙（不翻长页，点击卡片滑出右侧详情与设置抽屉） -->
             <ScrollViewer Grid.Row="3" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
@@ -233,6 +337,12 @@
                                                             Visibility="{Binding IsRecommended, Converter={StaticResource BoolToVisibility}}">
                                                         <TextBlock Text="推荐" FontSize="{StaticResource Fs9_5}" FontWeight="SemiBold" Foreground="#FBBF24" />
                                                     </Border>
+                                                    <Border Background="#26EF4444" CornerRadius="{StaticResource R5}" Padding="5,1"
+                                                            Margin="6,0,0,0" VerticalAlignment="Center"
+                                                            ToolTip="{Binding MandatoryTooltip}"
+                                                            Visibility="{Binding IsMandatoryUpdate, Converter={StaticResource BoolToVisibility}}">
+                                                        <TextBlock Text="必须更新" FontSize="{StaticResource Fs9_5}" FontWeight="SemiBold" Foreground="#F87171" />
+                                                    </Border>
                                                 </StackPanel>
 
                                                 <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
@@ -250,6 +360,10 @@
                                                                         <Setter Property="Fill" Value="{DynamicResource AccentBrush}" />
                                                                         <Setter Property="Opacity" Value="1" />
                                                                     </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsMandatoryUpdate}" Value="True">
+                                                                        <Setter Property="Fill" Value="#EF4444" />
+                                                                        <Setter Property="Opacity" Value="1" />
+                                                                    </DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </Ellipse.Style>
@@ -263,6 +377,10 @@
                                                                 <Style.Triggers>
                                                                     <DataTrigger Binding="{Binding UpdateAvailable}" Value="True">
                                                                         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsMandatoryUpdate}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#F87171" />
                                                                         <Setter Property="FontWeight" Value="SemiBold" />
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
@@ -304,6 +422,12 @@
                                                             <DataTrigger Binding="{Binding IsPrimaryAction}" Value="True">
                                                                 <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
                                                                 <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                                                                <Setter Property="BorderBrush" Value="Transparent" />
+                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsMandatoryUpdate}" Value="True">
+                                                                <Setter Property="Background" Value="#EF4444" />
+                                                                <Setter Property="Foreground" Value="White" />
                                                                 <Setter Property="BorderBrush" Value="Transparent" />
                                                                 <Setter Property="FontWeight" Value="SemiBold" />
                                                             </DataTrigger>
@@ -633,10 +757,10 @@
                                                             Visibility="{Binding HasLogin, Converter={StaticResource BoolToVisibility}}"
                                                             Command="{Binding DataContext.SettingsHost.BeginQrLoginCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                             CommandParameter="{Binding Login}" />
-                                                    <CheckBox Grid.Column="2" Style="{StaticResource Check}" VerticalAlignment="Center"
-                                                              IsChecked="{Binding EnabledGate.Flag}"
-                                                              IsEnabled="{Binding EnabledGate.IsControlEnabled}"
-                                                              Visibility="{Binding HasEnabledGate, Converter={StaticResource BoolToVisibility}}" />
+                                                    <ToggleButton Grid.Column="2" Style="{StaticResource PluginToggleSwitch}" VerticalAlignment="Center"
+                                                                  IsChecked="{Binding EnabledGate.Flag}"
+                                                                  IsEnabled="{Binding EnabledGate.IsControlEnabled}"
+                                                                  Visibility="{Binding HasEnabledGate, Converter={StaticResource BoolToVisibility}}" />
                                                 </Grid>
 
                                                 <Grid IsEnabled="{Binding IsBodyActive}">
@@ -654,17 +778,39 @@
                                                         <ItemsControl.ItemTemplate>
                                                             <DataTemplate>
                                                                 <StackPanel Margin="0,8,0,0">
-                                                                    <ToggleButton Style="{StaticResource SectionToggle}"
-                                                                                  Content="{Binding Title}" FontWeight="SemiBold"
-                                                                                  IsChecked="{Binding IsExpanded, Mode=TwoWay}"
-                                                                                  Visibility="{Binding HasTitle, Converter={StaticResource BoolToVisibility}}" />
+                                                                    <!-- 分区标签 + 细线：所有分区都直接展开平铺，只做视觉分隔 -->
+                                                                    <StackPanel Margin="0,6,0,2"
+                                                                                Visibility="{Binding HasTitle, Converter={StaticResource BoolToVisibility}}">
+                                                                        <TextBlock Text="{Binding Title}" FontSize="{StaticResource Fs13}" FontWeight="SemiBold"
+                                                                                   Foreground="{DynamicResource TextBrush}" Margin="0,0,0,4" />
+                                                                        <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Opacity="0.6" />
+                                                                    </StackPanel>
 
                                                                     <TextBlock Text="{Binding Hint}" Style="{StaticResource Caption}"
-                                                                               Margin="0,0,0,4" TextWrapping="Wrap"
+                                                                               Margin="0,2,0,4" TextWrapping="Wrap"
                                                                                Visibility="{Binding ShowsHint, Converter={StaticResource BoolToVisibility}}" />
 
+                                                                    <!-- 置顶区全是开关项时横排成一组胶囊，点一下就能开关 -->
                                                                     <ItemsControl ItemsSource="{Binding Settings}"
-                                                                                  Visibility="{Binding ShowsSettings, Converter={StaticResource BoolToVisibility}}">
+                                                                                  Visibility="{Binding ShowsPillRow, Converter={StaticResource BoolToVisibility}}">
+                                                                        <ItemsControl.ItemsPanel>
+                                                                            <ItemsPanelTemplate>
+                                                                                <WrapPanel Orientation="Horizontal" />
+                                                                            </ItemsPanelTemplate>
+                                                                        </ItemsControl.ItemsPanel>
+                                                                        <ItemsControl.ItemTemplate>
+                                                                            <DataTemplate>
+                                                                                <ToggleButton Style="{StaticResource PluginFlagPill}" IsChecked="{Binding Flag}"
+                                                                                              Content="{Binding Label}" ToolTip="{Binding Description}"
+                                                                                              IsEnabled="{Binding IsControlEnabled}"
+                                                                                              Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}"
+                                                                                              Margin="0,0,6,6" />
+                                                                            </DataTemplate>
+                                                                        </ItemsControl.ItemTemplate>
+                                                                    </ItemsControl>
+
+                                                                    <ItemsControl ItemsSource="{Binding Settings}"
+                                                                                  Visibility="{Binding ShowsRowList, Converter={StaticResource BoolToVisibility}}">
                                                                         <ItemsControl.ItemTemplate>
                                                                             <DataTemplate>
                                                                                 <Grid Margin="0,10,0,0" IsEnabled="{Binding IsControlEnabled}"
@@ -686,9 +832,9 @@
                                                                                                    Margin="0,2,0,0" TextWrapping="Wrap"
                                                                                                    Visibility="{Binding ShowsInlineDescription, Converter={StaticResource BoolToVisibility}}" />
                                                                                     </StackPanel>
-                                                                                    <CheckBox Grid.Column="1" Style="{StaticResource Check}"
-                                                                                              IsChecked="{Binding Flag}" VerticalAlignment="Center"
-                                                                                              Visibility="{Binding IsFlag, Converter={StaticResource BoolToVisibility}}" />
+                                                                                    <ToggleButton Grid.Column="1" Style="{StaticResource PluginToggleSwitch}"
+                                                                                                  IsChecked="{Binding Flag}" VerticalAlignment="Center"
+                                                                                                  Visibility="{Binding IsFlag, Converter={StaticResource BoolToVisibility}}" />
 
                                                                                     <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,8,0,0">
                                                                                         <Grid.ColumnDefinitions>
@@ -719,7 +865,39 @@
                                                                                     <ComboBox Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource Dropdown}"
                                                                                               ItemsSource="{Binding Choices}"
                                                                                               SelectedItem="{Binding Choice}" Margin="0,8,0,0"
-                                                                                              Visibility="{Binding IsChoice, Converter={StaticResource BoolToVisibility}}" />
+                                                                                              Visibility="{Binding ShowsChoiceDropdown, Converter={StaticResource BoolToVisibility}}" />
+
+                                                                                    <ItemsControl Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,-6"
+                                                                                                  ItemsSource="{Binding ChoiceOptions}"
+                                                                                                  Visibility="{Binding ShowsChoicePills, Converter={StaticResource BoolToVisibility}}">
+                                                                                        <ItemsControl.ItemsPanel>
+                                                                                            <ItemsPanelTemplate>
+                                                                                                <WrapPanel Orientation="Horizontal" />
+                                                                                            </ItemsPanelTemplate>
+                                                                                        </ItemsControl.ItemsPanel>
+                                                                                        <ItemsControl.ItemTemplate>
+                                                                                            <DataTemplate>
+                                                                                                <Button Command="{Binding SelectCommand}">
+                                                                                                    <Button.Style>
+                                                                                                        <Style TargetType="Button" BasedOn="{StaticResource PluginChoicePill}">
+                                                                                                            <Style.Triggers>
+                                                                                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                                                                    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                                                                                                                    <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                                                                                                                </DataTrigger>
+                                                                                                            </Style.Triggers>
+                                                                                                        </Style>
+                                                                                                    </Button.Style>
+                                                                                                    <StackPanel Orientation="Horizontal">
+                                                                                                        <views:SpectrumStyleGlyph Part="{Binding Glyph}" Width="13" Height="13"
+                                                                                                                                  Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                                                                                  Visibility="{Binding HasGlyph, Converter={StaticResource BoolToVisibility}}" />
+                                                                                                        <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                                                                                                    </StackPanel>
+                                                                                                </Button>
+                                                                                            </DataTemplate>
+                                                                                        </ItemsControl.ItemTemplate>
+                                                                                    </ItemsControl>
 
                                                                                     <Button Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Left"
                                                                                             Margin="0,8,0,0" Padding="4" Style="{StaticResource GhostButton}"

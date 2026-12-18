@@ -193,14 +193,14 @@ internal sealed class SongEmblemEffects : Canvas
 
     private void OnSourceChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is "Title" or "LyricText" or "IsPlaying")
+        if (e.PropertyName is "EffectTitle" or "LyricText" or "IsPlaying")
             Refresh();
     }
 
     private (string Title, string Lyric, bool Playing) ReadState() => DataContext switch
     {
-        ViewModels.ShowViewModel viewModel => (viewModel.Title, viewModel.LyricText, viewModel.IsPlaying),
-        StageSnapshot snapshot => (snapshot.Title, snapshot.LyricText, snapshot.IsPlaying),
+        ViewModels.ShowViewModel viewModel => (viewModel.EffectTitle, viewModel.LyricText, viewModel.IsPlaying),
+        StageSnapshot snapshot => (snapshot.EffectTitle, snapshot.LyricText, snapshot.IsPlaying),
         _ => (string.Empty, string.Empty, false)
     };
 

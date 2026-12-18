@@ -2,13 +2,18 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using DimensionalRadio.Core.Models;
 using DimensionalRadio.Core.Storage;
+using DimensionalRadio.Plugins.Shared;
 using Microsoft.Win32;
 using Path = System.Windows.Shapes.Path;
 
@@ -23,6 +28,22 @@ internal sealed class TaskbarControllerWindow : Window
     private const int GwlExStyle = -20;
     private const int WsExToolWindow = 0x00000080;
     private const int WsExNoActivate = 0x08000000;
+
+    // 窗口比可见壳体多留一圈透明余量：悬停原地放大时封面要向上、向左长出，右侧文字与按钮也要被推开。
+    // 余量按封面尺寸推导，封面尺寸又跟任务栏高度走（SyncTaskbarPlacement 里重算），所以这里留成属性而不是常量。
+    private const double ShellWidth = 304;
+    private const double CoverCornerRadius = 6;
+    private const double CoverSlightScale = 1.1;
+    private const double CoverZoomFactor = 2.0;
+    private double _coverSize = 32;
+    private double CoverZoomPush => _coverSize * (CoverZoomFactor - 1) / 2;
+    private double CoverZoomLeftMargin => CoverZoomPush - 6;
+    private double CoverZoomTopMargin => _coverSize;
+    private double CoverZoomRightMargin => CoverZoomPush;
+    private const double CoverPreviewHeight = 120;
+    private const double CoverPreviewMinAspect = 0.6;
+    private const double CoverPreviewMaxAspect = 1.8;
+    private const double CoverPreviewGap = 10;
 
     private static readonly IntPtr HwndTopMost = new(-1);
     private const uint SwpNoSize = 0x0001;
@@ -104,6 +125,7 @@ internal sealed class TaskbarControllerWindow : Window
 
     private readonly LyricsBoard _lyricsBoard;
     private readonly Action _onOpenNowPlaying;
+    private readonly Action _onOpenPlayer;
     private readonly Action _onPrevious;
     private readonly Action _onPlayPause;
     private readonly Action _onNext;
@@ -113,14 +135,36 @@ internal sealed class TaskbarControllerWindow : Window
 
     private readonly Border _shell;
     private readonly Border _coverBox;
-    private readonly Image _coverImage;
+    private readonly ImageBrush _coverBrush = new() { Stretch = Stretch.UniformToFill };
     private readonly Path _coverFallbackIcon;
+    private readonly Border _coverPauseScrim;
+    private readonly Path _coverPausedIcon;
+    private readonly Border _coverHoverOverlay;
+    private readonly SolidColorBrush _coverHoverSurfaceBrush = new(Color.FromArgb(0x13, 0xFF, 0xFF, 0xFF));
+    private readonly SolidColorBrush _coverHoverBorderBrush = new(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
+    private Brush _coverBoxTintBrush = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+    private readonly CoverProgress _coverProgress;
+    private readonly SolidColorBrush _coverPauseScrimBrush = new(Color.FromArgb(0, 255, 255, 255));
+    // 缩放锚点固定在封面底边中点；轻微放大时再补一点向下的平移，视觉上就变成绕中心放大。
+    private readonly ScaleTransform _coverScale = new(1, 1, 16, 32);
+    private readonly TranslateTransform _coverLift = new();
+    private readonly TranslateTransform _pushText = new();
+    private readonly TranslateTransform _pushControls = new();
+    private readonly Popup _previewPopup;
+    private readonly Border _previewCard;
+    private readonly ImageBrush _previewBrush = new() { Stretch = Stretch.Uniform };
+    private readonly SolidColorBrush _previewBorderBrush = new(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+    private readonly ScaleTransform _previewScale = new(0.75, 0.75);
+    private BitmapImage? _previewBitmap;
+    private string _previewBitmapSig = string.Empty;
+    private byte[]? _artworkBytes;
     private readonly StackPanel _textStack;
     private readonly Canvas _primaryClip;
     private readonly TranslateTransform _marqueeTransform = new();
     private readonly TextBlock _primaryText;
     private readonly TextBlock _secondaryText;
     private readonly DispatcherTimer _marqueeTimer;
+    private readonly DispatcherTimer _progressTimer;
     private double _marqueeOverflow;
     private double _marqueeElapsed;
     private double _marqueeHeadPause = 0.7;
@@ -135,6 +179,7 @@ internal sealed class TaskbarControllerWindow : Window
     private DispatcherTimer? _subMenuCloseTimer;
 
     private bool? _isLightTaskbar;
+    private bool? _usesLightText;
     private Brush _hoverBg = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
     private Brush _hoverBorder = new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
     private Brush _btnHoverBg = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
@@ -142,6 +187,18 @@ internal sealed class TaskbarControllerWindow : Window
     private string _coverSig = string.Empty;
     private bool _hasSession;
     private bool _isPlaying;
+    private bool _hasArtwork;
+    private TaskbarCoverHoverMode _coverHoverMode = TaskbarCoverHoverMode.Slight;
+    private TrackToastClickAction _coverClickAction = TrackToastClickAction.OpenNowPlaying;
+    private TaskbarCoverHoverMode _lastAppliedHoverMode = TaskbarCoverHoverMode.Slight;
+    private bool _lastAppliedHasArtwork;
+    private bool _coverHovered;
+    private bool _coverZoomed;
+    private TaskbarCoverProgressStyle _coverProgressStyle = TaskbarCoverProgressStyle.Line;
+    private double _positionSeconds;
+    private double _durationSeconds;
+    private DateTimeOffset _timelineUpdatedAt;
+    private double _contentHeight = 38;
     private string _title = string.Empty;
     private string _artist = string.Empty;
     private string _lyricText = string.Empty;
@@ -168,6 +225,7 @@ internal sealed class TaskbarControllerWindow : Window
     public TaskbarControllerWindow(
         LyricsBoard lyricsBoard,
         Action onOpenNowPlaying,
+        Action onOpenPlayer,
         Action onPrevious,
         Action onPlayPause,
         Action onNext,
@@ -177,6 +235,7 @@ internal sealed class TaskbarControllerWindow : Window
     {
         _lyricsBoard = lyricsBoard;
         _onOpenNowPlaying = onOpenNowPlaying;
+        _onOpenPlayer = onOpenPlayer;
         _onPrevious = onPrevious;
         _onPlayPause = onPlayPause;
         _onNext = onNext;
@@ -191,15 +250,11 @@ internal sealed class TaskbarControllerWindow : Window
         ShowInTaskbar = false;
         ShowActivated = false;
         ResizeMode = ResizeMode.NoResize;
-        Width = 304;
-        Height = 38;
+        Width = ShellWidth + CoverZoomLeftMargin + CoverZoomRightMargin;
+        Height = 38 + CoverZoomTopMargin;
 
-        _coverImage = new Image
-        {
-            Stretch = Stretch.UniformToFill,
-            Visibility = Visibility.Collapsed
-        };
-        RenderOptions.SetBitmapScalingMode(_coverImage, BitmapScalingMode.HighQuality);
+        RenderOptions.SetBitmapScalingMode(_coverBrush, BitmapScalingMode.HighQuality);
+        RenderOptions.SetBitmapScalingMode(_previewBrush, BitmapScalingMode.HighQuality);
 
         _coverFallbackIcon = new Path
         {
@@ -214,21 +269,110 @@ internal sealed class TaskbarControllerWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
 
+        _coverPauseScrim = new Border
+        {
+            CornerRadius = new CornerRadius(CoverCornerRadius),
+            Background = _coverPauseScrimBrush,
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false
+        };
+        _coverPausedIcon = new Path
+        {
+            Data = PlayGeom,
+            Stretch = Stretch.Uniform,
+            Width = 12,
+            Height = 12,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false
+        };
+        _coverPausedIcon.SetResourceReference(Shape.FillProperty, "AccentBrush");
+
+        // 悬停高光贴着封面同一条圆角走：顶部一线提亮，表面轻洗一层，按任务栏明暗取色。
+        _coverHoverOverlay = new Border
+        {
+            CornerRadius = new CornerRadius(CoverCornerRadius),
+            BorderThickness = new Thickness(0, 1.25, 0, 0),
+            Background = _coverHoverSurfaceBrush,
+            BorderBrush = _coverHoverBorderBrush,
+            Opacity = 0,
+            IsHitTestVisible = false
+        };
+
+        _coverProgress = new CoverProgress
+        {
+            CornerRadius = CoverCornerRadius,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed
+        };
+        _coverProgress.SetResourceReference(CoverProgress.StrokeProperty, "AccentBrush");
+
         var coverGrid = new Grid();
         coverGrid.Children.Add(_coverFallbackIcon);
-        coverGrid.Children.Add(_coverImage);
+        coverGrid.Children.Add(_coverPauseScrim);
+        coverGrid.Children.Add(_coverPausedIcon);
+        coverGrid.Children.Add(_coverHoverOverlay);
+        coverGrid.Children.Add(_coverProgress);
 
+        // 封面用 Border 背景承载 ImageBrush 才真正裁得出圆角；TransformGroup 同时包住背景和叠加层。
+        var coverTransform = new TransformGroup();
+        coverTransform.Children.Add(_coverScale);
+        coverTransform.Children.Add(_coverLift);
         _coverBox = new Border
         {
-            Width = 28,
-            Height = 28,
-            CornerRadius = new CornerRadius(6),
-            ClipToBounds = true,
+            Width = _coverSize,
+            Height = _coverSize,
+            CornerRadius = new CornerRadius(CoverCornerRadius),
             Margin = new Thickness(0, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center,
+            Background = _coverBoxTintBrush,
             Cursor = Cursors.Hand,
             ToolTip = "打开正在播放",
+            RenderTransform = coverTransform,
             Child = coverGrid
+        };
+        _coverBox.MouseEnter += (_, _) => SetCoverHovered(true);
+        _coverBox.MouseLeave += (_, _) => SetCoverHovered(false);
+
+        // 大图预览：独立的透明弹层，不接收鼠标，锚在封面正上方居中。底色压黑，宽高比极端时图片两侧留黑边。
+        var previewImage = new Border
+        {
+            CornerRadius = new CornerRadius(9),
+            Background = _previewBrush,
+            IsHitTestVisible = false
+        };
+        _previewCard = new Border
+        {
+            Height = CoverPreviewHeight,
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x0D, 0x12)),
+            BorderBrush = _previewBorderBrush,
+            BorderThickness = new Thickness(1),
+            RenderTransformOrigin = new Point(0.5, 1),
+            RenderTransform = _previewScale,
+            IsHitTestVisible = false,
+            Child = previewImage
+        };
+        if (CanUseDecorativeEffects)
+        {
+            _previewCard.Effect = new DropShadowEffect
+            {
+                Color = Colors.Black,
+                BlurRadius = 16,
+                ShadowDepth = 3,
+                Opacity = 0.4,
+                RenderingBias = RenderingBias.Performance
+            };
+        }
+        _previewPopup = new Popup
+        {
+            AllowsTransparency = true,
+            IsHitTestVisible = false,
+            Placement = PlacementMode.Relative,
+            PlacementTarget = _coverBox,
+            StaysOpen = true,
+            Child = _previewCard
         };
 
         _primaryText = new TextBlock
@@ -261,7 +405,8 @@ internal sealed class TaskbarControllerWindow : Window
         {
             VerticalAlignment = VerticalAlignment.Center,
             Background = new SolidColorBrush(Color.FromArgb(0x01, 0x00, 0x00, 0x00)),
-            Cursor = Cursors.SizeWE
+            Cursor = Cursors.SizeWE,
+            RenderTransform = _pushText
         };
         _textStack.Children.Add(_primaryClip);
         _textStack.Children.Add(_secondaryText);
@@ -272,6 +417,12 @@ internal sealed class TaskbarControllerWindow : Window
         };
         _marqueeTimer.Tick += (_, _) => TickMarquee();
 
+        _progressTimer = new DispatcherTimer(DispatcherPriority.Render)
+        {
+            Interval = TimeSpan.FromMilliseconds(33)
+        };
+        _progressTimer.Tick += (_, _) => UpdateCoverProgress();
+
         var prevBtn = CreateIconButton(PrevGeom, "上一首", _onPrevious, out _prevIcon, isStroke: true);
         var playBtn = CreateIconButton(PlayGeom, "播放 / 暂停", _onPlayPause, out _playPauseIcon, isStroke: false);
         var nextBtn = CreateIconButton(NextGeom, "下一首", _onNext, out _nextIcon, isStroke: true);
@@ -281,7 +432,8 @@ internal sealed class TaskbarControllerWindow : Window
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(6, 0, 0, 0)
+            Margin = new Thickness(6, 0, 0, 0),
+            RenderTransform = _pushControls
         };
         controlsPanel.Children.Add(prevBtn);
         controlsPanel.Children.Add(playBtn);
@@ -304,6 +456,7 @@ internal sealed class TaskbarControllerWindow : Window
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(6, 3, 4, 3),
+            Margin = new Thickness(CoverZoomLeftMargin, CoverZoomTopMargin, CoverZoomRightMargin, 0),
             Background = new SolidColorBrush(Color.FromArgb(0x01, 0x00, 0x00, 0x00)),
             BorderBrush = Brushes.Transparent,
             Child = rootGrid
@@ -335,9 +488,18 @@ internal sealed class TaskbarControllerWindow : Window
 
         ApplyTaskbarTheme(force: true);
         RefreshTaskbarLayoutFlags();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) return;
+            _coverHovered = false;
+            ApplyCoverHoverState(immediate: true);
+        };
         _lyricsBoard.Updated += OnLyricUpdated;
         UpdateTexts();
     }
+
+    private static bool CanUseDecorativeEffects =>
+        !SystemParameters.HighContrast && (RenderCapability.Tier >> 16) > 0;
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -352,33 +514,42 @@ internal sealed class TaskbarControllerWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _marqueeTimer.Stop();
+        _progressTimer.Stop();
+        _previewPopup.IsOpen = false;
         CloseContextMenu();
         _lyricsBoard.Updated -= OnLyricUpdated;
         base.OnClosed(e);
     }
 
     public void UpdatePlayback(
-        bool hasSession,
-        bool isPlaying,
-        string title,
-        string artist,
-        byte[]? artwork,
+        PlaybackSnapshot playback,
         bool showLyrics,
+        TaskbarCoverProgressStyle coverProgress,
+        TaskbarCoverHoverMode coverHover,
+        TrackToastClickAction coverClickAction,
         TaskbarControllerPosition position,
         double offsetX,
         bool locked)
     {
+        var title = playback.Title;
+        var artist = playback.Artist;
         var trackChanged = !string.Equals(_title, title, StringComparison.Ordinal) ||
                            !string.Equals(_artist, artist, StringComparison.Ordinal);
 
-        _hasSession = hasSession;
-        _isPlaying = isPlaying;
+        _hasSession = playback.HasSession;
+        _isPlaying = playback.IsPlaying;
         _title = title;
         _artist = artist;
+        _positionSeconds = playback.PositionSeconds;
+        _durationSeconds = playback.DurationSeconds;
+        _timelineUpdatedAt = playback.TimelineUpdatedAt;
         _showLyrics = showLyrics;
         _position = position;
         _offsetX = offsetX;
         _locked = locked;
+        _coverHoverMode = coverHover;
+        _coverClickAction = coverClickAction;
+        _coverBox.ToolTip = coverClickAction == TrackToastClickAction.OpenPlayer ? "打开播放器" : "打开正在播放";
         if (trackChanged)
         {
             _lyricText = string.Empty;
@@ -386,33 +557,244 @@ internal sealed class TaskbarControllerWindow : Window
             _lyricElapsed = 0;
         }
 
-        _playPauseIcon.Data = isPlaying ? PauseGeom : PlayGeom;
+        _playPauseIcon.Data = playback.IsPlaying ? PauseGeom : PlayGeom;
         _textStack.Cursor = locked ? Cursors.Arrow : Cursors.SizeWE;
 
-        UpdateCover(artwork);
+        UpdateCover(playback.Artwork);
+        UpdateCoverProgressStyle(coverProgress);
+        ApplyCoverPauseState();
+        if (_lastAppliedHoverMode != _coverHoverMode || _lastAppliedHasArtwork != _hasArtwork)
+            ApplyCoverHoverState();
+        else if (_previewPopup.IsOpen)
+            RefreshCoverPreviewContent();
         UpdateTexts();
+        UpdateCoverProgress();
+    }
+
+    private void UpdateCoverProgressStyle(TaskbarCoverProgressStyle style)
+    {
+        if (_coverProgressStyle == style) return;
+        _coverProgressStyle = style;
+        _coverProgress.ProgressStyle = style;
+    }
+
+    /// <summary>暂停时按任务栏底色给封面蒙一层，露出播放图标。</summary>
+    private void ApplyCoverPauseState()
+    {
+        var paused = _hasSession && !_isPlaying && _hasArtwork;
+        _coverPauseScrimBrush.Opacity = paused ? 0.6 : 0;
+        _coverPausedIcon.Visibility = paused ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateCoverProgress()
+    {
+        var hasDuration = _hasSession && _durationSeconds > 0;
+        var progress = 0.0;
+        if (hasDuration)
+        {
+            var position = _positionSeconds;
+            if (_isPlaying && _timelineUpdatedAt != default)
+                position += Math.Max(0, (DateTimeOffset.Now - _timelineUpdatedAt).TotalSeconds);
+            progress = Math.Clamp(position / _durationSeconds, 0, 1);
+        }
+        _coverProgress.Progress = progress;
+        _coverProgress.AnimateWave = _isPlaying;
+        _coverProgress.Visibility = hasDuration && _coverProgressStyle != TaskbarCoverProgressStyle.Off
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        var ticking = IsVisible && hasDuration && _isPlaying;
+        if (ticking && !_progressTimer.IsEnabled) _progressTimer.Start();
+        else if (!ticking && _progressTimer.IsEnabled) _progressTimer.Stop();
+    }
+
+    private void SetCoverHovered(bool hovered)
+    {
+        if (hovered == _coverHovered || (hovered && _isDragging)) return;
+        _coverHovered = hovered;
+        ApplyCoverHoverState();
+    }
+
+    /// <summary>按当前悬停方式和是否有封面，统一推进悬停高光、缩放推挤与大图预览。</summary>
+    private void ApplyCoverHoverState(bool immediate = false)
+    {
+        _lastAppliedHoverMode = _coverHoverMode;
+        _lastAppliedHasArtwork = _hasArtwork;
+
+        var hover = _coverHovered && !_isDragging;
+        AnimateCoverHighlight(hover, immediate);
+
+        var mode = hover && _hasArtwork ? _coverHoverMode : TaskbarCoverHoverMode.None;
+        if (mode == TaskbarCoverHoverMode.Preview) ShowCoverPreview(immediate);
+        else HideCoverPreview();
+
+        var zoomActive = mode == TaskbarCoverHoverMode.Zoom;
+        var targetScale = mode switch
+        {
+            TaskbarCoverHoverMode.Slight => CoverSlightScale,
+            TaskbarCoverHoverMode.Zoom => CoverZoomFactor,
+            _ => 1.0
+        };
+        var targetPush = zoomActive ? CoverZoomPush : 0.0;
+        // 缩放锚点一直在封面底边中点：原地放大只向上长；轻微放大补回半格高度，视觉上绕中心放大。
+        var targetLift = mode == TaskbarCoverHoverMode.Slight ? _coverSize / 2 * (CoverSlightScale - 1) : 0.0;
+
+        var wasZoom = _coverZoomed;
+        _coverZoomed = zoomActive;
+        if (immediate || !SystemParameters.ClientAreaAnimation)
+        {
+            SnapCoverTransform(targetScale, targetPush, targetLift);
+            return;
+        }
+
+        if (zoomActive || wasZoom)
+        {
+            // 原地放大：二次缓出向上生长，收回换正弦缓入缓出，收和放都不生硬。
+            AnimateCoverTransform(targetScale, targetPush, targetLift, 220,
+                zoomActive
+                    ? new PowerEase { Power = 2, EasingMode = EasingMode.EaseOut }
+                    : new SineEase { EasingMode = EasingMode.EaseInOut });
+        }
+        else
+        {
+            AnimateCoverTransform(targetScale, targetPush, targetLift, 180,
+                hover
+                    ? new CubicEase { EasingMode = EasingMode.EaseOut }
+                    : new SineEase { EasingMode = EasingMode.EaseInOut });
+        }
+    }
+
+    private void AnimateCoverHighlight(bool show, bool immediate)
+    {
+        var target = show ? 1.0 : 0.0;
+        if (immediate || !SystemParameters.ClientAreaAnimation)
+        {
+            _coverHoverOverlay.BeginAnimation(OpacityProperty, null);
+            _coverHoverOverlay.Opacity = target;
+            return;
+        }
+        IEasingFunction easing = show
+            ? new CubicEase { EasingMode = EasingMode.EaseOut }
+            : new SineEase { EasingMode = EasingMode.EaseInOut };
+        _coverHoverOverlay.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(target, TimeSpan.FromMilliseconds(180)) { EasingFunction = easing });
+    }
+
+    private void AnimateCoverTransform(double scale, double push, double lift, int milliseconds, IEasingFunction easing)
+    {
+        var duration = TimeSpan.FromMilliseconds(milliseconds);
+        _coverScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(scale, duration) { EasingFunction = easing });
+        _coverScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(scale, duration) { EasingFunction = easing });
+        _coverLift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(lift, duration) { EasingFunction = easing });
+        _pushText.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(push, duration) { EasingFunction = easing });
+        _pushControls.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(push, duration) { EasingFunction = easing });
+    }
+
+    private void SnapCoverTransform(double scale, double push, double lift)
+    {
+        _coverScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        _coverScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        _coverLift.BeginAnimation(TranslateTransform.YProperty, null);
+        _pushText.BeginAnimation(TranslateTransform.XProperty, null);
+        _pushControls.BeginAnimation(TranslateTransform.XProperty, null);
+        _coverScale.ScaleX = scale;
+        _coverScale.ScaleY = scale;
+        _coverLift.Y = lift;
+        _pushText.X = push;
+        _pushControls.X = push;
+    }
+
+    /// <summary>在封面上方弹出独立预览卡片；内容没准备好就不弹。</summary>
+    private void ShowCoverPreview(bool immediate)
+    {
+        if (!RefreshCoverPreviewContent()) return;
+        if (_previewPopup.IsOpen) return;
+
+        _previewPopup.IsOpen = true;
+        if (immediate || !SystemParameters.ClientAreaAnimation)
+        {
+            _previewScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _previewScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _previewScale.ScaleX = 1;
+            _previewScale.ScaleY = 1;
+            return;
+        }
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var duration = TimeSpan.FromMilliseconds(180);
+        _previewScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.75, 1, duration) { EasingFunction = ease });
+        _previewScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.75, 1, duration) { EasingFunction = ease });
+    }
+
+    private void HideCoverPreview()
+    {
+        if (_previewPopup.IsOpen) _previewPopup.IsOpen = false;
+    }
+
+    /// <summary>刷预览图、按封面比例算宽度、把弹层居中托到封面上方。没有可用封面时返回 false。</summary>
+    private bool RefreshCoverPreviewContent()
+    {
+        if (_artworkBytes is not { Length: > 0 }) return false;
+        if (_previewBitmap is null || !string.Equals(_previewBitmapSig, _coverSig, StringComparison.Ordinal))
+        {
+            try
+            {
+                using var ms = new MemoryStream(_artworkBytes, writable: false);
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 360;
+                bmp.StreamSource = ms;
+                bmp.EndInit();
+                bmp.Freeze();
+                _previewBitmap = bmp;
+                _previewBitmapSig = _coverSig;
+            }
+            catch
+            {
+                _previewBitmap = null;
+                _previewBitmapSig = string.Empty;
+                return false;
+            }
+        }
+
+        _previewBrush.ImageSource = _previewBitmap;
+        var aspect = _previewBitmap.PixelHeight > 0
+            ? (double)_previewBitmap.PixelWidth / _previewBitmap.PixelHeight
+            : 1.0;
+        var width = Math.Round(CoverPreviewHeight * Math.Clamp(aspect, CoverPreviewMinAspect, CoverPreviewMaxAspect));
+        _previewCard.Width = width;
+        _previewPopup.HorizontalOffset = Math.Round((_coverSize - width) / 2);
+        _previewPopup.VerticalOffset = -(CoverPreviewHeight + CoverPreviewGap);
+        return true;
+    }
+
+    private void StopPlaybackTimers()
+    {
+        _marqueeTimer.Stop();
+        _progressTimer.Stop();
+    }
+
+    private void HideController()
+    {
+        StopPlaybackTimers();
+        _coverHovered = false;
+        ApplyCoverHoverState(immediate: true);
+        Hide();
     }
 
     public void SyncTaskbarPlacement(bool fullscreenBlocked)
     {
         if (fullscreenBlocked)
         {
-            if (IsVisible)
-            {
-                _marqueeTimer.Stop();
-                Hide();
-            }
+            if (IsVisible) HideController();
             return;
         }
 
         var trayHwnd = FindWindow("Shell_TrayWnd", null);
         if (trayHwnd == IntPtr.Zero || !GetWindowRect(trayHwnd, out var trayRect))
         {
-            if (IsVisible)
-            {
-                _marqueeTimer.Stop();
-                Hide();
-            }
+            if (IsVisible) HideController();
             return;
         }
 
@@ -429,22 +811,25 @@ internal sealed class TaskbarControllerWindow : Window
         // 非底部任务栏、高度异常或任务栏自动隐藏滑出屏幕底部时隐藏控制器
         if (trayWidth <= trayHeight || trayHeight < 20 || trayTop >= SystemParameters.PrimaryScreenHeight - 4)
         {
-            if (IsVisible)
-            {
-                _marqueeTimer.Stop();
-                Hide();
-            }
+            if (IsVisible) HideController();
             return;
         }
 
-        if ((DateTime.UtcNow - _lastThemeCheckUtc).TotalSeconds >= 2.5)
+        _contentHeight = Math.Clamp(trayHeight - 8, 30, 42);
+
+        // 封面跟着任务栏高度走：比可见壳体矮 4DIP，夹在 28–36。变了才动窗口宽度和缩放锚点。
+        var coverSize = Math.Clamp(_contentHeight - 4, 28, 36);
+        if (!coverSize.Equals(_coverSize))
         {
-            _lastThemeCheckUtc = DateTime.UtcNow;
-            ApplyTaskbarTheme(force: false);
-            RefreshTaskbarLayoutFlags();
+            _coverSize = coverSize;
+            _coverBox.Width = coverSize;
+            _coverBox.Height = coverSize;
+            _coverScale.CenterX = coverSize / 2;
+            _coverScale.CenterY = coverSize;
+            Width = ShellWidth + CoverZoomLeftMargin + CoverZoomRightMargin;
         }
 
-        Height = Math.Clamp(trayHeight - 8, 30, 42);
+        Height = _contentHeight + CoverZoomTopMargin;
 
         var notifyHwnd = FindWindowEx(trayHwnd, IntPtr.Zero, "TrayNotifyWnd", null);
         var notifyLeft = trayRight - 220;
@@ -452,32 +837,42 @@ internal sealed class TaskbarControllerWindow : Window
             notifyLeft = notifyRect.Left * scale;
 
         var leftSafeStart = trayLeft + (_taskbarCentered && _widgetsEnabled ? 168 : 12);
-        var rightSafeLeft = notifyLeft - Width - 8;
+        var rightSafeLeft = notifyLeft - ShellWidth - 8;
 
-        _baseLeft = _position switch
+        var visualBaseLeft = _position switch
         {
             TaskbarControllerPosition.Right => rightSafeLeft,
             TaskbarControllerPosition.Left => leftSafeStart,
             _ => ResolveAutoBaseLeft(trayRight, notifyLeft, leftSafeStart, rightSafeLeft)
         };
-
-        _minLeft = trayLeft + 4;
-        _maxLeft = Math.Max(_minLeft, Math.Min(trayRight - Width - 4, notifyLeft - Width - 6));
+        _baseLeft = visualBaseLeft - CoverZoomLeftMargin;
+        _minLeft = trayLeft;
+        _maxLeft = Math.Max(_minLeft,
+            Math.Min(trayRight - ShellWidth - 4, notifyLeft - ShellWidth - 6) - CoverZoomLeftMargin);
 
         if (!_isDragging)
             Left = Math.Clamp(_baseLeft + _offsetX, _minLeft, _maxLeft);
 
-        Top = trayTop + (trayHeight - Height) / 2;
+        Top = trayTop + (trayHeight - _contentHeight) / 2 - CoverZoomTopMargin;
 
         if (!IsVisible)
         {
             Show();
             ResetMarquee();
+            UpdateCoverProgress();
         }
 
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero)
             SetWindowPos(hwnd, HwndTopMost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+
+        // 等窗口真正贴到任务栏上再取色，第一次显示也能按实际背景决定深浅字色。
+        if ((DateTime.UtcNow - _lastThemeCheckUtc).TotalSeconds >= 2.5)
+        {
+            _lastThemeCheckUtc = DateTime.UtcNow;
+            ApplyTaskbarTheme(force: false);
+            RefreshTaskbarLayoutFlags();
+        }
     }
 
     private void OnLyricUpdated(LyricFrame frame)
@@ -633,53 +1028,67 @@ internal sealed class TaskbarControllerWindow : Window
             : string.Empty;
         if (string.Equals(sig, _coverSig, StringComparison.Ordinal)) return;
         _coverSig = sig;
+        _artworkBytes = artwork is { Length: > 0 } ? artwork : null;
+        _previewBitmap = null;
+        _previewBitmapSig = string.Empty;
 
-        if (artwork is not { Length: > 0 })
+        if (_artworkBytes is null)
         {
-            _coverImage.Source = null;
-            _coverImage.Visibility = Visibility.Collapsed;
-            _coverFallbackIcon.Visibility = Visibility.Visible;
+            ClearCover();
             return;
         }
 
         try
         {
-            using var ms = new MemoryStream(artwork, writable: false);
+            using var ms = new MemoryStream(_artworkBytes, writable: false);
             var bmp = new BitmapImage();
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.DecodePixelWidth = 64;
+            bmp.DecodePixelWidth = 128;
             bmp.StreamSource = ms;
             bmp.EndInit();
             bmp.Freeze();
 
-            _coverImage.Source = bmp;
-            _coverImage.Visibility = Visibility.Visible;
+            _hasArtwork = true;
+            _coverBrush.ImageSource = bmp;
+            _coverBox.Background = _coverBrush;
             _coverFallbackIcon.Visibility = Visibility.Collapsed;
         }
         catch
         {
-            _coverImage.Source = null;
-            _coverImage.Visibility = Visibility.Collapsed;
-            _coverFallbackIcon.Visibility = Visibility.Visible;
+            ClearCover();
         }
+    }
+
+    private void ClearCover()
+    {
+        _hasArtwork = false;
+        _coverBrush.ImageSource = null;
+        _coverBox.Background = _coverBoxTintBrush;
+        _coverFallbackIcon.Visibility = Visibility.Visible;
     }
 
     private void ApplyTaskbarTheme(bool force)
     {
-        var light = ReadSystemUsesLightTheme();
-        if (!force && _isLightTaskbar == light) return;
-        _isLightTaskbar = light;
+        // 任务栏可能是强调色、亚克力或半透明壁纸，不能只看系统深浅色开关，直接取任务栏两侧的实际像素。
+        var usesLightText = ResolveTaskbarUsesLightText();
+        if (!force && _usesLightText == usesLightText) return;
+        _usesLightText = usesLightText;
+        _isLightTaskbar = !usesLightText;
 
-        if (light)
+        if (!usesLightText)
         {
             _primaryText.Foreground = FreezeBrush(Color.FromRgb(0x1A, 0x1D, 0x24));
             _secondaryText.Foreground = FreezeBrush(Color.FromRgb(0x5A, 0x62, 0x70));
-            _coverBox.Background = FreezeBrush(Color.FromArgb(0x16, 0x00, 0x00, 0x00));
+            _coverBoxTintBrush = FreezeBrush(Color.FromArgb(0x16, 0x00, 0x00, 0x00));
             _coverFallbackIcon.Stroke = FreezeBrush(Color.FromRgb(0x3B, 0x42, 0x52));
             _hoverBg = FreezeBrush(Color.FromArgb(0x18, 0x00, 0x00, 0x00));
             _hoverBorder = FreezeBrush(Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
             _btnHoverBg = FreezeBrush(Color.FromArgb(0x1C, 0x00, 0x00, 0x00));
+            _coverHoverSurfaceBrush.Color = Color.FromArgb(0x13, 0x00, 0x00, 0x00);
+            _coverHoverBorderBrush.Color = Color.FromArgb(0x1A, 0x00, 0x00, 0x00);
+            _previewBorderBrush.Color = Color.FromArgb(0x1A, 0x00, 0x00, 0x00);
+            _coverPauseScrimBrush.Color = Colors.White;
 
             var iconBrush = FreezeBrush(Color.FromRgb(0x1F, 0x24, 0x30));
             _prevIcon.Stroke = iconBrush;
@@ -690,11 +1099,15 @@ internal sealed class TaskbarControllerWindow : Window
         {
             _primaryText.Foreground = FreezeBrush(Color.FromRgb(0xF5, 0xF7, 0xFA));
             _secondaryText.Foreground = FreezeBrush(Color.FromRgb(0xA8, 0xB2, 0xC4));
-            _coverBox.Background = FreezeBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+            _coverBoxTintBrush = FreezeBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
             _coverFallbackIcon.Stroke = FreezeBrush(Color.FromRgb(0xD8, 0xDF, 0xEA));
             _hoverBg = FreezeBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
             _hoverBorder = FreezeBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
             _btnHoverBg = FreezeBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+            _coverHoverSurfaceBrush.Color = Color.FromArgb(0x13, 0xFF, 0xFF, 0xFF);
+            _coverHoverBorderBrush.Color = Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF);
+            _previewBorderBrush.Color = Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF);
+            _coverPauseScrimBrush.Color = Color.FromRgb(0x1A, 0x1D, 0x24);
 
             var iconBrush = FreezeBrush(Color.FromRgb(0xF5, 0xF7, 0xFA));
             _prevIcon.Stroke = iconBrush;
@@ -702,8 +1115,47 @@ internal sealed class TaskbarControllerWindow : Window
             _playPauseIcon.Fill = iconBrush;
         }
 
+        // 有封面时封面盒背景是图片笔刷，没封面才用底色；这里只补上没封面时的底色切换。
+        if (!_hasArtwork) _coverBox.Background = _coverBoxTintBrush;
+
         foreach (var btn in _controlButtons)
             btn.Tag = _btnHoverBg;
+    }
+
+    /// <summary>
+    /// 取控制器左右两侧的任务栏背景，按亮度决定用浅字还是深字。
+    /// 采样失败（窗口还没出来、任务栏被遮挡）就退回系统深浅色设置。
+    /// </summary>
+    private bool ResolveTaskbarUsesLightText()
+    {
+        var sampled = AdaptiveLyricsTone.Resolve(TaskbarBackgroundRegions(), _usesLightText);
+        if (sampled is { } usesLightText) return usesLightText;
+
+        return !ReadSystemUsesLightTheme();
+    }
+
+    /// <summary>控制器两侧各切一条竖带；避开窗口本身，任务栏图标只占其中一小块，中位数判色够稳。</summary>
+    private IReadOnlyList<Int32Rect> TaskbarBackgroundRegions()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var rect)) return [];
+
+        const int gap = 6;
+        const int sampleWidth = 48;
+        // 窗口顶部留了放大用的透明余量，只取贴着任务栏的那条壳体的高度。
+        var shellHeightPx = (int)Math.Round(_contentHeight / Math.Max(0.1, _lastDipScale));
+        var top = Math.Max(rect.Top, rect.Bottom - shellHeightPx) + 2;
+        var height = Math.Max(1, rect.Bottom - top - 2);
+
+        var regions = new List<Int32Rect>(2);
+        AddRegion(rect.Left - gap - sampleWidth, rect.Left - gap);
+        AddRegion(rect.Right + gap, rect.Right + gap + sampleWidth);
+        return regions;
+
+        void AddRegion(int left, int right)
+        {
+            if (right - left >= 8) regions.Add(new Int32Rect(left, top, right - left, height));
+        }
     }
 
     private Button CreateIconButton(Geometry geometry, string tooltip, Action onClick, out Path iconPath, bool isStroke)
@@ -799,6 +1251,8 @@ internal sealed class TaskbarControllerWindow : Window
         if (!_isDragging && Math.Abs(dx) >= 4)
         {
             _isDragging = true;
+            _coverHovered = false;
+            ApplyCoverHoverState(immediate: true);
             CaptureMouse();
         }
 
@@ -817,6 +1271,8 @@ internal sealed class TaskbarControllerWindow : Window
         _isDragging = false;
 
         if (IsMouseCaptured) ReleaseMouseCapture();
+        if (wasDragging && _coverBox.IsMouseOver)
+            SetCoverHovered(true);
 
         if (wasDragging)
         {
@@ -826,7 +1282,10 @@ internal sealed class TaskbarControllerWindow : Window
         }
         else if (wasOnCover)
         {
-            _onOpenNowPlaying();
+            if (_coverClickAction == TrackToastClickAction.OpenPlayer)
+                _onOpenPlayer();
+            else
+                _onOpenNowPlaying();
         }
     }
 
@@ -992,7 +1451,7 @@ internal sealed class TaskbarControllerWindow : Window
         };
 
         var workArea = SystemParameters.WorkArea;
-        var cursorX = Left + Width / 2;
+        var cursorX = Left + CoverZoomLeftMargin + ShellWidth / 2;
         if (GetCursorPos(out var pt))
             cursorX = pt.X * _lastDipScale;
 

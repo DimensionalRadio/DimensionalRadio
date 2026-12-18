@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -94,7 +95,7 @@ public sealed class PluginFeedException(string message) : Exception(message);
 /// </summary>
 public sealed class PluginCatalog
 {
-    private const string Repository = "Gorden-86/DimensionalRadio-Plugins";
+    public const string Repository = "Gorden-86/DimensionalRadio-Plugins";
     private const string IndexPath = "plugins.json";
     private const string Branch = "main";
 
@@ -141,6 +142,59 @@ public sealed class PluginCatalog
 
     /// <summary>按选定的镜像拼插件清单地址。</summary>
     public static string BuildUrl(PluginMirror mirror) => BuildRawUrl(mirror, Repository, Branch, IndexPath);
+
+    /// <summary>
+    /// 拉一份随时可能变的仓库文件，尽量不让 CDN 缓存遮住最新内容。
+    /// 只走 GitHub Raw 和 gh-proxy 两条不落长缓存的线路，并加时间戳与 no-cache 头；
+    /// 两条都不通时返回 null，由调用方决定是重试还是按空策略处理。
+    /// </summary>
+    public static async Task<string?> FetchUncachedRawAsync(
+        string repository,
+        string branch,
+        string path,
+        string userAgent = "DimensionalRadio/1.0",
+        CancellationToken cancellationToken = default)
+    {
+        var cleanPath = path.TrimStart('/');
+        var stamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var raw = $"{BuildRawUrl(PluginMirror.GitHub, repository, branch, cleanPath)}?v={stamp}";
+        var urls = new[] { raw, $"https://gh-proxy.com/{raw}" };
+
+        foreach (var url in urls)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(4));
+
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.UserAgent.ParseAdd(userAgent);
+                request.Headers.CacheControl = new CacheControlHeaderValue
+                {
+                    NoCache = true,
+                    NoStore = true,
+                    MaxAge = TimeSpan.Zero
+                };
+                request.Headers.Pragma.ParseAdd("no-cache");
+
+                using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if (!response.IsSuccessStatusCode) continue;
+
+                var text = await response.Content.ReadAsStringAsync(timeout.Token);
+                if (!string.IsNullOrWhiteSpace(text)) return text;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // 这条线路不通就换下一条；策略类文件拉不到时由调用方降级。
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// 并发探测全部仓库线路的真实 HTTPS 连通性与响应延迟（走系统代理，比 ICMP ping 更贴近实际下载）。

@@ -63,6 +63,21 @@
                           IsChecked="{Binding GpuOverloadGuardEnabled}" />
             </Grid>
 
+            <!-- 跨卡渲染检测：默认开启，关闭前弹窗确认 -->
+            <Grid Margin="0,18,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="跨卡渲染检测" FontSize="{StaticResource Fs14}" />
+                    <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0"
+                               Text="渲染卡和壁纸 / 演出所在显示器的输出卡不一致时提示一次。" />
+                </StackPanel>
+                <CheckBox Grid.Column="1" VerticalAlignment="Center"
+                          IsChecked="{Binding GpuTopologyCheckEnabled}" />
+            </Grid>
+
             <!-- 各插件贡献的开发者选项：插件声明 Category=Developer 的设置项在这渲染，
                  插件卸载或重载后跟着变，插件不在项就不在。 -->
             <ItemsControl ItemsSource="{Binding DeveloperEntries}">

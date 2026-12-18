@@ -49,7 +49,8 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="18"
-                                            Padding="6,5,14,5" Margin="0,0,10,4">
+                                            Padding="6,5,14,5" Margin="0,0,10,4"
+                                            Cursor="Hand" MouseLeftButtonUp="OnTesterClicked">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <Grid Width="28" Height="28" Margin="0,0,9,0">
                                                 <Ellipse Fill="{DynamicResource PanelAltBrush}" />
@@ -70,6 +71,40 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
+                </Border>
+
+                <!-- 内容来源：献给麻枝准先生的光玉 -->
+                <TextBlock Text="内容来源" Style="{StaticResource SectionTitle}" Margin="2,0,0,10" />
+                <Border Background="{DynamicResource PanelBrush}" CornerRadius="{StaticResource R12}" Padding="16,12" Margin="0,0,0,18">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Width="42" Height="42" CornerRadius="{StaticResource R10}" Background="{DynamicResource PanelAltBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Margin="0,0,12,0"
+                                VerticalAlignment="Center">
+                            <Image Source="pack://application:,,,/Assets/key-favicon.png" Width="30" Height="30"
+                                   Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="献给麻枝准先生的光玉" FontSize="{StaticResource Fs13}" FontWeight="SemiBold" />
+                            <TextBlock Text="由 广东 Key 社团建筹备组 维护 · key.richardliuda.top" Style="{StaticResource Caption}"
+                                       FontSize="{StaticResource Fs11_5}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                            <TextBlock Text="感谢 Richard Liu 提供献给麻枝准先生的光玉 API" Style="{StaticResource Caption}"
+                                       FontSize="{StaticResource Fs11_5}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button Grid.Column="2" Style="{StaticResource GhostButton}" VerticalAlignment="Center"
+                                Padding="12,6" FontSize="{StaticResource Fs12}" Click="OpenKeyMemorialClicked"
+                                ToolTip="在浏览器打开光玉寄语墙">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="前往寄语墙" VerticalAlignment="Center" />
+                                <TextBlock Text="↗" FontSize="{StaticResource Fs10}" Foreground="{DynamicResource AccentBrush}"
+                                           VerticalAlignment="Center" Margin="4,0,0,0" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
                 </Border>
 
                 <!-- 已加载插件（按作者与协议分组聚合 + 胶囊平铺） -->
@@ -150,5 +185,23 @@
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
+
+        <!-- 点击测试员后的轻提示 -->
+        <Border x:Name="Toast" Grid.RowSpan="2" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Margin="20,0,20,22" Padding="16,10" CornerRadius="{StaticResource R12}"
+                Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
+                Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="10">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="ToastSlide" Y="0" />
+            </Border.RenderTransform>
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.34" />
+            </Border.Effect>
+            <StackPanel Orientation="Horizontal">
+                <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,9,0" />
+                <TextBlock x:Name="ToastText" FontSize="{StaticResource Fs12_5}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

@@ -10,6 +10,14 @@ using DimensionalRadio.Plugins;
 
 namespace DimensionalRadio.App;
 
+/// <summary>被最低安全版本策略停用的插件。版本号来自本地已加载实例，保证是真实在跑的版本。</summary>
+public sealed record BlockedPlugin(
+    string Id,
+    string Name,
+    string Version,
+    string MinVersion,
+    string Reason);
+
 /// <summary>
 /// 插件宿主：持有已加载的插件、插件目录和信任表，负责安装、卸载、重载。
 ///
@@ -30,8 +38,11 @@ public sealed class PluginHost : IDisposable
         _runtime = runtime;
         Directory = directory;
         _trusted = new Dictionary<string, string>(trusted, StringComparer.OrdinalIgnoreCase);
-        Loaded = result.Loaded;
         Rejected = result.Rejected;
+
+        // 断网时也按上一次成功拉到的策略过滤，别让已知有问题的插件先跑起来。
+        _securityPolicy = PluginSecurityPolicyCatalog.LoadCached() ?? PluginSecurityPolicy.Empty;
+        Loaded = FilterSecurityBlocked(result.Loaded, shutdown: false, replaceBlocks: true);
 
         // 换歌/播放状态变化就喊面板重摆：跟随封面主色的频谱要跟着换颜色。
         runtime.StateChanged += OnRuntimeStateChanged;
@@ -74,7 +85,10 @@ public sealed class PluginHost : IDisposable
         if (_trusted.ContainsKey(file)) return false;
 
         _trusted[file] = md5;
-        return true;
+
+        // 只有文件真在插件目录里才值得为它重载一次：清单里大部分是没装的插件，
+        // 每次首次打开扩展中心都白白把已加载插件全部重启一遍，桌面面板会集体闪一下。
+        return File.Exists(Path.Combine(Directory, file));
     }
 
     /// <summary>本地文件变了（安装、卸载、重载）就通知界面刷新。</summary>
@@ -193,6 +207,78 @@ public sealed class PluginHost : IDisposable
 
     /// <summary>本地有、但没通过校验的文件。</summary>
     public IReadOnlyList<RejectedPlugin> Rejected { get; private set; }
+
+    /// <summary>当前生效的插件最低安全版本策略。</summary>
+    private PluginSecurityPolicy _securityPolicy = PluginSecurityPolicy.Empty;
+
+    /// <summary>因安全策略停用的已安装插件。</summary>
+    private Dictionary<string, BlockedPlugin> _securityBlocked = new(StringComparer.OrdinalIgnoreCase);
+
+    public IReadOnlyList<BlockedPlugin> SecurityBlocked => _securityBlocked.Values.ToArray();
+
+    public BlockedPlugin? SecurityBlockFor(string pluginId) =>
+        _securityBlocked.TryGetValue(pluginId, out var blocked) ? blocked : null;
+
+    /// <summary>
+    /// 应用最新的最低安全版本策略：已经加载的旧版插件立刻收尾并从宿主里摘掉，
+    /// 后续重载也会继续按同一份策略过滤。策略本身拉不到时调用方不要调用这里，
+    /// 避免把上一轮确认的风险名单清空。
+    /// </summary>
+    public void ApplySecurityPolicy(PluginSecurityPolicy policy)
+    {
+        // 策略没变就别折腾：重扫插件、重摆面板、广播 Changed 会把已经加载的插件和列表都刷一遍。
+        if (_securityPolicy.IsSameAs(policy)) return;
+
+        _securityPolicy = policy;
+
+        // 策略放宽后，上一轮被停用的插件要重新扫描目录接回来，不能一直停到下次启动。
+        if (_securityBlocked.Values.Any(blocked => !policy.IsBlocked(blocked.Id, blocked.Version)))
+        {
+            Reload();
+            return;
+        }
+
+        Loaded = FilterSecurityBlocked(Loaded, shutdown: true, replaceBlocks: false);
+
+        RefreshPanels();
+        Changed?.Invoke();
+    }
+
+    private IReadOnlyList<IRadioPlugin> FilterSecurityBlocked(
+        IEnumerable<IRadioPlugin> plugins,
+        bool shutdown,
+        bool replaceBlocks)
+    {
+        var kept = new List<IRadioPlugin>();
+        var blocked = replaceBlocks
+            ? new Dictionary<string, BlockedPlugin>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, BlockedPlugin>(_securityBlocked, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var plugin in plugins)
+        {
+            if (!_securityPolicy.IsBlocked(plugin.Id, plugin.Version))
+            {
+                kept.Add(plugin);
+                blocked.Remove(plugin.Id);
+                continue;
+            }
+
+            if (shutdown) TryShutdown(plugin);
+
+            _securityPolicy.TryGetRule(plugin.Id, out var rule);
+            blocked[plugin.Id] = new BlockedPlugin(
+                plugin.Id,
+                plugin.Name,
+                plugin.Version,
+                rule?.MinVersion ?? string.Empty,
+                rule?.Reason ?? string.Empty);
+
+            RadioLog.Warn($"插件「{plugin.Name}」v{plugin.Version} 低于安全策略要求的 v{rule?.MinVersion}，已停用");
+        }
+
+        _securityBlocked = blocked;
+        return kept;
+    }
 
     /// <summary>插件当前是否处于启用状态。未声明 enabled 设置的插件默认启用，设为 0 即停用。</summary>
     public bool IsPluginEnabled(string pluginId)
@@ -462,9 +548,24 @@ public sealed class PluginHost : IDisposable
 
         if (!File.Exists(path)) return (false, false);
 
+        // 插件被安全策略停用、还没重新载入时，Loaded 里找不到实例；
+        // 直接读程序集元数据，别把“已停用”误判成“本地没装/一定有更新”。
         var loaded = Loaded.FirstOrDefault(plugin => plugin.Id == entry.Id)?.Version;
-        var newer = PluginVersions.IsNewer(entry.Version, loaded);
-        RadioLog.Info($"[插件状态] {entry.Id}: 清单 v{entry.Version} / 本地实例 v{loaded ?? "未找到"} / Loaded=[{string.Join(", ", Loaded.Select(p => $"{p.Id}@{p.Version}"))}] → {(newer ? "有更新" : "最新")}");
+        var installed = loaded;
+        if (string.IsNullOrWhiteSpace(installed))
+        {
+            try
+            {
+                installed = System.Reflection.AssemblyName.GetAssemblyName(path).Version?.ToString();
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn($"读取插件版本失败：{path}", exception);
+            }
+        }
+
+        var newer = PluginVersions.IsNewer(entry.Version, installed);
+        RadioLog.Info($"[插件状态] {entry.Id}: 清单 v{entry.Version} / 本地实例 v{loaded ?? "未找到"} / 本地文件 v{installed ?? "未知"} / Loaded=[{string.Join(", ", Loaded.Select(p => $"{p.Id}@{p.Version}"))}] → {(newer ? "有更新" : "最新")}");
         return (true, newer);
     }
 
@@ -499,14 +600,18 @@ public sealed class PluginHost : IDisposable
 
     private readonly record struct CachedHash(DateTime Stamp, string Hash);
 
-    public async Task InstallAsync(PluginEntry entry, IProgress<double>? progress = null)
+    public async Task InstallAsync(
+        PluginEntry entry,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var installer = new PluginInstaller();
 
         // 样式包装到 themes 下的独立目录，走样式包自己的解压（原子替换、校验清单）。
         if (entry.Kind == "theme")
         {
-            var archive = await installer.DownloadArchiveAsync(entry, progress);
+            var archive = await installer.DownloadArchiveAsync(entry, progress, cancellationToken);
 
             try
             {
@@ -529,7 +634,7 @@ public sealed class PluginHost : IDisposable
         // 工具和运行时装到各自目录，不进插件目录、不参与加载；装完也要通知界面刷新状态。
         if (entry.IsTool)
         {
-            await installer.InstallAsync(entry, entry.ToolDirectory, progress);
+            await installer.InstallAsync(entry, entry.ToolDirectory, progress, cancellationToken);
             installer.ClearPending(entry, entry.ToolDirectory);
             _pendingDelete = ReadPendingDelete();
             Changed?.Invoke();
@@ -546,7 +651,7 @@ public sealed class PluginHost : IDisposable
 
         try
         {
-            await installer.InstallAsync(entry, Directory, progress);
+            await installer.InstallAsync(entry, Directory, progress, cancellationToken);
         }
         catch
         {
@@ -664,8 +769,8 @@ public sealed class PluginHost : IDisposable
         _pendingDelete = ReadPendingDelete();
         var result = PluginLoader.LoadAll(Directory, _trusted, _pendingDelete,
             skipVerification: _runtime.Settings.AllowUnverifiedPlugins);
-        Loaded = result.Loaded;
         Rejected = result.Rejected;
+        Loaded = FilterSecurityBlocked(result.Loaded, shutdown: false, replaceBlocks: true);
 
         InitializePlugins();
 

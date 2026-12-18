@@ -49,7 +49,8 @@ public sealed record ShowOptions(
     bool BlockDesktop,
     double EffectOpacity = 1.0,
     bool ShowLyricsTranslation = true,
-    bool ShowLyricsRomanization = true)
+    bool ShowLyricsRomanization = true,
+    bool ShowStageHeader = true)
 {
     public static ShowOptions From(RadioSettings settings) => new(
         settings.ShowPresetId,
@@ -66,7 +67,8 @@ public sealed record ShowOptions(
         settings.ShowBlockDesktop,
         settings.ShowEffectOpacity,
         settings.ShowLyricsTranslation,
-        settings.ShowLyricsRomanization);
+        settings.ShowLyricsRomanization,
+        settings.ShowStageHeader);
 }
 
 /// <summary>内置套装。以后外部套装接插件时，这里换成注册表即可。</summary>

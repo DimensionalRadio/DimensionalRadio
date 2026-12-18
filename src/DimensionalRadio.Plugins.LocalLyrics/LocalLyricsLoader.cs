@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using DimensionalRadio.Plugins.Shared;
 using Lyricify.Lyrics.Models;
 using Lyricify.Lyrics.Parsers;
 using KrcDecrypter = Lyricify.Lyrics.Decrypter.Krc.Decrypter;
@@ -309,6 +310,9 @@ internal static class LocalLyricsLoader
     {
         if (data?.Lines is not { Count: > 0 } rawLines) return null;
 
+        // 制作署名行先收一份，后面排序过滤丢了也不影响宿主识别创作者。
+        var credits = CreditLines.Collect(rawLines.Select(line => line.Text));
+
         // KRC 的 [language] 按行对齐；行数对不上就不硬套，免得译文整体错位。
         var embeddedTransByStart = MapEmbedded(rawLines, embeddedTrans);
         var embeddedRomaByStart = MapEmbedded(rawLines, embeddedRoma);
@@ -350,7 +354,7 @@ internal static class LocalLyricsLoader
                 cur.Text!.Trim(), translation, romanization, words));
         }
 
-        return new LyricDocument(result, source);
+        return new LyricDocument(result, source) { Credits = credits };
     }
 
     /// <summary>把 KRC 内嵌的逐行译文/音译按开始时间挂到原始行上；行数不一致直接放弃。</summary>
@@ -397,6 +401,8 @@ internal static class LocalLyricsLoader
 
         if (entries.Count == 0) return null;
 
+        var credits = CreditLines.Collect(entries.Select(entry => entry.Text));
+
         // 同一时间戳出现两行（常见于双语 LRC / 双语 ASS）：第一行主歌词，第二行自动合并为译文。
         entries.Sort((a, b) => a.StartMs.CompareTo(b.StartMs));
         var merged = new List<(int StartMs, string Text, string? Trans, List<LyricWord> Words)>();
@@ -429,7 +435,7 @@ internal static class LocalLyricsLoader
             lines.Add(new LyricLine(start, Math.Max(start + 0.1, end), cur.Text, trans, roma, cur.Words));
         }
 
-        return new LyricDocument(lines, source);
+        return new LyricDocument(lines, source) { Credits = credits };
     }
 
     private static (string Plain, List<LyricWord> Words) ExtractEnhancedWords(string body)

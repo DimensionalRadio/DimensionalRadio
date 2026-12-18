@@ -1,0 +1,69 @@
+<Window x:Class="DimensionalRadio.App.Views.GpuAdapterWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="440" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" ShowInTaskbar="False"
+        Topmost="True"
+        WindowStartupLocation="CenterOwner"
+        Foreground="{DynamicResource TextBrush}"
+        UseLayoutRounding="True"
+        FontFamily="{StaticResource UiFont}">
+
+    <Border Background="{DynamicResource PanelBrush}"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="1"
+            CornerRadius="{StaticResource R18}"
+            Padding="24,22,24,20" Margin="14">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="28" ShadowDepth="5" Opacity="0.35" />
+        </Border.Effect>
+
+        <StackPanel>
+            <DockPanel LastChildFill="False">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <Border Width="28" Height="28" CornerRadius="{StaticResource R8}"
+                            Background="{DynamicResource AccentSoftBrush}" Margin="0,0,10,0">
+                        <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets"
+                                   FontSize="14" Foreground="{DynamicResource AccentBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="显卡分工不一致" FontSize="{StaticResource Fs17}"
+                               Foreground="{DynamicResource TextBrush}"
+                               FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <Border DockPanel.Dock="Right" CornerRadius="10" Padding="9,4"
+                        Background="{DynamicResource PanelAltBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="跨卡输出" FontSize="{StaticResource Fs11_5}"
+                               Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                </Border>
+            </DockPanel>
+
+            <TextBlock x:Name="MessageText" Margin="0,12,0,0"
+                       TextWrapping="Wrap" LineHeight="21"
+                       Foreground="{DynamicResource MutedBrush}" />
+
+            <TextBlock x:Name="AdviceText" Margin="0,8,0,0"
+                       TextWrapping="Wrap" LineHeight="20"
+                       FontSize="{StaticResource Fs12}"
+                       Foreground="{DynamicResource MutedBrush}" />
+
+            <Button Content="打开图形设置"
+                    Style="{StaticResource PrimaryButton}"
+                    HorizontalAlignment="Stretch"
+                    Margin="0,18,0,0"
+                    Padding="14,10"
+                    Click="OpenSettingsClicked" />
+
+            <Button Content="知道了"
+                    Style="{StaticResource GhostButton}"
+                    HorizontalAlignment="Stretch"
+                    Margin="0,8,0,0"
+                    Padding="12,9"
+                    Click="DismissClicked" />
+        </StackPanel>
+    </Border>
+</Window>

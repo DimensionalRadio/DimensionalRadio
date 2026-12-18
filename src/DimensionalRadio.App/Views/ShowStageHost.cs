@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -52,8 +53,9 @@ internal sealed class ShowStageHost : IDisposable
 
     private readonly ShowViewModel _viewModel;
     private readonly DispatcherTimer _renderTimer;
-    private readonly DispatcherTimer _beatTimer;
+    private readonly Thread _beatThread;
     private readonly object _compositionLock = new();
+    private volatile bool _beatActive;
     private volatile bool _disposed;
 
     private IntPtr _handle;
@@ -70,12 +72,14 @@ internal sealed class ShowStageHost : IDisposable
     private int _pixelHeight;
     private int _windowWidth;
     private int _windowHeight;
-    private bool _attached;
-    private bool _visible;
+    private volatile bool _attached;
+    private volatile bool _visible;
     private bool _rendering;
     private bool _renderErrorLogged;
     private bool _gpuActive;
     private bool _gpuPending;
+    private volatile int _sourceGeneration;
+    private int _compositionGeneration;
 
     private ShowStageSource? _source;
     private ShowEffectChannel? _effects;
@@ -88,6 +92,7 @@ internal sealed class ShowStageHost : IDisposable
     private IntPtr _d3dContext;
     private IntPtr _dxgiDevice;
     private readonly float[] _spectrumScratch = new float[16];
+    private static readonly float[] _silenceScratch = new float[16];
 
     public ShowStageHost(ShowViewModel viewModel)
     {
@@ -102,21 +107,76 @@ internal sealed class ShowStageHost : IDisposable
             if (_visible) RenderFrame();
         };
 
-        // 鼓点和频谱按 30fps 推，暂停或隐藏时直接跳过，避免空转重绘全屏透明窗口
-        _beatTimer = new DispatcherTimer(DispatcherPriority.Background)
+        // 鼓点、频谱这些高频推送统一交给一条专属后台线程，不用线程池也不用 UI Dispatcher：
+        // 点扩展中心/其他插件、线程池繁忙时都能稳定按 30fps 采样，不跟着主线程一起卡。
+        _beatThread = new Thread(BeatLoop)
         {
-            Interval = TimeSpan.FromMilliseconds(33)
+            IsBackground = true,
+            Name = "次元电台演出音频推送",
+            Priority = ThreadPriority.AboveNormal
         };
-        _beatTimer.Tick += (_, _) =>
-        {
-            if (!_visible || !_viewModel.IsPlaying) return;
-            // 舞台线程自己拿不到音频服务，频谱只能在这边读好再塞过去
-            if (_viewModel.ReadSpectrum(_spectrumScratch)) _source?.PushSpectrum(_spectrumScratch);
-            _source?.PushBeat(_viewModel.BeatPulse);
-        };
+        _beatThread.Start();
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.Progress.PropertyChanged += OnProgressPropertyChanged;
+    }
+
+    /// <summary>
+    /// 专属推送线程主循环：稳定 33ms 一拍，按真实时间计时避免漂移；隐藏或暂停时低频休眠。
+    /// </summary>
+    private void BeatLoop()
+    {
+        var clock = new Stopwatch();
+        long nextMs = 0;
+
+        while (!_disposed)
+        {
+            if (!_beatActive || !_visible || !_viewModel.IsPlaying)
+            {
+                Thread.Sleep(20);
+                clock.Reset();
+                nextMs = 0;
+                continue;
+            }
+
+            if (!clock.IsRunning) clock.Start();
+
+            BeatTick();
+
+            nextMs += 33;
+            var remaining = nextMs - clock.ElapsedMilliseconds;
+            if (remaining > 0)
+            {
+                Thread.Sleep((int)remaining);
+            }
+            else if (remaining < -66)
+            {
+                // 偶发长时间阻塞（系统休眠、调度挤压）后不补帧，直接重新对齐节奏
+                clock.Restart();
+                nextMs = 0;
+            }
+        }
+    }
+
+    private void BeatTick()
+    {
+        if (!_visible || _disposed || !_viewModel.IsPlaying) return;
+
+        try
+        {
+            var source = _source;
+            if (source is null) return;
+
+            // 舞台线程自己拿不到音频服务，频谱只能在这边读好再塞过去；
+            // 静音时也推一份空频谱，舞台那边才能分清「真的没声音」和「主线程正忙没推上来」
+            if (_viewModel.ReadSpectrum(_spectrumScratch)) source.PushSpectrum(_spectrumScratch);
+            else source.PushSpectrum(_silenceScratch);
+            source.PushBeat(_viewModel.BeatPulse);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("演出层音频推送失败", exception);
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -188,16 +248,15 @@ internal sealed class ShowStageHost : IDisposable
         SetLayeredWindowAttributes(_handle, ColorKey, 0, LwaColorKey);
         AttachToDesktop(monitor);
 
-        _source = new ShowStageSource(_viewModel);
-        _source.Ready += OnSourceReady;
-        _source.Start(monitor);
+        // 源线程一就绪就会回调 OnSourceReady，先标好已挂载，别让 DirectComposition 误判成还没挂上。
+        _attached = true;
+        _source = CreateSource(monitor);
 
         // 舞台源窗口在后台线程建，主线程先用 GDI 顶着，源就绪后再切 DirectComposition。
         _gpuActive = false;
         _gpuPending = true;
         CreateRenderSurface(monitor.Width, monitor.Height);
 
-        _attached = true;
         if (!_gpuActive) RenderFrame();
         else PushFrame();
 
@@ -209,9 +268,22 @@ internal sealed class ShowStageHost : IDisposable
     {
         if (_handle == IntPtr.Zero) return;
 
+        var monitor = Monitors.Of(_viewModel.MonitorIndex);
+
+        // Hide 会释放源窗口、合成层和 GDI 缓冲；再次显示时按首次挂载的同一条路径重建：
+        // 先恢复 GDI 兜底，源窗口就绪后再升级到 DirectComposition。
+        EnsureRenderSurface(monitor);
+        if (_source is null)
+        {
+            ReleaseComposition();
+            _gpuActive = false;
+            _gpuPending = true;
+            _source = CreateSource(monitor);
+        }
+
         ShowWindow(_handle, SwShowNoActivate);
         _visible = true;
-        _beatTimer.Start();
+        _beatActive = true;
         _source?.Show();
         PlaceToMonitor(_viewModel.MonitorIndex);
         if (!_gpuActive)
@@ -230,11 +302,37 @@ internal sealed class ShowStageHost : IDisposable
     public void Hide()
     {
         _renderTimer.Stop();
-        _beatTimer.Stop();
+        _beatActive = false;
         _visible = false;
         if (_handle != IntPtr.Zero) ShowWindow(_handle, SwHide);
-        _source?.Hide();
-        _effects?.Suspend();
+
+        // 隐藏期间把舞台占用的资源全部还掉：合成层、特效线程、源窗口和 GDI 位图，
+        // 恢复显示时 Show 会原样重建。所有释放顺序都是先拆上层引用再拆底层对象。
+        ReleaseComposition();
+        StopSource();
+        _gpuActive = false;
+        _gpuPending = false;
+        ReleaseRenderSurface();
+    }
+
+    private ShowStageSource CreateSource(MonitorBounds monitor)
+    {
+        int generation;
+        lock (_compositionLock) generation = ++_sourceGeneration;
+
+        var source = new ShowStageSource(_viewModel);
+        source.Ready += handle => OnSourceReady(source, generation, handle);
+        source.Start(monitor);
+        return source;
+    }
+
+    private void StopSource()
+    {
+        lock (_compositionLock) _sourceGeneration++;
+
+        var source = _source;
+        _source = null;
+        source?.Dispose();
     }
 
     /// <summary>贴到指定显示器，坐标相对 Progman。</summary>
@@ -256,7 +354,7 @@ internal sealed class ShowStageHost : IDisposable
 
         if (!_gpuActive)
         {
-            CreateRenderSurface(monitor.Width, monitor.Height);
+            EnsureRenderSurface(monitor);
             RenderFrame();
         }
 
@@ -283,11 +381,13 @@ internal sealed class ShowStageHost : IDisposable
             SwpNoActivate | SwpShowWindow | SwpFrameChanged);
     }
 
-    private bool TryCreateComposition(IntPtr sourceHandle)
+    private bool TryCreateComposition(IntPtr sourceHandle, int generation)
     {
         lock (_compositionLock)
         {
-            if (_disposed || !_attached || sourceHandle == IntPtr.Zero || _handle == IntPtr.Zero) return false;
+            if (_disposed || !_attached || generation != _sourceGeneration ||
+                sourceHandle == IntPtr.Zero || _handle == IntPtr.Zero)
+                return false;
 
             // 调试开关：DIMRADIO_FX=off 完全不进 DirectComposition，用来量纯 WPF 基线
             if (string.Equals(Environment.GetEnvironmentVariable("DIMRADIO_FX"), "off", StringComparison.OrdinalIgnoreCase))
@@ -367,6 +467,7 @@ internal sealed class ShowStageHost : IDisposable
                 () => _viewModel.CurrentStageFx);
             if (!_effects.Create(_windowWidth, _windowHeight))
             {
+                _effects.Dispose();
                 _effects = null;
             }
 
@@ -378,6 +479,7 @@ internal sealed class ShowStageHost : IDisposable
                 return false;
             }
 
+            _compositionGeneration = generation;
             return true;
         }
     }
@@ -388,8 +490,19 @@ internal sealed class ShowStageHost : IDisposable
             ReleaseCompositionLocked();
     }
 
+    /// <summary>只拆指定代的合成层：过期的源线程回调不能把后来新建的合成层一起拆掉。</summary>
+    private void ReleaseCompositionIfGeneration(int generation)
+    {
+        lock (_compositionLock)
+        {
+            if (_compositionGeneration == generation) ReleaseCompositionLocked();
+        }
+    }
+
     private void ReleaseCompositionLocked()
     {
+        _compositionGeneration = 0;
+
         // 特效层持有 composition 的 visual，必须先拆，否则根节点上挂着已经释放的对象
         if (_effects is not null)
         {
@@ -490,12 +603,7 @@ internal sealed class ShowStageHost : IDisposable
         _stageView ??= new ShowStageView { DataContext = _viewModel };
         _renderTarget = new RenderTargetBitmap(_pixelWidth, _pixelHeight, 96, 96, PixelFormats.Pbgra32);
 
-        if (_memoryDc != IntPtr.Zero)
-        {
-            if (_oldBitmap != IntPtr.Zero) SelectObject(_memoryDc, _oldBitmap);
-            if (_dib != IntPtr.Zero) DeleteObject(_dib);
-            DeleteDC(_memoryDc);
-        }
+        ReleaseGdiSurface();
 
         _memoryDc = CreateCompatibleDC(IntPtr.Zero);
         var info = new BitmapInfo
@@ -514,6 +622,54 @@ internal sealed class ShowStageHost : IDisposable
 
         _dib = CreateDIBSection(_memoryDc, ref info, 0, out _bits, IntPtr.Zero, 0);
         _oldBitmap = _dib != IntPtr.Zero ? SelectObject(_memoryDc, _dib) : IntPtr.Zero;
+    }
+
+    private void EnsureRenderSurface(MonitorBounds monitor)
+    {
+        if (_stageView is not null && _renderTarget is not null &&
+            _memoryDc != IntPtr.Zero && _dib != IntPtr.Zero)
+            return;
+
+        CreateRenderSurface(monitor.Width, monitor.Height);
+    }
+
+    private void ReleaseGdiSurface()
+    {
+        if (_memoryDc != IntPtr.Zero)
+        {
+            if (_oldBitmap != IntPtr.Zero)
+            {
+                SelectObject(_memoryDc, _oldBitmap);
+                _oldBitmap = IntPtr.Zero;
+            }
+            if (_dib != IntPtr.Zero)
+            {
+                DeleteObject(_dib);
+                _dib = IntPtr.Zero;
+            }
+            DeleteDC(_memoryDc);
+            _memoryDc = IntPtr.Zero;
+        }
+        else if (_dib != IntPtr.Zero)
+        {
+            DeleteObject(_dib);
+            _dib = IntPtr.Zero;
+        }
+
+        _oldBitmap = IntPtr.Zero;
+        _bits = IntPtr.Zero;
+    }
+
+    private void ReleaseRenderSurface()
+    {
+        ReleaseGdiSurface();
+        _renderTarget = null;
+        if (_stageView is not null)
+        {
+            // 舞台视图订阅了 ViewModel 的属性变化，丢掉引用前先退订，否则每隐藏一次就漏一份视图。
+            _stageView.DetachSource();
+            _stageView = null;
+        }
     }
 
     private void RenderFrame()
@@ -634,19 +790,19 @@ internal sealed class ShowStageHost : IDisposable
         return length > 0 ? new string(buffer, 0, length) : string.Empty;
     }
 
-    private void OnSourceReady(IntPtr handle)
+    private void OnSourceReady(ShowStageSource source, int generation, IntPtr handle)
     {
         // 舞台源就绪和 DirectComposition 初始化都很重，别压在 UI 线程上。
         _ = Task.Run(() =>
         {
-            var success = TryCreateComposition(handle);
+            var success = TryCreateComposition(handle, generation);
 
             _uiDispatcher.BeginInvoke(() =>
             {
-                var source = _source;
-                if (_disposed || !_attached || source is null || source.Handle != handle)
+                if (_disposed || !_attached || !ReferenceEquals(_source, source) ||
+                    generation != _sourceGeneration || source.Handle != handle)
                 {
-                    if (success) ReleaseComposition();
+                    if (success) ReleaseCompositionIfGeneration(generation);
                     return;
                 }
 
@@ -666,7 +822,7 @@ internal sealed class ShowStageHost : IDisposable
                 {
                     RadioLog.Warn("演出层：舞台源就绪但 DirectComposition 失败，继续用 GDI");
                     source.Dispose();
-                    _source = null;
+                    if (ReferenceEquals(_source, source)) _source = null;
                     if (_visible)
                     {
                         RenderFrame();
@@ -684,7 +840,7 @@ internal sealed class ShowStageHost : IDisposable
 
         var frame = BuildFrame();
         _effects?.SetScene((float)frame.StageOpacity, ParseAccent(frame.CoverAccentHex),
-            (float)frame.ProgressFraction, frame.Title, frame.LyricText,
+            (float)frame.ProgressFraction, frame.EffectTitle, frame.LyricText,
             (float)frame.BackgroundOpacity, frame.IsGlassBackdrop, frame.BlockDesktop,
             frame.IsBackdropVisible, (float)_viewModel.EffectOpacity);
         source.Push(frame);
@@ -730,6 +886,7 @@ internal sealed class ShowStageHost : IDisposable
             IsTranslationVisible = _viewModel.IsTranslationVisible,
             IsRomanizationVisible = _viewModel.IsRomanizationVisible,
             IsProgressVisible = _viewModel.IsProgressVisible,
+            ShowStageHeader = _viewModel.ShowStageHeader,
             IsPlaying = _viewModel.IsPlaying,
             IsVinyl = _viewModel.IsVinyl,
             Layout = _viewModel.Layout,
@@ -741,6 +898,7 @@ internal sealed class ShowStageHost : IDisposable
             Cover = cover,
             CoverAccentHex = _viewModel.CoverAccentHex,
             Title = _viewModel.Title,
+            EffectTitle = _viewModel.EffectTitle,
             Artist = _viewModel.Artist,
             LyricText = _viewModel.LyricText,
             LyricTranslation = _viewModel.LyricTranslation,
@@ -757,9 +915,18 @@ internal sealed class ShowStageHost : IDisposable
 
     private void OnEffectsDeviceLost()
     {
+        int generation;
+        lock (_compositionLock) generation = _compositionGeneration;
+
         _uiDispatcher.BeginInvoke(() =>
         {
             if (_disposed || !_attached) return;
+
+            // 已经隐藏重建或换过一代合成层时，这次设备丢失通知过期了，别拆掉新层。
+            lock (_compositionLock)
+            {
+                if (_compositionGeneration != generation) return;
+            }
 
             RadioLog.Warn("演出层：检测到 GPU 设备丢失，回退到 GDI 渲染");
             _gpuActive = false;
@@ -780,7 +947,7 @@ internal sealed class ShowStageHost : IDisposable
         _attached = false;
 
         _renderTimer.Stop();
-        _beatTimer.Stop();
+        _beatActive = false;
         _visible = false;
 
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -788,8 +955,7 @@ internal sealed class ShowStageHost : IDisposable
 
         ReleaseComposition();
 
-        _source?.Dispose();
-        _source = null;
+        StopSource();
 
         if (_handle != IntPtr.Zero)
         {
@@ -798,13 +964,7 @@ internal sealed class ShowStageHost : IDisposable
             _handle = IntPtr.Zero;
         }
 
-        if (_memoryDc != IntPtr.Zero)
-        {
-            if (_oldBitmap != IntPtr.Zero) SelectObject(_memoryDc, _oldBitmap);
-            if (_dib != IntPtr.Zero) DeleteObject(_dib);
-            DeleteDC(_memoryDc);
-            _memoryDc = IntPtr.Zero;
-        }
+        ReleaseRenderSurface();
 
         _attached = false;
         _desktopHost = IntPtr.Zero;

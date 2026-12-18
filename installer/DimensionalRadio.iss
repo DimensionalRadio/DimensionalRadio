@@ -80,6 +80,9 @@ Root: HKA; Subkey: "Software\Classes\DimensionalRadio.WorkPack"; ValueType: stri
 Root: HKA; Subkey: "Software\Classes\DimensionalRadio.WorkPack\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"
 Root: HKA; Subkey: "Software\Classes\DimensionalRadio.WorkPack\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DimensionalRadio"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: autostart; Flags: uninsdeletevalue
+; 在 Windows 图形设置中登记本程序，默认高性能显卡（0=让 Windows 决定，1=节能，2=高性能）。
+; createvalueifdoesntexist 保住用户自己改过的选择；uninsdeletevalue 卸载时清掉，免得留下指向空路径的条目。
+Root: HKCU; Subkey: "Software\Microsoft\DirectX\UserGpuPreferences"; ValueType: string; ValueName: "{app}\{#MyAppExeName}"; ValueData: "GpuPreference=2;"; Flags: createvalueifdoesntexist uninsdeletevalue
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent

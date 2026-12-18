@@ -56,6 +56,7 @@ public partial class MainViewModel : ObservableObject
     private int _consoleSceneId;
     private string? _lastToastTrackKey;
     private bool _toastBootstrapped;
+    private bool _notificationsSuspended;
 
     /// <summary>通知设置的指纹；变了才把新设置推给活着的窗口，没变就什么都不做。</summary>
     private string? _toastSettingsKey;
@@ -84,7 +85,7 @@ public partial class MainViewModel : ObservableObject
         Show = new ShowViewModel(runtime, pluginHost, Progress, _lyricsBoard);
         Dashboard = new DashboardViewModel(runtime, Show, pluginHost);
         NowPlaying = new NowPlayingViewModel(runtime, Progress, pluginHost, _lyricsBoard);
-        Library = new LibraryViewModel(runtime, pluginHost);
+        Library = new LibraryViewModel(runtime, pluginHost, Downloads);
         WallpaperCenter = new WallpaperCenterViewModel(runtime, Downloads, pluginHost);
         PluginCenter = new PluginCenterViewModel(runtime, pluginHost, Downloads);
         Settings = new SettingsViewModel(runtime, pluginHost);
@@ -211,6 +212,7 @@ public partial class MainViewModel : ObservableObject
 
         Show.Detach();
         Dashboard.Detach();
+        WallpaperCenter.Detach();
 
         foreach (var toast in _trackToasts.Values) toast.Close();
         _trackToasts.Clear();
@@ -346,7 +348,8 @@ public partial class MainViewModel : ObservableObject
         {
             _lastArtworkBytes = playback.Artwork;
             _lastCoverEnhanced = playback.CoverEnhanced;
-            Cover = ArtworkImage.Create(playback.Artwork);
+            // 同一张图还用作窗口背景虚化，640 足够，不再按原图尺寸解码。
+            Cover = ArtworkImage.Create(playback.Artwork, 640);
             HasCover = Cover is not null;
             TaskbarThumbnail.SetCover(playback.Artwork, force: coverEnhancedChanged);
         }
@@ -373,6 +376,14 @@ public partial class MainViewModel : ObservableObject
 
         var settings = _runtime.Settings;
         var key = $"{playback.Title}\u001F{playback.Artist}";
+
+        // 强更弹窗期间不弹任何切歌通知；把当前曲目记成已处理，关掉弹窗后不会补弹旧歌。
+        if (_notificationsSuspended)
+        {
+            _lastToastTrackKey = key;
+            return;
+        }
+
         if (!_toastBootstrapped)
         {
             // 仅静默跳过启动那一刻已经在播的歌；启动后任何播放器新开播或切歌都会弹出通知。
@@ -403,7 +414,7 @@ public partial class MainViewModel : ObservableObject
     /// <summary>原地补曲目信息（封面、场景名、播放器图标这些晚到的），不打断动画与倒计时。</summary>
     private void UpdateToastMedia(RadioState state)
     {
-        if (_trackToasts.Count == 0) return;
+        if (_notificationsSuspended || _trackToasts.Count == 0) return;
 
         var settings = _runtime.Settings;
         var media = BuildToastMedia(state);
@@ -416,9 +427,25 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>强制更新等拦截场景临时停掉切歌通知，不写设置；恢复后下一首歌照常弹。</summary>
+    public void SetNotificationsSuspended(bool suspended)
+    {
+        if (_notificationsSuspended == suspended) return;
+        _notificationsSuspended = suspended;
+
+        if (!suspended) return;
+
+        foreach (var toast in _trackToasts.Values)
+            toast.DismissImmediately();
+
+        _lyricsBoard.SetToastWants(false);
+    }
+
     /// <summary>在设置「通知」页点击预览时，按当前最新设置立刻在目标显示器弹出切歌通知。</summary>
     public void PreviewTrackToast()
     {
+        if (_notificationsSuspended) return;
+
         var settings = _runtime.Settings;
         var state = _runtime.State;
         var playback = state.Playback;
@@ -434,6 +461,8 @@ public partial class MainViewModel : ObservableObject
 
     private void ShowTrackToasts(ToastMediaState media, RadioSettings settings, ToastDisplayMode? displayModeOverride = null)
     {
+        if (_notificationsSuspended) return;
+
         // 弹窗一出现就要词，别等半秒对账那轮才把歌词板叫醒
         _lyricsBoard.SetToastWants(true);
 
@@ -460,8 +489,7 @@ public partial class MainViewModel : ObservableObject
         onPrevious: () => _ = _runtime.TryPreviousAsync(),
         onPlayPause: () => _ = _runtime.TryPlayPauseAsync(),
         onNext: () => _ = _runtime.TryNextAsync(),
-        readLyric: () => Show.LyricText,
-        readTranslation: () => Show.LyricTranslation,
+        readLyric: () => Show.ToastLyric,
         onOpenPlayer: () => PlayerLauncher.TryActivate(_runtime.State.Playback.SourceId),
         onSeek: seconds => _ = _runtime.TrySeekAsync(seconds),
         progress: Progress,
@@ -862,6 +890,7 @@ public partial class MainViewModel : ObservableObject
         _taskbarController ??= new TaskbarControllerWindow(
             _lyricsBoard,
             onOpenNowPlaying: OpenNowPlayingPage,
+            onOpenPlayer: () => PlayerLauncher.TryActivate(_runtime.State.Playback.SourceId),
             onPrevious: () => _ = _runtime.TryPreviousAsync(),
             onPlayPause: () => _ = _runtime.TryPlayPauseAsync(),
             onNext: () => _ = _runtime.TryNextAsync(),
@@ -870,12 +899,11 @@ public partial class MainViewModel : ObservableObject
             onDisable: () => UpdateTaskbarSetting(s => s.TaskbarControllerEnabled = false));
 
         _taskbarController.UpdatePlayback(
-            playback.HasSession,
-            playback.IsPlaying,
-            playback.Title,
-            playback.Artist,
-            playback.Artwork,
+            playback,
             settings.TaskbarControllerShowLyrics,
+            settings.TaskbarControllerCoverProgress,
+            settings.TaskbarControllerCoverHover,
+            settings.TaskbarControllerCoverClickAction,
             settings.TaskbarControllerPosition,
             settings.TaskbarControllerOffsetX,
             settings.TaskbarControllerLocked);

@@ -55,6 +55,15 @@ public sealed partial class PluginItemVm : ObservableObject
     /// <summary>已加载且包含常规设置项时填入插件 Id，供卡片右上角小齿轮直达设置。</summary>
     public string? LoadedPluginId { get; init; }
 
+    /// <summary>仓库安全策略认定本地版本过低时填入，卡片据此显示“必须更新”。</summary>
+    public BlockedPlugin? SecurityBlock { get; init; }
+
+    public bool IsMandatoryUpdate => SecurityBlock is not null;
+
+    public string MandatoryTooltip => SecurityBlock is { } blocked
+        ? $"{(string.IsNullOrWhiteSpace(blocked.Reason) ? "该版本存在安全风险" : blocked.Reason)} 当前 v{blocked.Version}，需要 v{blocked.MinVersion} 或更高版本。"
+        : string.Empty;
+
     public bool HasSettings => LoadedPluginId is not null;
 
     public bool ShowAction => !IsLocal;
@@ -78,7 +87,7 @@ public sealed partial class PluginItemVm : ObservableObject
     };
 
     /// <summary>安装或更新时用强调色主按钮，卸载用轻量次按钮。</summary>
-    public bool IsPrimaryAction => !Installed || UpdateAvailable;
+    public bool IsPrimaryAction => IsMandatoryUpdate || !Installed || UpdateAvailable;
 
     public bool HasHomepage => !string.IsNullOrWhiteSpace(Entry.Homepage);
 
@@ -98,7 +107,11 @@ public sealed partial class PluginItemVm : ObservableObject
     public bool HasNotes => Notes.Length > 0;
 
     /// <summary>卡片底部那行版本号：清单插件标发布版，本地插件标本地版。</summary>
-    public string VersionText => IsLocal ? $"本地 v{Entry.Version}" : $"发布 v{Entry.Version}";
+    public string VersionText => IsLocal
+        ? $"本地 v{Entry.Version}"
+        : SecurityBlock is { } blocked
+            ? $"本地 v{blocked.Version} → 发布 v{Entry.Version}"
+            : $"发布 v{Entry.Version}";
 
     /// <summary>作者行：作者 · 版本 · 许可。清单条目没写许可就不画这一段。</summary>
     public string AuthorLine
@@ -116,12 +129,14 @@ public sealed partial class PluginItemVm : ObservableObject
         ? "已加载"
         : Installing
             ? "处理中…"
+            : IsMandatoryUpdate ? "必须更新"
             : UpdateAvailable ? "有更新"
             : Installed ? "已安装"
             : "未安装";
 
     public string ActionText => Installing
         ? "处理中…"
+        : IsMandatoryUpdate ? "立即更新"
         : UpdateAvailable ? "更新"
         : Installed ? "卸载"
         : Entry.CanDownload ? "安装" : "打开页面";
@@ -149,10 +164,16 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
     private string _lastRejectedSignature = string.Empty;
     private PluginMirror? _loadedMirror;
     private string? _highlightedPluginId;
+    private bool _securityPolicyLoading;
 
     [ObservableProperty] private string _highlightBannerText = string.Empty;
     public bool ShowHighlightBanner => !string.IsNullOrWhiteSpace(HighlightBannerText);
     partial void OnHighlightBannerTextChanged(string value) => OnPropertyChanged(nameof(ShowHighlightBanner));
+
+    /// <summary>仓库安全策略要求更新时挂在列表上方的提示，不能像普通更新提示那样被忽略。</summary>
+    [ObservableProperty] private string _securityBannerText = string.Empty;
+    public bool ShowSecurityBanner => !string.IsNullOrWhiteSpace(SecurityBannerText);
+    partial void OnSecurityBannerTextChanged(string value) => OnPropertyChanged(nameof(ShowSecurityBanner));
 
     [RelayCommand]
     private void DismissHighlight()
@@ -188,6 +209,9 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
     private void RefreshLocalState()
     {
         SyncRejected(_host.Rejected);
+
+        // 首次拉清单期间别拿旧的空列表重建一遍：拉完会统一 ApplyFilter，否则卡片会闪一下。
+        if (IsLoading) return;
         ApplyFilter();
     }
 
@@ -437,6 +461,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
                 {
                     Installing = _busyPluginIds.Contains(plugin.Id),
                     License = plugin.License ?? string.Empty,
+                    SecurityBlock = _host.SecurityBlockFor(plugin.Id),
                     LoadedPluginId = installed ? FindConfigurablePluginId(plugin) : null,
                     IsHighlighted = !string.IsNullOrWhiteSpace(_highlightedPluginId) &&
                                     string.Equals(plugin.Id, _highlightedPluginId, StringComparison.OrdinalIgnoreCase)
@@ -444,7 +469,8 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             })
             .Where(item => Matches(item.Name, item.Description, item.Entry.Id, item.Entry.KindText, item.Installed))
             .Concat(locals.Where(card => Matches(card.Name, card.Description, card.Entry.Id, card.Entry.KindText, card.Installed)))
-            .OrderByDescending(item => item.IsHighlighted)
+            .OrderByDescending(item => item.IsMandatoryUpdate)
+            .ThenByDescending(item => item.IsHighlighted)
             .ThenByDescending(item => item.IsRecommended);
 
         var previousSelectedId = SelectedPlugin?.Entry.Id;
@@ -466,7 +492,12 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
         }
 
         var total = allEntries.Length + locals.Count;
-        var updates = Displayed.Count(item => item.UpdateAvailable);
+        var updates = Displayed.Count(item => item.UpdateAvailable || item.IsMandatoryUpdate);
+        var blocked = _host.SecurityBlocked.Count;
+
+        SecurityBannerText = blocked == 0
+            ? string.Empty
+            : $"有 {blocked} 个扩展低于最低安全版本，已停止加载；请立即更新后再继续使用。";
 
         StatusText = HasPlugins
             ? Displayed.Count == total
@@ -530,7 +561,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
 
     private async Task ImportBuiltinWorkPackAsync(PluginItemVm item)
     {
-        var task = _downloads.Begin($"导入「{item.Name}」");
+        var task = _downloads.Begin($"导入「{item.Name}」", cancellable: false);
         try
         {
             var path = Path.Combine(AppContext.BaseDirectory, "Assets", "packs", "classic-acgn.json");
@@ -631,6 +662,16 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             return;
         }
 
+        // 安全策略要求更新，但仓库还没发布合规版本：不能把“立即更新”做成卸载。
+        if (item.Installed && item.IsMandatoryUpdate && !item.UpdateAvailable)
+        {
+            _busyPluginIds.Remove(item.Entry.Id);
+            item.Installing = false;
+            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{item.Name}」暂时无法更新",
+                $"仓库还没有发布 v{item.SecurityBlock!.MinVersion} 或更高版本，请稍后再试。");
+            return;
+        }
+
         // 装着的、清单里没有更新的，点它就是卸。
         if (item.Installed && !item.UpdateAvailable)
         {
@@ -680,13 +721,20 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
 
         try
         {
-            var progress = new Progress<double>(value => task.Progress = value);
-            await _host.InstallAsync(item.Entry, progress);
+            var progress = new Progress<double>(value =>
+            {
+                if (!task.IsFinished && !task.Token.IsCancellationRequested) task.Progress = value;
+            });
+            await _host.InstallAsync(item.Entry, progress, task.Token);
 
             // 装的是 libmpv，直接接上壁纸后端，不用重启也不用再找地方点检测。
             if (item.Entry.Kind == "runtime") _runtime.RefreshWallpaperBackend();
 
             _downloads.Finish(task, "完成");
+        }
+        catch (OperationCanceledException) when (task.Token.IsCancellationRequested)
+        {
+            _downloads.Finish(task, "已取消", cancelled: true);
         }
         catch (PluginInstallException exception)
         {
@@ -729,6 +777,32 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             "同意并安装");
     }
 
+    private async Task RefreshSecurityPolicyAsync()
+    {
+        if (_securityPolicyLoading) return;
+        _securityPolicyLoading = true;
+
+        try
+        {
+            var policy = await PluginSecurityPolicyCatalog.FetchAsync();
+            if (policy is null) return;
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is not null && !dispatcher.CheckAccess())
+                await dispatcher.InvokeAsync(() => _host.ApplySecurityPolicy(policy));
+            else
+                _host.ApplySecurityPolicy(policy);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("刷新插件安全策略失败", exception);
+        }
+        finally
+        {
+            _securityPolicyLoading = false;
+        }
+    }
+
     private async Task LoadPluginsAsync(PluginMirror mirror)
     {
         if (IsLoading) return;
@@ -741,6 +815,9 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
 
         try
         {
+            // 安全策略单独在后台拉，不挡仓库清单；拉回来后会通过宿主 Changed 刷新卡片。
+            _ = RefreshSecurityPolicyAsync();
+
             var plugins = await new PluginCatalog(mirror).FetchAsync();
 
             // 清单里新出现的文件先登记进信任表；已经登记过的不会被覆盖，

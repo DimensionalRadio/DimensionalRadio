@@ -254,6 +254,7 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
                                     <StackPanel VerticalAlignment="Center">
@@ -270,7 +271,12 @@
                                     <TextBlock Grid.Column="2" Text="{Binding PercentText}" Style="{StaticResource Caption}"
                                                Width="38" TextAlignment="Right" VerticalAlignment="Center" />
 
-                                    <Button Grid.Column="3" Content="用作壁纸" Style="{StaticResource GhostButton}"
+                                    <Button Grid.Column="3" Content="取消" Style="{StaticResource GhostButton}"
+                                            Padding="9,3" FontSize="{StaticResource Fs11}" Margin="8,0,0,0"
+                                            Click="CancelDownloadClicked"
+                                            Visibility="{Binding CanCancel, Converter={StaticResource BoolToVisibility}}" />
+
+                                    <Button Grid.Column="4" Content="用作壁纸" Style="{StaticResource GhostButton}"
                                             Padding="9,3" FontSize="{StaticResource Fs11}" Margin="8,0,0,0"
                                             Click="UseClicked"
                                             Visibility="{Binding CanUse, Converter={StaticResource BoolToVisibility}}" />

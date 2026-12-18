@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:views="clr-namespace:DimensionalRadio.App.Views"
              mc:Ignorable="d">
 
     <UserControl.Resources>
@@ -534,13 +535,17 @@
                             </StackPanel>
                         </ScrollViewer>
 
-                        <!-- 层 B：全高无框通透滚动歌词墙（直接浮在封面毛玻璃背景上） -->
+                        <!-- 层 B：全高无框通透滚动歌词墙（直接浮在封面毛玻璃背景上），下方接轮播信息框 -->
                         <Grid x:Name="LyricsLayer" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False">
                             <Grid.RenderTransform>
                                 <TranslateTransform x:Name="LyricsSlide" Y="0" />
                             </Grid.RenderTransform>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
 
-                            <Border x:Name="FullLyricsHost" ClipToBounds="True" Background="Transparent"
+                            <Border x:Name="FullLyricsHost" Grid.Row="0" ClipToBounds="True" Background="Transparent"
                                     Margin="0,-56,0,0" IsHitTestVisible="False"
                                     VerticalAlignment="Top" HorizontalAlignment="Stretch">
                                 <Border.OpacityMask>
@@ -553,7 +558,13 @@
                                 </Border.OpacityMask>
                             </Border>
 
-                            <StackPanel x:Name="FullLyricsMissing"
+                            <views:NoteCard Grid.Row="1" Margin="0,10,0,0" VerticalAlignment="Top" HorizontalAlignment="Stretch"
+                                            ItemsSource="{Binding NoteItems}"
+                                            Source="{Binding NoteSource}"
+                                            SwitchSourceCommand="{Binding SwitchNoteSourceCommand}"
+                                            Visibility="{Binding HasLyricsPanelPlugin, Converter={StaticResource BoolToVisibility}}" />
+
+                            <StackPanel x:Name="FullLyricsMissing" Grid.RowSpan="2"
                                         HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
                                 <TextBlock Text="未安装「歌词面板」扩展" FontSize="{StaticResource Fs14}" FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" />

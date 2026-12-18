@@ -58,8 +58,9 @@
         </Border>
 
         <!-- 视频列表 -->
-        <ScrollViewer Grid.Row="2" Margin="24,0,24,20" VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+        <ScrollViewer x:Name="VideoScroll" Grid.Row="2" Margin="24,0,24,20" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch"
+                      ScrollChanged="OnVideoScrollChanged" SizeChanged="OnVideoScrollSizeChanged">
             <Grid>
                 <TextBlock x:Name="EmptyHint" Text="下载目录中暂无视频文件" Style="{StaticResource Caption}"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,60,0,0"
@@ -124,6 +125,11 @@
                                                 Visibility="{Binding CanRedownload, Converter={StaticResource BoolToVisibility}}"
                                                 IsEnabled="{Binding CanOperate}"
                                                 Click="CompressClicked" Tag="{Binding}" />
+                                        <Button Content="取消" Style="{StaticResource GhostButton}"
+                                                Padding="10,5" FontSize="{StaticResource Fs12}" Margin="0,0,8,0"
+                                                ToolTip="取消当前下载，保留原有视频"
+                                                Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}"
+                                                Click="CancelRedownloadClicked" Tag="{Binding}" />
                                         <Button Content="删除" Style="{StaticResource GhostButton}"
                                                 Padding="10,5" FontSize="{StaticResource Fs12}"
                                                 IsEnabled="{Binding CanOperate}"

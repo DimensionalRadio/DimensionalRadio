@@ -674,9 +674,15 @@
                             </Grid.RowDefinitions>
 
                             <Grid>
-                                <TextBlock Text="{Binding Title}" FontSize="{StaticResource Fs12_5}" Margin="0,0,52,0"
-                                           TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{Binding TailText}" HorizontalAlignment="Right" FontSize="{StaticResource Fs11_5}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Title}" FontSize="{StaticResource Fs12_5}" Margin="0,0,8,0"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="1" Text="{Binding TailText}" HorizontalAlignment="Right"
+                                           VerticalAlignment="Center" FontSize="{StaticResource Fs11_5}">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
@@ -688,6 +694,10 @@
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
+                                <Button Grid.Column="2" Content="取消" Style="{StaticResource GhostButton}"
+                                        Padding="9,2" FontSize="{StaticResource Fs11}" Margin="8,0,0,0"
+                                        VerticalAlignment="Center" Command="{Binding CancelCommand}"
+                                        Visibility="{Binding CanCancel, Converter={StaticResource BoolToVisibility}}" />
                             </Grid>
 
                             <ProgressBar Grid.Row="1" Style="{StaticResource ThinProgress}" Height="3"

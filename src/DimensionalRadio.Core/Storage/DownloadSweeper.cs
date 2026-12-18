@@ -9,11 +9,11 @@ public static class DownloadSweeper
 {
     private static readonly string[] VideoExtensions = [".mp4", ".flv", ".mkv", ".webm", ".mov"];
 
-    /// <returns>删掉的文件数。</returns>
-    public static int Clean(string directory, IReadOnlyCollection<string> boundPaths,
+    /// <returns>删掉的文件完整路径，调用方拿它同步清理壁纸记忆。</returns>
+    public static IReadOnlyList<string> Clean(string directory, IReadOnlyCollection<string> boundPaths,
         IReadOnlyDictionary<string, DateTime> lastPlayed, TimeSpan age, string? extraKeepPath = null)
     {
-        if (!Directory.Exists(directory)) return 0;
+        if (!Directory.Exists(directory)) return [];
 
         var keep = boundPaths
             .Where(path => !string.IsNullOrWhiteSpace(path))
@@ -28,7 +28,7 @@ public static class DownloadSweeper
         }
 
         var cutoff = DateTime.UtcNow - age;
-        var deleted = 0;
+        var deleted = new List<string>();
 
         foreach (var file in Directory.EnumerateFiles(directory))
         {
@@ -46,7 +46,7 @@ public static class DownloadSweeper
             try
             {
                 File.Delete(fullPath);
-                deleted++;
+                deleted.Add(fullPath);
                 RadioLog.Info($"清掉了没人用的下载视频：{Path.GetFileName(file)}");
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

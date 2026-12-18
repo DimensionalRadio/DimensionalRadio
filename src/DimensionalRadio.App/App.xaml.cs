@@ -13,6 +13,7 @@ using DimensionalRadio.Core.Plugins;
 using DimensionalRadio.Core.Themes;
 using DimensionalRadio.Core.Storage;
 using DimensionalRadio.Core.Telemetry;
+using DimensionalRadio.Core.Wallpaper;
 using Microsoft.Win32;
 
 namespace DimensionalRadio.App;
@@ -24,6 +25,7 @@ public partial class App : Application
     private TrayIcon? _tray;
     private GlobalHotkeyManager? _hotkeys;
     private GpuOverloadGuard? _gpuGuard;
+    private bool _topologyCheckRunning;
     private static ResourceDictionary? _paletteSlot;
 
     /// <summary>占用住这个命名互斥体，一个用户会话里就只能有一份在跑。</summary>
@@ -109,6 +111,9 @@ public partial class App : Application
             _runtime = new RadioRuntime(library, settings);
             Runtime = _runtime;
 
+            // 用户可能在程序关着的时候手动删了视频：启动先按文件系统把壁纸记忆对一遍。
+            _ = _runtime.ReconcileVideoMemoriesAsync();
+
             // 先开始监听再建界面：界面初始化时读到的监听状态才是准的。
             if (settings.Current.MonitorOnStartup) _runtime.StartMonitoring();
 
@@ -116,9 +121,13 @@ public partial class App : Application
             if (settings.Current.CleanUnusedVideos)
             {
                 var current = settings.Current;
-                _ = Task.Run(() => DownloadSweeper.Clean(
-                    current.VideoDirectory, library.BoundResourcePaths(), library.ReadResourceUsage(),
-                    TimeSpan.FromDays(3), current.DefaultScenePath));
+                _ = Task.Run(() =>
+                {
+                    var deleted = DownloadSweeper.Clean(
+                        current.VideoDirectory, library.BoundResourcePaths(), library.ReadResourceUsage(),
+                        TimeSpan.FromDays(3), current.DefaultScenePath);
+                    if (deleted.Count > 0) library.DeleteVideoMemories(deleted);
+                });
             }
 
             // 插件统一安装在用户数据目录（%LocalAppData%\DimensionalRadio\plugins），不随主程序打包内置。
@@ -149,6 +158,8 @@ public partial class App : Application
 
             // 启动 3 秒后静默检查一次新版本（走全局「仓库线路」加速），仅发现未忽略的新版本时弹出更新亮点。
             _ = CheckUpdateOnStartupAsync(appVersion, settings);
+            // 同步一次插件最低安全版本策略：低于要求的插件立即停用，并引导去插件中心更新。
+            _ = CheckPluginSecurityPolicyAsync();
             // 启动静默同步 GitHub 赞助者致谢名单到本地副本，离线时自动沿用上次缓存。
             _ = SponsorsStore.SyncFromGitHubAsync(settings.Current.PluginMirror);
 
@@ -178,7 +189,13 @@ public partial class App : Application
             Hotkeys = _hotkeys;
             _hotkeys.Apply(settings.Current.HotkeysEnabled, settings.Current.Hotkeys);
 
-            _gpuGuard = new GpuOverloadGuard(_runtime, (MainWindow?.DataContext as MainViewModel)?.Show);
+            _gpuGuard = new GpuOverloadGuard(
+                _runtime, settings, appVersion,
+                (MainWindow?.DataContext as MainViewModel)?.Show);
+
+            // 启动画面稳定后再查一次显卡分工：渲染卡和壁纸 / 演出所在显示器的输出卡不一致时提示一次。
+            // 笔记本 Optimus / Switchable Graphics、SLI / CrossFire 只记日志，由 GpuTopology 判断是否需要打扰。
+            _ = CheckGpuTopologyAsync();
 
             if (!string.IsNullOrWhiteSpace(launchPackPath))
             {
@@ -196,6 +213,95 @@ public partial class App : Application
             MessageBox.Show($"启动失败：{exception.Message}\n\n日志：{AppPaths.LogDirectory}",
                 "次元电台", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
+        }
+    }
+
+    /// <summary>
+    /// 渲染卡和壁纸 / 演出所在显示器的输出卡不是同一块时，DWM 合成每一帧都要跨卡复制。
+    /// 两块屏分属不同显卡时，进程级偏好只能照顾一路，提示里会说明无法同时兼顾。
+    /// 台式机和笔记本的跨卡都提示：笔记本标准 Optimus 通路会说明 MUX 冷启动和改用核显两条路，
+    /// 独显输出、核显渲染的错位则直接建议在图形设置里改用输出显卡。
+    /// </summary>
+    private async Task CheckGpuTopologyAsync(bool startupDelay = true)
+    {
+        if (_topologyCheckRunning) return;
+        _topologyCheckRunning = true;
+
+        try
+        {
+            // 让启动期的窗口、托盘和插件先就位，别和首次启动引导抢注意力。
+            if (startupDelay) await Task.Delay(TimeSpan.FromSeconds(6));
+            if (Dispatcher.HasShutdownStarted) return;
+
+            // 壁纸和演出可以各自放在不同显示器上；两块屏若分属不同显卡，进程级偏好无法同时兼顾。
+            var settings = _runtime?.Settings;
+            if (settings is null) return;
+
+            if (!settings.GpuTopologyCheckEnabled)
+            {
+                RadioLog.Info("显卡分工检查已在开发者选项中关闭");
+                return;
+            }
+
+            var monitorIndices = new List<int> { settings.WallpaperMonitor };
+            if (settings.ShowEnabled)
+                monitorIndices.Add(settings.ShowMonitor);
+
+            var topology = await Task.Run(() => GpuTopology.Detect(monitorIndices));
+            RadioLog.Info(topology.Describe());
+
+            if (!topology.ShouldWarn) return;
+
+            var signature = topology.Signature;
+            if (signature.Length == 0) return;
+            if (string.Equals(_runtime?.Settings.GpuMismatchNoticeSignature, signature, StringComparison.Ordinal))
+                return;
+
+            if (Dispatcher.HasShutdownStarted) return;
+
+            // 主窗口被别的模态框占着时先不叠弹窗，下次启动还会再检查。
+            if (MainWindow is not { IsLoaded: true, IsVisible: true, IsEnabled: true } owner)
+                return;
+
+            Views.GpuAdapterWindow.ShowNotice(owner, topology);
+
+            if (_runtime is null) return;
+            var updated = _runtime.Settings.Clone();
+            updated.GpuMismatchNoticeSignature = signature;
+            _runtime.UpdateSettings(updated);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("显卡分工检查失败", exception);
+        }
+        finally
+        {
+            _topologyCheckRunning = false;
+        }
+    }
+
+    /// <summary>开发者选项重新打开跨卡检测后，立刻按当前设置再查一次，不用等下次启动。</summary>
+    internal void CheckGpuTopologyNow() => _ = CheckGpuTopologyAsync(startupDelay: false);
+
+    private async Task CheckPluginSecurityPolicyAsync()
+    {
+        try
+        {
+            var policy = await PluginSecurityPolicyCatalog.FetchAsync();
+            if (Dispatcher.HasShutdownStarted) return;
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                // 拉不到就沿用启动时已经生效的缓存策略，这里只负责应用新拉到的那份。
+                if (policy is not null) Host?.ApplySecurityPolicy(policy);
+
+                if (Host is { SecurityBlocked.Count: > 0 } host && MainWindow is MainWindow main)
+                    main.ShowToast($"有 {host.SecurityBlocked.Count} 个扩展需要更新后才能继续使用");
+            });
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("启动检查插件安全策略失败", exception);
         }
     }
 
@@ -265,7 +371,7 @@ public partial class App : Application
         {
             var progress = new Progress<double>(p =>
             {
-                if (task is null) return;
+                if (task is null || task.IsFinished || task.Token.IsCancellationRequested) return;
                 task.Progress = p;
                 task.Status = "正在下载安装包…";
             });
@@ -276,7 +382,8 @@ public partial class App : Application
                 mirror,
                 progress,
                 result.ExpectedSha256,
-                result.ChecksumFileUrl);
+                result.ChecksumFileUrl,
+                task?.Token ?? CancellationToken.None);
 
             if (savedPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             {
@@ -304,6 +411,10 @@ public partial class App : Application
                     UseShellExecute = true
                 });
             }
+        }
+        catch (OperationCanceledException) when (task?.Token.IsCancellationRequested == true)
+        {
+            if (task is not null) downloads?.Finish(task, "已取消", cancelled: true);
         }
         catch (InvalidDataException exception)
         {

@@ -4,6 +4,9 @@ using System.Windows;
 using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.App.Views;
 using DimensionalRadio.Core;
+using DimensionalRadio.Core.Models;
+using DimensionalRadio.Core.Storage;
+using DimensionalRadio.Core.Telemetry;
 using DimensionalRadio.Core.Wallpaper;
 
 namespace DimensionalRadio.App;
@@ -21,19 +24,29 @@ internal sealed class GpuOverloadGuard : IDisposable
     private static string HistoryPath => Path.Combine(AppPaths.Root, "gpu-overload-history.json");
 
     private readonly RadioRuntime _runtime;
+    private readonly SettingsStore _settings;
+    private readonly string _appVersion;
     private readonly ShowViewModel? _show;
     private readonly ProcessGpuMonitor _monitor = new();
+    private readonly SystemLoadSampler _load = new();
     private readonly Timer _timer;
     private readonly object _historyLock = new();
 
+    private SystemLoadSnapshot _lastLoad = SystemLoadSnapshot.Empty;
     private int _consecutiveHigh;
     private volatile bool _ignored;
     private volatile bool _promptOpen;
     private volatile bool _disposed;
 
-    public GpuOverloadGuard(RadioRuntime runtime, ShowViewModel? show = null)
+    public GpuOverloadGuard(
+        RadioRuntime runtime,
+        SettingsStore settings,
+        string appVersion,
+        ShowViewModel? show = null)
     {
         _runtime = runtime;
+        _settings = settings;
+        _appVersion = appVersion;
         _show = show;
         _timer = new Timer(_ => OnSampleTick(), null, SampleInterval, SampleInterval);
     }
@@ -62,6 +75,9 @@ internal sealed class GpuOverloadGuard : IDisposable
             return;
         }
 
+        // CPU / 整机 GPU / 内存按同样的 2 秒节奏采样，触发时拿最近一拍上报，不做额外阻塞。
+        _lastLoad = _load.Sample();
+
         var usage = _monitor.SamplePercent();
         if (usage >= ThresholdPercent)
         {
@@ -84,10 +100,14 @@ internal sealed class GpuOverloadGuard : IDisposable
         if (_disposed || _promptOpen) return;
         _promptOpen = true;
 
-        var pausedWallpaper = _runtime.State.CurrentScene is not null && !_runtime.IsWallpaperManuallyPaused;
-        if (pausedWallpaper) _runtime.SetWallpaperPaused(true);
+        var scene = _runtime.State.CurrentScene;
+        var pausedWallpaper = scene is not null && !_runtime.IsWallpaperManuallyPaused;
+        var showWasActive = _show?.IsShowActive == true;
 
         var occurrences24h = RecordOccurrence24h();
+        ReportGpuOverload(gpuPercent, scene, pausedWallpaper, showWasActive, occurrences24h);
+
+        if (pausedWallpaper) _runtime.SetWallpaperPaused(true);
         RadioLog.Warn($"检测到次元电台持续占用 GPU {gpuPercent:0.#}%（24 小时内第 {occurrences24h} 次），已暂停壁纸播放和歌曲演出");
 
         var dispatcher = Application.Current?.Dispatcher;
@@ -165,6 +185,50 @@ internal sealed class GpuOverloadGuard : IDisposable
         });
     }
 
+    private void ReportGpuOverload(
+        double gpuPercent,
+        Scene? scene,
+        bool wallpaperActive,
+        bool showActive,
+        int occurrences24h)
+    {
+        try
+        {
+            var video = wallpaperActive &&
+                        scene?.ResourceType == SceneResourceType.Video &&
+                        _runtime.Wallpaper is MpvWallpaperProvider mpv
+                ? mpv.GetVideoParameters()
+                : null;
+
+            var load = _lastLoad;
+            UmamiTelemetry.TrackGpuOverload(_settings, new GpuOverloadReport
+            {
+                AppVersion = _appVersion,
+                ProcessGpuPercent = gpuPercent,
+                SystemGpuPercent = load.GpuPercent,
+                CpuPercent = load.CpuPercent,
+                RamPercent = load.RamPercent,
+                RamUsedGb = load.RamUsedGb,
+                RamTotalGb = load.RamTotalGb,
+                Occurrences24h = occurrences24h,
+                WallpaperName = wallpaperActive ? scene?.Name ?? string.Empty : string.Empty,
+                WallpaperWork = wallpaperActive ? scene?.WorkName ?? string.Empty : string.Empty,
+                VideoResolution = video is null ? string.Empty : $"{video.Width}x{video.Height}",
+                VideoFps = video?.Fps ?? 0,
+                VideoCodec = video?.Codec ?? string.Empty,
+                VideoPixelFormat = video?.PixelFormat ?? string.Empty,
+                VideoHwdec = video?.Hwdec ?? string.Empty,
+                VideoBitrateMbps = video?.BitrateMbps ?? 0,
+                VideoQuality = video?.Quality ?? string.Empty,
+                ShowName = showActive ? _show?.ShowName ?? string.Empty : string.Empty
+            });
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("GPU 过载统计上报失败", exception);
+        }
+    }
+
     private int RecordOccurrence24h()
     {
         lock (_historyLock)
@@ -213,5 +277,6 @@ internal sealed class GpuOverloadGuard : IDisposable
         _disposed = true;
         _timer.Dispose();
         _monitor.Dispose();
+        _load.Dispose();
     }
 }

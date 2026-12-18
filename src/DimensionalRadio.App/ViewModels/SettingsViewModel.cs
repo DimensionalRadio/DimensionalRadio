@@ -51,6 +51,11 @@ public sealed record WallpaperScaleModeOption(WallpaperScaleMode Value, string L
     public override string ToString() => Label;
 }
 
+public sealed record WallpaperVideoLoadModeOption(WallpaperVideoLoadMode Value, string Label)
+{
+    public override string ToString() => Label;
+}
+
 /// <summary>通知页多选显示器的单条勾选项。</summary>
 public partial class ToastMonitorOption(int index, string label, bool isSelected, Action? onChanged = null) : ObservableObject
 {
@@ -243,6 +248,14 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         new(WallpaperScaleMode.Stretch, "拉伸"),
         new(WallpaperScaleMode.Center, "居中")
     ];
+
+    [ObservableProperty] private WallpaperVideoLoadModeOption _selectedWallpaperVideoLoadMode = new(WallpaperVideoLoadMode.MemoryCache, "按需缓存（最多 128 MiB）");
+
+    public IReadOnlyList<WallpaperVideoLoadModeOption> WallpaperVideoLoadModes { get; } =
+    [
+        new(WallpaperVideoLoadMode.MemoryCache, "按需缓存（最多 128 MiB）"),
+        new(WallpaperVideoLoadMode.Disk, "直接读磁盘")
+    ];
     [ObservableProperty] private bool _autoSwitch = true;
     [ObservableProperty] private double _threshold = 0.7;
     [ObservableProperty] private int _cooldown = 20;
@@ -282,10 +295,22 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private bool _taskbarControllerShowLyrics = true;
     [ObservableProperty] private bool _taskbarControllerLocked;
     [ObservableProperty] private TaskbarControllerPosition _taskbarControllerPosition = TaskbarControllerPosition.Auto;
+    [ObservableProperty] private TaskbarCoverProgressStyle _taskbarControllerCoverProgress = TaskbarCoverProgressStyle.Line;
+    [ObservableProperty] private TaskbarCoverHoverMode _taskbarControllerCoverHover = TaskbarCoverHoverMode.Slight;
+    [ObservableProperty] private TrackToastClickAction _taskbarControllerCoverClickAction = TrackToastClickAction.OpenNowPlaying;
 
     public bool IsTaskbarPositionAuto => TaskbarControllerPosition == TaskbarControllerPosition.Auto;
     public bool IsTaskbarPositionRight => TaskbarControllerPosition == TaskbarControllerPosition.Right;
     public bool IsTaskbarPositionLeft => TaskbarControllerPosition == TaskbarControllerPosition.Left;
+    public bool IsTaskbarCoverProgressOff => TaskbarControllerCoverProgress == TaskbarCoverProgressStyle.Off;
+    public bool IsTaskbarCoverProgressLine => TaskbarControllerCoverProgress == TaskbarCoverProgressStyle.Line;
+    public bool IsTaskbarCoverProgressFill => TaskbarControllerCoverProgress == TaskbarCoverProgressStyle.Fill;
+    public bool IsTaskbarCoverHoverSlight => TaskbarControllerCoverHover == TaskbarCoverHoverMode.Slight;
+    public bool IsTaskbarCoverHoverZoom => TaskbarControllerCoverHover == TaskbarCoverHoverMode.Zoom;
+    public bool IsTaskbarCoverHoverPreview => TaskbarControllerCoverHover == TaskbarCoverHoverMode.Preview;
+    public bool IsTaskbarCoverHoverNone => TaskbarControllerCoverHover == TaskbarCoverHoverMode.None;
+    public bool IsTaskbarCoverClickNowPlaying => TaskbarControllerCoverClickAction != TrackToastClickAction.OpenPlayer;
+    public bool IsTaskbarCoverClickPlayer => TaskbarControllerCoverClickAction == TrackToastClickAction.OpenPlayer;
 
     private bool _resetTaskbarOffsetPending;
 
@@ -640,6 +665,57 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         }
     }
 
+    /// <summary>开发者选项：跨卡渲染检测开关（默认开启，关闭时弹确认提示）。</summary>
+    public bool GpuTopologyCheckEnabled
+    {
+        get => _runtime.Settings.GpuTopologyCheckEnabled;
+        set
+        {
+            if (value == _runtime.Settings.GpuTopologyCheckEnabled) return;
+
+            if (!value)
+            {
+                Window? owner = Application.Current.Windows.OfType<Views.DeveloperWindow>().FirstOrDefault()
+                    ?? Application.Current.MainWindow;
+
+                var confirmed = Views.ConfirmWindow.Show(owner, "关闭跨卡渲染检测",
+                    "此项用于检测渲染卡和壁纸 / 演出所在显示器的输出卡不一致，并在台式机或笔记本跨卡时提示一次。关闭后将不再检测和提示，确定关闭吗？",
+                    "确定关闭");
+                if (!confirmed)
+                {
+                    OnPropertyChanged();
+                    return;
+                }
+
+                RadioLog.Warn("开发者选项：跨卡渲染检测已关闭");
+            }
+            else
+            {
+                RadioLog.Info("开发者选项：跨卡渲染检测已开启");
+            }
+
+            var settings = _runtime.Settings.Clone();
+            settings.GpuTopologyCheckEnabled = value;
+            _runtime.UpdateSettings(settings);
+            OnPropertyChanged();
+
+            // 重新打开后不用等下次启动。开发者选项还开着就先记下来，等它关掉再查，
+            // 免得跨卡提示叠在开发者小窗上。
+            if (!value)
+            {
+                _gpuTopologyCheckPending = false;
+            }
+            else if (Application.Current.Windows.OfType<Views.DeveloperWindow>().Any())
+            {
+                _gpuTopologyCheckPending = true;
+            }
+            else if (Application.Current is App app)
+            {
+                app.CheckGpuTopologyNow();
+            }
+        }
+    }
+
     /// <summary>
     /// 开发者小窗里各插件贡献的项：插件声明 Category=Developer 的设置项。
     /// 每次开窗现收——插件卸载或重载后跟着变，插件不在项就不在。
@@ -694,9 +770,18 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         var window = new DeveloperWindow { DataContext = this };
         if (Application.Current.MainWindow is { } owner) window.Owner = owner;
         window.ShowDialog();
+
+        if (_gpuTopologyCheckPending)
+        {
+            _gpuTopologyCheckPending = false;
+            if (Application.Current is App app) app.CheckGpuTopologyNow();
+        }
     }
 
     private int _developerTaps;
+
+    /// <summary>开发者选项里重新打开了跨卡检测，等小窗关掉后再跑，避免提示叠在设置窗上。</summary>
+    private bool _gpuTopologyCheckPending;
 
     private static readonly ColorSchemeOption ImportThemeTile = ColorSchemeOption.CreateImportTile();
 
@@ -728,6 +813,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _colorScheme = "Dark";
     [ObservableProperty] private bool _followCoverAccent;
     [ObservableProperty] private bool _nowPlayingSpectrumFollowCover = true;
+    [ObservableProperty] private bool _nowPlayingShowHotComments = true;
 
     public bool ShowCoverAccentStatus => FollowCoverAccent;
     public bool HasActiveCoverAccent => FollowCoverAccent && !string.IsNullOrWhiteSpace(App.ActiveCoverAccentHex);
@@ -1215,6 +1301,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.EnableDeband = EnableDeband;
         settings.WallpaperMonitor = WallpaperMonitor;
         settings.WallpaperScaleMode = SelectedWallpaperScaleMode?.Value ?? WallpaperScaleMode.Fill;
+        settings.WallpaperVideoLoadMode = SelectedWallpaperVideoLoadMode?.Value ?? WallpaperVideoLoadMode.MemoryCache;
         settings.AutoSwitchEnabled = AutoSwitch;
         settings.ConfidenceThreshold = Math.Clamp(Threshold, 0.5, 1.0);
         settings.CooldownSeconds = Cooldown;
@@ -1226,6 +1313,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.ColorScheme = ColorScheme;
         settings.FollowCoverAccent = FollowCoverAccent;
         settings.NowPlayingSpectrumFollowCover = NowPlayingSpectrumFollowCover;
+        settings.NowPlayingShowHotComments = NowPlayingShowHotComments;
         settings.DownloadDirectory = DownloadDirectory.Trim();
         settings.CleanUnusedVideos = CleanUnusedVideos;
         settings.TaskbarCover = TaskbarCover;
@@ -1238,6 +1326,9 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.TaskbarControllerShowLyrics = TaskbarControllerShowLyrics;
         settings.TaskbarControllerLocked = TaskbarControllerLocked;
         settings.TaskbarControllerPosition = TaskbarControllerPosition;
+        settings.TaskbarControllerCoverProgress = TaskbarControllerCoverProgress;
+        settings.TaskbarControllerCoverHover = TaskbarControllerCoverHover;
+        settings.TaskbarControllerCoverClickAction = TaskbarControllerCoverClickAction;
         if (_resetTaskbarOffsetPending)
         {
             settings.TaskbarControllerOffsetX = 0;
@@ -1357,6 +1448,8 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         if (WallpaperMonitors.All(monitor => monitor.Index != WallpaperMonitor)) WallpaperMonitor = 0;
         SelectedWallpaperScaleMode = WallpaperScaleModes.FirstOrDefault(m => m.Value == settings.WallpaperScaleMode)
             ?? WallpaperScaleModes[0];
+        SelectedWallpaperVideoLoadMode = WallpaperVideoLoadModes.FirstOrDefault(m => m.Value == settings.WallpaperVideoLoadMode)
+            ?? WallpaperVideoLoadModes[0];
 
         AutoSwitch = settings.AutoSwitchEnabled;
         Threshold = settings.ConfidenceThreshold;
@@ -1369,6 +1462,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ColorScheme = settings.ColorScheme;
         FollowCoverAccent = settings.FollowCoverAccent;
         NowPlayingSpectrumFollowCover = settings.NowPlayingSpectrumFollowCover;
+        NowPlayingShowHotComments = settings.NowPlayingShowHotComments;
         DownloadDirectory = settings.DownloadDirectory;
         CleanUnusedVideos = settings.CleanUnusedVideos;
         TaskbarCover = settings.TaskbarCover;
@@ -1381,6 +1475,11 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         TaskbarControllerShowLyrics = settings.TaskbarControllerShowLyrics;
         TaskbarControllerLocked = settings.TaskbarControllerLocked;
         TaskbarControllerPosition = settings.TaskbarControllerPosition;
+        TaskbarControllerCoverProgress = settings.TaskbarControllerCoverProgress;
+        TaskbarControllerCoverHover = settings.TaskbarControllerCoverHover;
+        TaskbarControllerCoverClickAction = settings.TaskbarControllerCoverClickAction == TrackToastClickAction.OpenPlayer
+            ? TrackToastClickAction.OpenPlayer
+            : TrackToastClickAction.OpenNowPlaying;
         PauseOnFullscreen = settings.PauseOnFullscreen;
         WallpaperAudioEnabled = settings.WallpaperAudioEnabled;
         WallpaperVolume = Math.Clamp(settings.WallpaperVolume, 0, 100);
@@ -1463,11 +1562,18 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
         foreach (var plugin in _host.Loaded)
         {
-            var items = plugin.Settings
+            var items = OrderPluginSettings(plugin.Id, plugin.Settings)
                 .Select(setting =>
                 {
                     var key = $"{plugin.Id}.{setting.Key}";
                     var value = _pluginValues.TryGetValue(key, out var stored) ? stored : setting.DefaultValue;
+                    var migrated = NormalizeLegacySettingValue(plugin.Id, setting, value);
+                    if (!string.Equals(migrated, value, StringComparison.Ordinal))
+                    {
+                        value = migrated;
+                        _pluginValues[key] = value;
+                        _runtime.Settings.SetPluginValue(plugin.Id, setting.Key, value);
+                    }
                     var item = new PluginSettingVm(setting, plugin.Id, value,
                         v => OnPluginValueChanged(plugin.Id, setting.Key, v));
                     item.SetLock(() => _host.IsHeldByShow(plugin.Id), plugin.Name);
@@ -1538,6 +1644,104 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     /// 没填组的项也归一段，位置按它自己在声明里的序号走——"启用"这类门禁开关排在最前。
     /// 声明为开发者选项的项不进设置页，它们在开发者小窗（关于页彩蛋入口）里按插件分组渲染。
     /// </summary>
+    /// <summary>一个分区：带标题的用标题和细线隔开；无标题的排在最前面直接平铺。全部展开，不折叠。</summary>
+    private sealed record PluginSettingGroup(string? Title, string[] Keys);
+
+    // 插件设置的展示布局（宿主侧重排，不动插件声明）：先平铺最关键的几项，其余按用途分折叠分区。
+    // 没列进布局的项（enabled 总开关、开发者项、插件以后新增的项）按原顺序收到最后，原分组照旧。
+    private static readonly Dictionary<string, PluginSettingGroup[]> PluginSettingLayouts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["spectrum"] =
+        [
+            new(null, ["style", "bands", "height"]),
+            new("颜色与灵敏度", ["color", "colorHex", "sensitivity", "peaks"]),
+            new("位置与窗口", ["anchor", "pinToDesktop", "immersive", "showFrame", "locked", "clickThrough"])
+        ],
+        ["media-card"] =
+        [
+            new(null, ["theme"]),
+            new("显示内容", ["romanization", "translation"]),
+            new("外观", ["coverBackdrop", "accentFromCover", "autoInverse", "wavyProgress"]),
+            new("频谱", ["spectrumMode", "spectrumStyle", "spectrumBands", "spectrumSensitivity"]),
+            new("位置与窗口", ["pinToDesktop", "topmost", "clickThrough", "locked"])
+        ],
+        ["nixie-clock"] =
+        [
+            new(null, ["clock-size", "divergence-mode", "show-seconds", "use-24-hour", "show-background"]),
+            new("位置与窗口", ["pinToDesktop", "always-on-top", "click-through"])
+        ],
+        ["dynamic-weather"] =
+        [
+            new(null, ["city", "layout", "theme"]),
+            new("天气与数据", ["source", "refreshMinutes"]),
+            new("外观", ["autoInverse", "hideEffectsWhenTransparent", "enableAnimation", "audioReactive"]),
+            new("位置与窗口", ["pinToDesktop", "topmost", "clickThrough", "locked"])
+        ],
+        ["system-monitor"] =
+        [
+            new(null, ["layout", "theme"]),
+            new("显示", ["showNetwork", "heatColor", "intervalMs"]),
+            new("位置与窗口", ["pinToDesktop", "topmost", "clickThrough", "locked"])
+        ],
+        ["lyrics-panel"] =
+        [
+            new("显示内容", ["translation", "romanization", "background"]),
+            new("外观", ["autoInverse"]),
+            new("位置与窗口", ["pinToDesktop", "topmost", "clickThrough", "locked"])
+        ],
+        ["lyrics-offset"] =
+        [
+            new(null, ["offset"]),
+            new("位置与窗口", ["pinToDesktop", "locked"])
+        ],
+        ["remote-control"] =
+        [
+            new(null, ["port"]),
+            new("提示与配对", ["show-pairing", "show-toast"])
+        ],
+        ["lyrics"] =
+        [
+            new("歌词源", ["source.apple", "source.netease", "source.qq", "source.kugou", "source.lrclib"]),
+            new("歌词清洗", ["simplified", "infoLines", "furigana", "placeholder"])
+        ]
+    };
+
+    /// <summary>把旧版开关值迁移成二选一模式的选项值（如时钟的 divergence-mode 旧 true/false → 世界线探测器/时钟）。</summary>
+    private static string NormalizeLegacySettingValue(string pluginId, PluginSetting setting, string value)
+    {
+        if (setting.Type != PluginSettingType.Choice) return value;
+        if (!string.Equals(pluginId, "nixie-clock", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(setting.Key, "divergence-mode", StringComparison.Ordinal)) return value;
+        if (setting.Choices is not { Count: > 0 } choices || choices.Contains(value)) return value;
+
+        return value is "true" or "True" or "1" ? choices[^1] : choices[0];
+    }
+
+    /// <summary>按布局重排插件的设置项：把项改成布局里的分区标题并排好顺序；布局没提到的项原样接在后面。</summary>
+    private static IEnumerable<PluginSetting> OrderPluginSettings(string pluginId, IReadOnlyList<PluginSetting> settings)
+    {
+        if (!PluginSettingLayouts.TryGetValue(pluginId, out var groups) || groups.Length == 0) return settings;
+
+        var remaining = settings.ToList();
+        var ordered = new List<PluginSetting>(settings.Count);
+
+        foreach (var group in groups)
+        {
+            foreach (var key in group.Keys)
+            {
+                var index = remaining.FindIndex(item => string.Equals(item.Key, key, StringComparison.Ordinal));
+                if (index < 0) continue;
+
+                var item = remaining[index];
+                remaining.RemoveAt(index);
+                ordered.Add(item with { Group = group.Title, GroupHint = null });
+            }
+        }
+
+        ordered.AddRange(remaining);
+        return ordered;
+    }
+
     private static List<PluginSettingsSection> Sections(PluginSettingVm[] items)
     {
         items = items.Where(item => item.Setting.Category != PluginSettingCategory.Developer).ToArray();
@@ -1743,6 +1947,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     partial void OnEnableDebandChanged(bool value) => ScheduleSave();
     partial void OnWallpaperMonitorChanged(int value) => ScheduleSave();
     partial void OnSelectedWallpaperScaleModeChanged(WallpaperScaleModeOption value) => ScheduleSave();
+    partial void OnSelectedWallpaperVideoLoadModeChanged(WallpaperVideoLoadModeOption value) => ScheduleSave();
     partial void OnWallpaperMonitorsChanged(IReadOnlyList<MonitorBounds> value) =>
         OnPropertyChanged(nameof(HasMultipleMonitors));
     partial void OnDownloadDirectoryChanged(string value) => ScheduleSave();
@@ -1768,6 +1973,75 @@ partial void OnTaskbarControllerPositionChanged(TaskbarControllerPosition value)
     OnPropertyChanged(nameof(IsTaskbarPositionAuto));
     OnPropertyChanged(nameof(IsTaskbarPositionRight));
     OnPropertyChanged(nameof(IsTaskbarPositionLeft));
+}
+
+partial void OnTaskbarControllerCoverProgressChanged(TaskbarCoverProgressStyle value)
+{
+    OnPropertyChanged(nameof(IsTaskbarCoverProgressOff));
+    OnPropertyChanged(nameof(IsTaskbarCoverProgressLine));
+    OnPropertyChanged(nameof(IsTaskbarCoverProgressFill));
+}
+
+partial void OnTaskbarControllerCoverHoverChanged(TaskbarCoverHoverMode value)
+{
+    OnPropertyChanged(nameof(IsTaskbarCoverHoverSlight));
+    OnPropertyChanged(nameof(IsTaskbarCoverHoverZoom));
+    OnPropertyChanged(nameof(IsTaskbarCoverHoverPreview));
+    OnPropertyChanged(nameof(IsTaskbarCoverHoverNone));
+}
+
+[RelayCommand]
+private void SelectTaskbarCoverProgressOff() => SelectTaskbarCoverProgress(TaskbarCoverProgressStyle.Off);
+
+[RelayCommand]
+private void SelectTaskbarCoverProgressLine() => SelectTaskbarCoverProgress(TaskbarCoverProgressStyle.Line);
+
+[RelayCommand]
+private void SelectTaskbarCoverProgressFill() => SelectTaskbarCoverProgress(TaskbarCoverProgressStyle.Fill);
+
+private void SelectTaskbarCoverProgress(TaskbarCoverProgressStyle style)
+{
+    if (TaskbarControllerCoverProgress == style) return;
+    TaskbarControllerCoverProgress = style;
+    Persist();
+}
+
+[RelayCommand]
+private void SelectTaskbarCoverHoverSlight() => SelectTaskbarCoverHover(TaskbarCoverHoverMode.Slight);
+
+[RelayCommand]
+private void SelectTaskbarCoverHoverZoom() => SelectTaskbarCoverHover(TaskbarCoverHoverMode.Zoom);
+
+[RelayCommand]
+private void SelectTaskbarCoverHoverPreview() => SelectTaskbarCoverHover(TaskbarCoverHoverMode.Preview);
+
+[RelayCommand]
+private void SelectTaskbarCoverHoverNone() => SelectTaskbarCoverHover(TaskbarCoverHoverMode.None);
+
+private void SelectTaskbarCoverHover(TaskbarCoverHoverMode mode)
+{
+    if (TaskbarControllerCoverHover == mode) return;
+    TaskbarControllerCoverHover = mode;
+    Persist();
+}
+
+partial void OnTaskbarControllerCoverClickActionChanged(TrackToastClickAction value)
+{
+    OnPropertyChanged(nameof(IsTaskbarCoverClickNowPlaying));
+    OnPropertyChanged(nameof(IsTaskbarCoverClickPlayer));
+}
+
+[RelayCommand]
+private void SelectTaskbarCoverClickNowPlaying() => SelectTaskbarCoverClick(TrackToastClickAction.OpenNowPlaying);
+
+[RelayCommand]
+private void SelectTaskbarCoverClickPlayer() => SelectTaskbarCoverClick(TrackToastClickAction.OpenPlayer);
+
+private void SelectTaskbarCoverClick(TrackToastClickAction action)
+{
+    if (TaskbarControllerCoverClickAction == action) return;
+    TaskbarControllerCoverClickAction = action;
+    Persist();
 }
 
 [RelayCommand]
@@ -1884,6 +2158,12 @@ private void OnToastMonitorToggled()
     }
 
     partial void OnNowPlayingSpectrumFollowCoverChanged(bool value)
+    {
+        if (_suppress) return;
+        Persist();
+    }
+
+    partial void OnNowPlayingShowHotCommentsChanged(bool value)
     {
         if (_suppress) return;
         Persist();
@@ -2077,12 +2357,13 @@ private void OnToastMonitorToggled()
             new("显示桌面歌词", "常规 · 桌面歌词", "控制桌面歌词开关，以及翻译、罗马音、逐字扫描与自动反色", "歌词 翻译 罗马音 逐字 扫描 反色 lyrics", SelectGeneral),
 
             // 常规 · 任务栏控制器
-            new("任务栏控制器", "常规 · 任务栏控制器", "在任务栏显示迷你封面、歌词与播放控制按钮，支持自动避让与锁定位置", "任务栏 控制器 迷你 播放条 歌词 锁定 自动避让 taskbar controller", SelectGeneral),
+            new("任务栏控制器", "常规 · 任务栏控制器", "在任务栏显示迷你封面、歌词与播放控制按钮，支持自动避让与锁定位置", "任务栏 控制器 迷你 播放条 歌词 锁定 自动避让 封面 进度 悬停 大图 点击 打开播放器 taskbar controller", SelectGeneral),
 
             // 常规 · 跟播与识别
             new("启动时自动监听播放", "常规 · 跟播与识别", "开启后启动软件即自动监听系统媒体播放状态", "自动监听 跟播 启动 播放 smtc", SelectGeneral),
             new("精准进度", "常规 · 跟播与识别", "网易云、酷狗、Apple Music 直接读播放器内存取位置，关掉改用系统上报", "内存 进度 同步 网易云 酷狗 apple music smtc", SelectGeneral),
             new("高清封面增强", "常规 · 跟播与识别", "自动拉取高清专辑封面替代模糊缩略图", "封面 高清 增强 专辑 artwork cover", SelectGeneral),
+            new("正在播放显示热评", "常规 · 跟播与识别", "正在播放页歌词下方轮播显示网易云热评和光玉寄语", "热评 评论 网易云 光玉 献给麻枝准先生的光玉 纪念墙 麻枝准 正在播放 歌词 轮播", SelectGeneral),
             new("进度补偿", "常规 · 跟播与识别", "调节播放器上报位置与实际出声之间的毫秒级时差", "补偿 延迟 偏移 提前 毫秒 lead", SelectGeneral),
             new("忽略浏览器媒体", "常规 · 跟播与识别", "跳过浏览器标签页播放的媒体会话，避免误识别", "浏览器 chrome edge firefox smtc 忽略", SelectGeneral),
             new("识别门槛", "常规 · 跟播与识别", "调整歌名匹配作品时的最低置信度阈值", "识别 阈值 灵敏度 匹配 置信度", SelectGeneral),
@@ -2095,6 +2376,7 @@ private void OnToastMonitorToggled()
             new("切换冷却", "壁纸 · 壁纸播放", "连续切歌时限制壁纸切换的最短间隔秒数", "冷却 间隔 秒数 切歌 防抖", SelectWallpaper),
             new("壁纸显示器", "壁纸 · 壁纸播放", "选择动态壁纸播放所在的目标显示器", "显示器 屏幕 多屏 副屏 主屏 monitor", SelectWallpaper),
             new("填充方式", "壁纸 · 壁纸播放", "调整视频壁纸的填充、适应、拉伸或居中显示方式", "填充 适应 拉伸 居中 裁剪 比例 scale", SelectWallpaper),
+            new("视频加载方式", "壁纸 · 壁纸播放", "内存缓存随播放按需增长、最多占用 128 MiB，或直接读磁盘", "加载 方式 按需 内存 缓存 磁盘 预读 占用 video cache disk", SelectWallpaper),
             new("全屏应用时自动暂停壁纸", "壁纸 · 壁纸播放", "检测到前台全屏游戏或全屏视频时自动暂停壁纸", "全屏 暂停 游戏 省电 gpu", SelectWallpaper),
             new("壁纸声音与音量", "壁纸 · 壁纸播放", "开关动态壁纸音轨并调节音量百分比", "静音 音量 声音 音频 mute volume", SelectWallpaper),
             new("桌面默认场景", "壁纸 · 壁纸播放", "没有曲目匹配到作品时展示的兜底动态壁纸", "默认壁纸 默认场景 兜底", SelectWallpaper),

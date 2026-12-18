@@ -591,6 +591,11 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
     {
         _visuals?.Clear();
         _canvas.Children.Clear();
+        // 样式切换或改尺寸后从头开始，上一套样式留下的峰值和跟随状态别带过来
+        Array.Clear(_peakTrackers);
+        Array.Clear(_followers);
+        Array.Clear(_frameLevels);
+        Array.Clear(_framePeaks);
 
         var rawBands = ResolveRawBands(config);
         var visualBands = config.Immersive ? rawBands * 2 : rawBands;
@@ -745,12 +750,12 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
         _lastFrameTimestamp = timestamp;
         if (elapsed > SpectrumMotion.MaximumFrameElapsed) elapsed = SpectrumMotion.MaximumFrameElapsed;
 
-        var isBarStyle = config.Style is SpectrumStyle.Bars or SpectrumStyle.MirroredBars;
+        var isBarStyle = SpectrumStyleCatalog.UsesBarAnimation(config.Style);
         if (isBarStyle)
         {
             _visuals.ApplyLevels(_target.AsSpan(0, count), animate: true, SpectrumMotion.FastDuration);
             for (var index = 0; index < count; index++)
-                _peakTrackers[index].Observe(_target[index]);
+                _peakTrackers[index].Advance(_target[index], elapsed);
         }
         else
         {
@@ -766,8 +771,8 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
             _visuals.ApplyLevels(_frameLevels.AsSpan(0, count), animate: false);
             _visuals.ApplyPeaks(_framePeaks.AsSpan(0, count));
 
-            // 全部落定就停帧循环，安静的歌不让计时器空转。
-            if (settled && AllSilent(_target.AsSpan(0, count))) return;
+            // 全部落定就停帧循环，安静的歌不让计时器空转；残影的下坠峰值还没落完就接着跑
+            if (settled && _visuals.IsSettled && AllSilent(_target.AsSpan(0, count))) return;
         }
 
         if (isBarStyle)

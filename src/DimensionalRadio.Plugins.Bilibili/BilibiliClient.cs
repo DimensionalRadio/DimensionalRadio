@@ -320,31 +320,44 @@ public sealed partial class BilibiliClient
         _ => 0
     };
 
-    /// <summary>下载到指定路径；带独立音轨时先各自拉流再无损混流为带声音的标准 mp4。</summary>
+    /// <summary>下载到指定路径；完整落入同目录临时文件后再替换，取消时不留下半成品或破坏已有文件。</summary>
     public async Task<long> DownloadAsync(BilibiliStream stream, string path, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(stream.AudioUrl))
-            return await DownloadFileAsync(stream.Url, stream.Size, path, p => progress?.Report(p), cancellationToken);
-
+        var stagingPath = $"{path}.{Guid.NewGuid():N}.download.tmp";
         var videoTemp = $"{path}.{Guid.NewGuid():N}.v.m4s";
         var audioTemp = $"{path}.{Guid.NewGuid():N}.a.m4s";
+
         try
         {
-            await DownloadFileAsync(stream.Url, stream.Size, videoTemp, p => progress?.Report(p * 0.85), cancellationToken);
-            await DownloadFileAsync(stream.AudioUrl, stream.AudioSize, audioTemp, p => progress?.Report(0.85 + p * 0.13), cancellationToken);
-
-            if (!Fmp4Muxer.TryMux(videoTemp, audioTemp, path))
+            long bytes;
+            if (string.IsNullOrWhiteSpace(stream.AudioUrl))
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.Move(videoTemp, path, overwrite: true);
+                bytes = await DownloadFileAsync(stream.Url, stream.Size, stagingPath, p => progress?.Report(p), cancellationToken);
+            }
+            else
+            {
+                await DownloadFileAsync(stream.Url, stream.Size, videoTemp, p => progress?.Report(p * 0.85), cancellationToken);
+                await DownloadFileAsync(stream.AudioUrl, stream.AudioSize, audioTemp, p => progress?.Report(0.85 + p * 0.13), cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (!Fmp4Muxer.TryMux(videoTemp, audioTemp, stagingPath))
+                {
+                    File.Move(videoTemp, stagingPath, overwrite: true);
+                }
+
+                bytes = new FileInfo(stagingPath).Length;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Move(stagingPath, path, overwrite: true);
             progress?.Report(1.0);
-            return new FileInfo(path).Length;
+            return bytes;
         }
         finally
         {
+            try { if (File.Exists(stagingPath)) File.Delete(stagingPath); } catch { }
             try { if (File.Exists(videoTemp)) File.Delete(videoTemp); } catch { }
             try { if (File.Exists(audioTemp)) File.Delete(audioTemp); } catch { }
         }
@@ -418,6 +431,10 @@ public sealed partial class BilibiliClient
         try
         {
             response = await Http.SendAsync(request, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {

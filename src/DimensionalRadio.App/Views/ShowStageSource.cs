@@ -8,6 +8,7 @@ using DimensionalRadio.Core;
 using DimensionalRadio.Core.Show;
 using DimensionalRadio.Core.Wallpaper;
 using DimensionalRadio.Plugins;
+using DimensionalRadio.Plugins.Shared;
 
 namespace DimensionalRadio.App.Views;
 
@@ -18,7 +19,8 @@ namespace DimensionalRadio.App.Views;
 internal sealed class ShowStageSource : IDisposable
 {
     private Thread? _thread;
-    private Dispatcher? _dispatcher;
+    private volatile Dispatcher? _dispatcher;
+    private volatile bool _disposed;
     private StageSnapshot? _snapshot;
     private Window? _window;
     private IntPtr _handle;
@@ -66,7 +68,12 @@ internal sealed class ShowStageSource : IDisposable
 
         dispatcher.BeginInvoke(() =>
         {
-            if (_snapshot is not null) _snapshot.BeatPulse = pulse;
+            if (_snapshot is null) return;
+            _snapshot.BeatPulse = pulse;
+
+            // 警戒线在舞台线程上本地维护脉冲包络，这里保证专属线程每拍都能喂到新鲜脉冲，
+            // 即使主线程正忙、VM 里的衰减暂时停住也不会断拍
+            if (_snapshot.Layout == StageLayout.Crime) _snapshot.NotifyBeatTick();
         }, DispatcherPriority.Input);
     }
 
@@ -115,16 +122,26 @@ internal sealed class ShowStageSource : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+
         var dispatcher = _dispatcher;
         var window = _window;
         if (dispatcher is not null && !dispatcher.HasShutdownStarted)
         {
             // 关窗只是异步通知舞台线程，别让主线程在这里等一个正在渲染的 Dispatcher。
-            dispatcher.BeginInvoke(() =>
+            try
             {
-                window?.Close();
-                dispatcher.InvokeShutdown();
-            }, DispatcherPriority.Send);
+                dispatcher.BeginInvoke(() =>
+                {
+                    window?.Close();
+                    dispatcher.InvokeShutdown();
+                }, DispatcherPriority.Send);
+            }
+            catch (InvalidOperationException)
+            {
+                // Dispatcher 已经开始关停了，Run 的 finally 会收尾。
+            }
         }
 
         _thread = null;
@@ -138,7 +155,10 @@ internal sealed class ShowStageSource : IDisposable
     {
         try
         {
-            _dispatcher = Dispatcher.CurrentDispatcher;
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            _dispatcher = dispatcher;
+            if (_disposed) return;
+
             RadioLog.Info($"演出源线程：{Environment.CurrentManagedThreadId}");
             _snapshot = new StageSnapshot { PanelFactory = _viewModel.CreateShowPanel };
             var view = new ShowStageView
@@ -166,6 +186,9 @@ internal sealed class ShowStageSource : IDisposable
                     Child = view
                 }
             };
+
+            // Dispose 可能在窗口构造期间插进来：已经作废就别再显示这个源窗口。
+            if (_disposed) return;
 
             _window.Show();
             ApplyMonitorBounds(_window, monitor);
@@ -245,10 +268,11 @@ internal sealed class StageSceneFrame
     public bool IsTranslationVisible { get; init; }
     public bool IsRomanizationVisible { get; init; }
     public bool IsProgressVisible { get; init; }
+    public bool ShowStageHeader { get; init; } = true;
     public bool IsPlaying { get; init; }
     public bool IsVinyl { get; init; }
     public StageLayout Layout { get; init; }
-    public string SpectrumStyle { get; init; } = "对称柱状";
+    public string SpectrumStyle { get; init; } = SpectrumStyleCatalog.DefaultShowStyleName;
     public bool BlockDesktop { get; init; }
     public bool HideBackdrop { get; init; }
     public double BeatPulse { get; init; }
@@ -258,6 +282,8 @@ internal sealed class StageSceneFrame
     public ImageSource? Cover { get; init; }
     public string? CoverAccentHex { get; init; }
     public string Title { get; init; } = "次元电台";
+    /// <summary>特效匹配用的歌名：播放器标题 + 原名还原结果，舞台显示仍用 Title。</summary>
+    public string EffectTitle { get; init; } = "次元电台";
     public string Artist { get; init; } = "等待音乐开始";
     public string LyricText { get; init; } = string.Empty;
     public string LyricTranslation { get; init; } = string.Empty;
@@ -283,10 +309,11 @@ internal sealed partial class StageSnapshot : ObservableObject
     [ObservableProperty] private bool _isTranslationVisible;
     [ObservableProperty] private bool _isRomanizationVisible;
     [ObservableProperty] private bool _isProgressVisible;
+    [ObservableProperty] private bool _showStageHeader = true;
     [ObservableProperty] private bool _isPlaying;
     [ObservableProperty] private bool _isVinyl;
     [ObservableProperty] private StageLayout _layout;
-    [ObservableProperty] private string _spectrumStyle = "对称柱状";
+    [ObservableProperty] private string _spectrumStyle = SpectrumStyleCatalog.DefaultShowStyleName;
     [ObservableProperty] private bool _blockDesktop;
     [ObservableProperty] private bool _backdropLayerVisible = true;
     [ObservableProperty] private double _beatPulse;
@@ -297,6 +324,7 @@ internal sealed partial class StageSnapshot : ObservableObject
     [ObservableProperty] private ImageSource? _cover;
     [ObservableProperty] private string? _coverAccentHex;
     [ObservableProperty] private string _title = "次元电台";
+    [ObservableProperty] private string _effectTitle = "次元电台";
     [ObservableProperty] private string _artist = "等待音乐开始";
     [ObservableProperty] private string _lyricText = string.Empty;
     [ObservableProperty] private string _lyricTranslation = string.Empty;
@@ -304,9 +332,12 @@ internal sealed partial class StageSnapshot : ObservableObject
 
     public StageProgress Progress { get; } = new();
 
-    /// <summary>十六段频谱，宿主每帧整份换掉。舞台线程只读不写，省掉跨线程锁。</summary>
-    public float[] Spectrum { get; set; } = new float[16];
+    /// <summary>十六段频谱，宿主每帧整份换掉并通知订阅者（警戒线等版式用它做连续能量驱动）。</summary>
+    [ObservableProperty] private float[] _spectrum = new float[16];
     public Func<string, IShowPanel?>? PanelFactory { get; init; }
+
+    /// <summary>强制通知一次 BeatPulse 变化，用于专属推送线程给警戒线喂新鲜节拍（值没变也会通知）。</summary>
+    public void NotifyBeatTick() => OnPropertyChanged(nameof(BeatPulse));
 
     public void Apply(StageSceneFrame frame)
     {
@@ -324,6 +355,7 @@ internal sealed partial class StageSnapshot : ObservableObject
         IsTranslationVisible = frame.IsTranslationVisible;
         IsRomanizationVisible = frame.IsRomanizationVisible;
         IsProgressVisible = frame.IsProgressVisible;
+        ShowStageHeader = frame.ShowStageHeader;
         IsPlaying = frame.IsPlaying;
         IsVinyl = frame.IsVinyl;
         Layout = frame.Layout;
@@ -338,6 +370,7 @@ internal sealed partial class StageSnapshot : ObservableObject
         Cover = frame.Cover;
         CoverAccentHex = frame.CoverAccentHex;
         Title = frame.Title;
+        EffectTitle = frame.EffectTitle;
         Artist = frame.Artist;
         LyricText = frame.LyricText;
         LyricTranslation = frame.LyricTranslation;

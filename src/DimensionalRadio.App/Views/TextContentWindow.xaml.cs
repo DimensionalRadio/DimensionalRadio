@@ -21,7 +21,9 @@ public partial class TextContentWindow : Window
     private bool _secondaryChosen;
     private AppUpdateResult? _mandatoryResult;
     private PluginMirror _mandatoryMirror;
+    private CancellationTokenSource? _mandatoryDownloadCts;
     private bool _isDownloadingMandatory;
+    private bool _isClosed;
     private bool _launchedInstaller;
 
     public TextContentWindow(string title, string content)
@@ -89,7 +91,18 @@ public partial class TextContentWindow : Window
         window.AcceptButton.Content = "立即更新";
         if (owner is not null) window.Owner = owner;
 
-        window.ShowDialog();
+        // 更新弹窗期间别让壁纸、演出和通知继续占用资源或挡在弹窗后面。
+        UpdateQuietMode.Enter();
+        try
+        {
+            window.ShowDialog();
+        }
+        finally
+        {
+            // 强制更新没有“关掉弹窗继续用”这条路，调用方紧接着就会退出程序。
+            // 这里不回滚静默状态，免得壁纸和舞台在退出前又闪回来。
+            UpdateQuietMode.Exit(restore: false);
+        }
     }
 
     /// <summary>MD 转 FlowDocument，样式贴当前主题：正文跟界面字体同色，标题分层，链接用强调色。</summary>
@@ -198,8 +211,12 @@ public partial class TextContentWindow : Window
         }
 
         _isDownloadingMandatory = true;
+        var downloadCts = new CancellationTokenSource();
+        _mandatoryDownloadCts = downloadCts;
         AcceptButton.IsEnabled = false;
         AcceptButton.Content = "正在下载…";
+        CancelButton.IsEnabled = true;
+        CancelButton.Content = "取消下载";
         DownloadProgressPanel.Visibility = Visibility.Visible;
         DownloadProgressBar.IsIndeterminate = false;
         DownloadProgressBar.Value = 0;
@@ -209,6 +226,7 @@ public partial class TextContentWindow : Window
         {
             var progress = new Progress<double>(p =>
             {
+                if (_isClosed || downloadCts.IsCancellationRequested) return;
                 DownloadProgressBar.Value = p;
                 DownloadStatusText.Text = $"正在下载安装包… {p:P0}";
             });
@@ -219,7 +237,9 @@ public partial class TextContentWindow : Window
                 _mandatoryMirror,
                 progress,
                 _mandatoryResult.ExpectedSha256,
-                _mandatoryResult.ChecksumFileUrl);
+                _mandatoryResult.ChecksumFileUrl,
+                downloadCts.Token);
+            downloadCts.Token.ThrowIfCancellationRequested();
 
             DownloadStatusText.Text = "校验通过，正在启动安装程序…";
             if (savedPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
@@ -244,20 +264,38 @@ public partial class TextContentWindow : Window
             Close();
             Application.Current?.Shutdown();
         }
+        catch (OperationCanceledException) when (downloadCts.IsCancellationRequested)
+        {
+            if (!_isClosed)
+            {
+                DownloadStatusText.Text = "已取消";
+                AcceptButton.IsEnabled = true;
+                AcceptButton.Content = "重试下载";
+                CancelButton.IsEnabled = true;
+                CancelButton.Content = "退出程序";
+            }
+        }
         catch (Exception ex)
         {
-            DownloadStatusText.Text = $"下载失败：{ex.Message}";
-            AcceptButton.IsEnabled = true;
-            AcceptButton.Content = "重试下载";
-            if (!string.IsNullOrWhiteSpace(_mandatoryResult.DownloadUrl))
+            if (!_isClosed)
             {
-                SecondaryActionButton.Content = "浏览器下载";
-                SecondaryActionButton.Visibility = Visibility.Visible;
+                DownloadStatusText.Text = $"下载失败：{ex.Message}";
+                AcceptButton.IsEnabled = true;
+                AcceptButton.Content = "重试下载";
+                CancelButton.IsEnabled = true;
+                CancelButton.Content = "退出程序";
+                if (!string.IsNullOrWhiteSpace(_mandatoryResult.DownloadUrl))
+                {
+                    SecondaryActionButton.Content = "浏览器下载";
+                    SecondaryActionButton.Visibility = Visibility.Visible;
+                }
             }
         }
         finally
         {
             _isDownloadingMandatory = false;
+            if (ReferenceEquals(_mandatoryDownloadCts, downloadCts)) _mandatoryDownloadCts = null;
+            downloadCts.Dispose();
         }
     }
 
@@ -277,9 +315,30 @@ public partial class TextContentWindow : Window
         Close();
     }
 
+    private void CancelClicked(object sender, RoutedEventArgs e)
+    {
+        if (_mandatoryResult is not null && _isDownloadingMandatory)
+        {
+            _mandatoryDownloadCts?.Cancel();
+            CancelButton.IsEnabled = false;
+            CancelButton.Content = "正在取消…";
+            DownloadStatusText.Text = "正在取消下载…";
+            return;
+        }
+
+        CloseClicked(sender, e);
+    }
+
     private void CloseClicked(object sender, RoutedEventArgs e)
     {
         if (_mandatoryResult is not null && _launchedInstaller) return;
         Close();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _isClosed = true;
+        try { _mandatoryDownloadCts?.Cancel(); } catch (ObjectDisposedException) { }
+        base.OnClosed(e);
     }
 }

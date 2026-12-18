@@ -237,7 +237,7 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
 
             if (e.ClickCount == 2)
             {
-                _writeSetting("divergence-mode", _applied.DivergenceMode ? "false" : "true");
+                _writeSetting("divergence-mode", _applied.DivergenceMode ? "时钟" : "世界线探测器");
                 return;
             }
             try

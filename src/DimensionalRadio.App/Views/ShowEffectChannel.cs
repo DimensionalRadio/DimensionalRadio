@@ -56,7 +56,7 @@ internal sealed class ShowEffectChannel : IDisposable
     private StageContext? _stage;
     private StageDrawContext? _draw;
     private float _beat;
-    private float _previousLow;
+    private readonly StageBeatDetector _beatDetector = new();
     private float _intensity = 1f;
     private Vector4 _dominantColor;
     private float _songProgress;
@@ -789,7 +789,7 @@ internal sealed class ShowEffectChannel : IDisposable
         };
     }
 
-    /// <summary>系统音频回环切三段能量，鼓点取低频的上升沿。</summary>
+    /// <summary>系统音频回环喂给判拍器：三段能量每帧刷新，鼓点强度直接当包络峰值。</summary>
     private void ReadAudio(float delta)
     {
         var silent = _readSpectrum is null || !_readSpectrum(_spectrum);
@@ -800,25 +800,16 @@ internal sealed class ShowEffectChannel : IDisposable
                 _energy[index] = Math.Max(0f, _energy[index] - delta * 4f);
 
             _beat = Math.Max(0f, _beat - delta * 5f);
-            _previousLow = _energy[0];
+            // 静音也喂一帧空频段：底噪和能量跟着回落，最短间隔的计时也别停
+            _beatDetector.Sample(ReadOnlySpan<float>.Empty, delta);
+            return;
         }
-        else
-        {
-            _energy[0] = Average(_spectrum, 0, 5);
-            _energy[1] = Average(_spectrum, 5, 11);
-            _energy[2] = Average(_spectrum, 11, SpectrumBandCount);
 
-            var rise = Math.Max(0f, _energy[0] - _previousLow);
-            _previousLow = _energy[0];
-            _beat = Math.Max(_beat * 0.82f, Math.Min(1f, rise * 6f));
-        }
-    }
-
-    private static float Average(float[] source, int start, int end)
-    {
-        var sum = 0f;
-        for (var index = start; index < end; index++) sum += source[index];
-        return end > start ? sum / (end - start) : 0f;
+        var sample = _beatDetector.Sample(_spectrum, delta);
+        _energy[0] = sample.Bass;
+        _energy[1] = sample.Mid;
+        _energy[2] = sample.Treble;
+        _beat = Math.Max(_beat * 0.82f, sample.BeatStrength);
     }
 
     /// <summary>

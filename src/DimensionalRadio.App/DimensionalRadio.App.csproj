@@ -8,9 +8,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>DimensionalRadio.App</RootNamespace>
     <AssemblyName>DimensionalRadio</AssemblyName>
+    <!-- Windows 图形设置的应用列表显示 exe 的 FileDescription，这个名字来自 AssemblyTitle -->
+    <AssemblyTitle>次元电台 Dimensional Radio</AssemblyTitle>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <!-- CI 发版只通过 AppVersion 覆盖主程序版本，避免全局 -p:Version 污染插件契约程序集版本 -->
     <Version Condition="'$(AppVersion)' != ''">$(AppVersion)</Version>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
@@ -45,6 +47,8 @@
     <None Include="Assets\shaders\*.glsl" CopyToOutputDirectory="PreserveNewest" />
     <!-- 赞助赞赏码内置为 WPF 资源 -->
     <Resource Include="Assets\sponsor-qr.png" />
+    <!-- 麻枝准纪念网站 favicon（48×48 帧转 PNG），麻枝准相关曲目的寄语来源图标 -->
+    <Resource Include="Assets\key-favicon.png" />
   </ItemGroup>
 
 

@@ -3,8 +3,34 @@ using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DimensionalRadio.Plugins;
+using DimensionalRadio.Plugins.Shared;
 
 namespace DimensionalRadio.App.ViewModels;
+
+/// <summary>Choice 项的一个胶囊选项：点一下把父项选成自己，选中态由父项同步。</summary>
+public sealed partial class PluginChoiceOption : ObservableObject
+{
+    private readonly Action<string> _select;
+
+    public PluginChoiceOption(string label, Action<string> select, string? glyph = null)
+    {
+        Label = label;
+        _select = select;
+        Glyph = glyph ?? string.Empty;
+    }
+
+    public string Label { get; }
+
+    /// <summary>选项胶囊左侧的小图示（如频谱样式），没有就是空串。</summary>
+    public string Glyph { get; }
+
+    public bool HasGlyph => Glyph.Length > 0;
+
+    [ObservableProperty] private bool _isSelected;
+
+    [RelayCommand]
+    private void Select() => _select(Label);
+}
 
 /// <summary>
 /// 设置页里的一个插件设置项。
@@ -26,8 +52,13 @@ public sealed partial class PluginSettingVm : ObservableObject
 
         _text = value;
         _flag = value is "1" or "true" or "True";
-        _choice = value;
-        _committed = value;
+        // 频谱样式的旧名（柱状、面积……）先归到当前名，胶囊才认得出选中项；写回去时也记当前名
+        _choice = IsSpectrumStyleSetting(pluginId, setting) ? SpectrumStyleCatalog.NormalizeName(value) : value;
+        _committed = _choice;
+
+        ChoiceOptions = [.. (setting.Choices ?? []).Select(option =>
+            new PluginChoiceOption(option, SelectChoice, GlyphFor(pluginId, setting, option)))];
+        SyncChoiceSelection();
 
         _loading = false;
     }
@@ -69,6 +100,18 @@ public sealed partial class PluginSettingVm : ObservableObject
     public bool IsFlag => Setting.Type == PluginSettingType.Flag;
 
     public bool IsChoice => Setting.Type == PluginSettingType.Choice;
+
+    /// <summary>选项不多时铺成胶囊单选，选项再多才退回下拉。</summary>
+    private const int ChoicePillLimit = 6;
+
+    /// <summary>胶囊单选的选项列表；点选由每个选项自己的命令回写到 <see cref="Choice"/>。</summary>
+    public IReadOnlyList<PluginChoiceOption> ChoiceOptions { get; }
+
+    /// <summary>选项带图示的（频谱样式）一直铺胶囊，再多也换行摆开；普通选项超过 6 个还是收进下拉。</summary>
+    public bool ShowsChoicePills => IsChoice && Choices.Count > 0 &&
+        (Choices.Count <= ChoicePillLimit || ChoiceOptions.Any(option => option.HasGlyph));
+
+    public bool ShowsChoiceDropdown => IsChoice && Choices.Count > 0 && !ShowsChoicePills;
 
     public bool IsColor => Setting.Type == PluginSettingType.Color;
 
@@ -221,7 +264,29 @@ public sealed partial class PluginSettingVm : ObservableObject
 
     partial void OnFlagChanged(bool value) => Notify();
 
-    partial void OnChoiceChanged(string value) => Notify();
+    partial void OnChoiceChanged(string value)
+    {
+        SyncChoiceSelection();
+        Notify();
+    }
+
+    /// <summary>频谱插件和媒体卡片里选项是频谱样式的那一项，共用同一套名字、旧名和图示。</summary>
+    private static bool IsSpectrumStyleSetting(string pluginId, PluginSetting setting) =>
+        (string.Equals(pluginId, "spectrum", StringComparison.OrdinalIgnoreCase) && setting.Key == "style") ||
+        (string.Equals(pluginId, "media-card", StringComparison.OrdinalIgnoreCase) && setting.Key == "spectrumStyle");
+
+    /// <summary>频谱样式的选项带图示，名字、旧名和图示键的对照表在共享样式表里。</summary>
+    private static string GlyphFor(string pluginId, PluginSetting setting, string label) =>
+        IsSpectrumStyleSetting(pluginId, setting) ? SpectrumStyleCatalog.GlyphFor(label) : string.Empty;
+
+    private void SelectChoice(string choice) => Choice = choice;
+
+    private void SyncChoiceSelection()
+    {
+        var current = Choice;
+        foreach (var option in ChoiceOptions)
+            option.IsSelected = string.Equals(option.Label, current, StringComparison.Ordinal);
+    }
 
     /// <summary>眼睛：收起/展开明文。</summary>
     [RelayCommand]
@@ -276,8 +341,8 @@ public sealed partial class PluginSettingVm : ObservableObject
 }
 
 /// <summary>
-/// 设置页里的一组设置项，就是一个可折叠的抽屉。
-/// 插件没声明组名的项归到没有标题的那一组，始终平铺，不折叠。
+/// 设置页里的一组设置项，就是一个分区：带标题的在上面给标题和细线分隔，
+/// 插件没声明组名的项归到没有标题的那一组排在最前面。所有分区都展开平铺，不做折叠收纳。
 /// </summary>
 public sealed partial class PluginSettingsSection : ObservableObject
 {
@@ -287,7 +352,7 @@ public sealed partial class PluginSettingsSection : ObservableObject
         Hint = hint ?? string.Empty;
         Settings = settings;
 
-        _isExpanded = title is null;
+        _isExpanded = true;
     }
 
     public string Title { get; }
@@ -298,18 +363,16 @@ public sealed partial class PluginSettingsSection : ObservableObject
 
     public bool HasTitle => Title.Length > 0;
 
-    [ObservableProperty] private bool _isExpanded;
+    /// <summary>保留给设置搜索跳转用：分区始终展开，置真不会引起收起。</summary>
+    [ObservableProperty] private bool _isExpanded = true;
 
-    /// <summary>平铺组永远显示；抽屉组收起时就只剩标题那一行。</summary>
-    public bool ShowsSettings => !HasTitle || IsExpanded;
+    /// <summary>全是开关项的分区横排成一组胶囊，省得一行一个开关。</summary>
+    public bool ShowsPillRow => Settings.Count > 0 && Settings.All(item => item.IsFlag);
 
-    public bool ShowsHint => HasTitle && IsExpanded && Hint.Length > 0;
+    /// <summary>其余分区逐行平铺。</summary>
+    public bool ShowsRowList => !ShowsPillRow;
 
-    partial void OnIsExpandedChanged(bool value)
-    {
-        OnPropertyChanged(nameof(ShowsSettings));
-        OnPropertyChanged(nameof(ShowsHint));
-    }
+    public bool ShowsHint => HasTitle && Hint.Length > 0;
 }
 
 /// <summary>一个插件的全部设置项。在设置页左侧列出，选中后右侧展示其详情。</summary>

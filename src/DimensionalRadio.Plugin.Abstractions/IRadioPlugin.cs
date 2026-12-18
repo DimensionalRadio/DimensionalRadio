@@ -468,7 +468,20 @@ public sealed record LyricLine(
     LyricBackground? Background = null);
 
 /// <summary>一首歌的歌词。行已按时间排好，Source 是给人看的来源名。</summary>
-public sealed record LyricDocument(IReadOnlyList<LyricLine> Lines, string Source);
+public sealed record LyricDocument(IReadOnlyList<LyricLine> Lines, string Source)
+{
+    /// <summary>
+    /// 网易云源命中的歌曲 ID（网易云播放时来自播放器内存，其他播放器来自网易云搜索匹配）。
+    /// 宿主拿它查对应曲目的评论区，别的来源和旧插件留空。
+    /// </summary>
+    public string? NetEaseSongId { get; init; }
+
+    /// <summary>
+    /// 歌词里的制作署名行（作词、作曲、编曲等），过滤制作信息前就收好；旧插件不填就是空。
+    /// 宿主拿它识别创作者，不拿正文乱猜。
+    /// </summary>
+    public IReadOnlyList<string> Credits { get; init; } = [];
+}
 
 /// <summary>插件自己的错误，消息直接显示给用户。</summary>
 public sealed class PluginException(string message) : Exception(message);

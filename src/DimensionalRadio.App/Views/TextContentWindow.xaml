@@ -52,7 +52,7 @@
                     <Button x:Name="SecondaryActionButton" Content="忽略此版本" Style="{StaticResource GhostButton}"
                             Visibility="Collapsed" DockPanel.Dock="Left" Click="SecondaryActionClicked" />
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                        <Button x:Name="CancelButton" Content="取消" Style="{StaticResource GhostButton}" Click="CloseClicked" />
+                        <Button x:Name="CancelButton" Content="取消" Style="{StaticResource GhostButton}" Click="CancelClicked" />
                         <Button x:Name="AcceptButton" Content="同意并安装" Style="{StaticResource PrimaryButton}"
                                 Margin="10,0,0,0" Click="AcceptClicked" />
                     </StackPanel>

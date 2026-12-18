@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core;
@@ -15,6 +17,13 @@ namespace DimensionalRadio.App.Views;
 
 public sealed partial class VideoItemVm : ObservableObject
 {
+    private CancellationTokenSource? _redownloadCts;
+
+    /// <summary>视口加载器用：离屏或刷新时递增，旧任务的结果按代号丢弃。</summary>
+    internal int MetadataGeneration;
+    internal bool MetadataLoading;
+    internal bool MetadataAttempted;
+
     public VideoItemVm(string fullPath, long bytes, DateTime modifiedLocal,
         IReadOnlyList<string> boundScenes, int? firstSceneId, bool canRedownload)
     {
@@ -67,6 +76,28 @@ public sealed partial class VideoItemVm : ObservableObject
     partial void OnActionStatusChanged(string value) => OnPropertyChanged(nameof(HasActionStatus));
     partial void OnIsDesktopChanged(bool value) => OnPropertyChanged(nameof(DesktopText));
 
+    public CancellationTokenSource? ActiveRedownload => _redownloadCts;
+
+    public void BeginRedownload(CancellationTokenSource cts, string quality)
+    {
+        _redownloadCts = cts;
+        IsBusy = true;
+        ActionStatus = $"正在获取 {quality} 视频流…";
+    }
+
+    public void CancelRedownload()
+    {
+        try { _redownloadCts?.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    public void EndRedownload(CancellationTokenSource cts)
+    {
+        if (!ReferenceEquals(_redownloadCts, cts)) return;
+        _redownloadCts = null;
+        cts.Dispose();
+        IsBusy = false;
+    }
+
     private static Brush FreezeBrush(string hex)
     {
         var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
@@ -80,7 +111,10 @@ public partial class VideoManagerWindow : Window
     private readonly RadioRuntime _runtime;
     private readonly PluginHost _host;
     private readonly ObservableCollection<VideoItemVm> _items = [];
+    private readonly VideoMetadataViewportLoader _metadataLoader;
     private readonly CancellationTokenSource _cts = new();
+    private readonly HashSet<CancellationTokenSource> _activeRedownloads = [];
+    private bool _rangeScheduled;
 
     public bool HasChanges { get; private set; }
 
@@ -89,12 +123,64 @@ public partial class VideoManagerWindow : Window
         _runtime = runtime;
         _host = host;
         InitializeComponent();
+        _metadataLoader = new VideoMetadataViewportLoader(Dispatcher);
         VideoList.ItemsSource = _items;
+        _items.CollectionChanged += (_, _) => ScheduleVisibleRange();
         Loaded += async (_, _) => await ReloadAsync();
-        Closed += (_, _) => _cts.Cancel();
+        Closed += (_, _) =>
+        {
+            _cts.Cancel();
+            _metadataLoader.Dispose();
+            foreach (var cts in _activeRedownloads.ToArray())
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+        };
+    }
+
+    private void OnVideoScrollChanged(object sender, ScrollChangedEventArgs e) => UpdateVisibleRange();
+
+    private void OnVideoScrollSizeChanged(object sender, SizeChangedEventArgs e) => UpdateVisibleRange();
+
+    // 列表集合变了先等布局量好高度，否则算出来的可见区间还是旧尺寸。
+    private void ScheduleVisibleRange()
+    {
+        if (_rangeScheduled) return;
+        _rangeScheduled = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            _rangeScheduled = false;
+            UpdateVisibleRange();
+        }));
+    }
+
+    private void UpdateVisibleRange()
+    {
+        if (_items.Count == 0 || VideoScroll.ViewportHeight <= 0)
+        {
+            _metadataLoader.UpdateVisibleRange(_items, 0, -1);
+            return;
+        }
+
+        var contentHeight = VideoScroll.ExtentHeight;
+        if (contentHeight <= 0)
+        {
+            _metadataLoader.UpdateVisibleRange(_items, 0, -1);
+            return;
+        }
+
+        var (first, last) = ViewportRange.Compute(VideoScroll, contentHeight, _items.Count, 1, overscanRows: 2);
+        _metadataLoader.UpdateVisibleRange(_items, first, last);
     }
 
     private void CloseClicked(object sender, RoutedEventArgs e) => Close();
+
+    private void CancelRedownloadClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: VideoItemVm item } || !item.IsBusy) return;
+        item.CancelRedownload();
+        item.ActionStatus = "正在取消…";
+    }
 
     private void OpenDirectoryClicked(object sender, RoutedEventArgs e)
     {
@@ -129,10 +215,11 @@ public partial class VideoManagerWindow : Window
             TimeSpan.Zero,
             _runtime.Settings.DefaultScenePath));
 
-        if (deleted > 0)
+        if (deleted.Count > 0)
         {
+            _runtime.Library.DeleteVideoMemories(deleted);
             HasChanges = true;
-            ShowBanner($"已清理 {deleted} 个未绑定视频");
+            ShowBanner($"已清理 {deleted.Count} 个未绑定视频");
         }
         else
         {
@@ -179,6 +266,8 @@ public partial class VideoManagerWindow : Window
     /// <summary>交由已加载的视频源插件（如 B 站）按更低清晰度重新下载并覆盖本地文件。</summary>
     private async Task RedownloadAsync(VideoItemVm item, string quality)
     {
+        if (item.IsBusy) return;
+
         var providers = _host.Loaded.OfType<IVideoPanelPlugin>().ToList();
         if (providers.Count == 0)
         {
@@ -186,14 +275,17 @@ public partial class VideoManagerWindow : Window
             return;
         }
 
-        item.IsBusy = true;
-        item.ActionStatus = $"正在获取 {quality} 视频流…";
+        // 每次重下用独立 CTS，取消这一行不会影响仍在加载缩略图/元数据的共享 _cts。
+        var cts = new CancellationTokenSource();
+        _activeRedownloads.Add(cts);
+        item.BeginRedownload(cts, quality);
         var originalBytes = item.Bytes;
 
         try
         {
             var progress = new Progress<double>(ratio =>
             {
+                if (cts.IsCancellationRequested || !ReferenceEquals(item.ActiveRedownload, cts)) return;
                 var pct = (int)Math.Round(Math.Clamp(ratio, 0, 1) * 100);
                 item.ActionStatus = $"正在下载 {quality}… {pct}%";
             });
@@ -201,7 +293,8 @@ public partial class VideoManagerWindow : Window
             DownloadedVideo? result = null;
             foreach (var provider in providers)
             {
-                result = await provider.RedownloadQualityAsync(item.FullPath, quality, progress, _cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                result = await provider.RedownloadQualityAsync(item.FullPath, quality, progress, cts.Token);
                 if (result is not null) break;
             }
 
@@ -219,13 +312,17 @@ public partial class VideoManagerWindow : Window
             item.ActionStatus = $"已切换为 {result.Quality}：{StorageCategoryVm.FormatBytes(originalBytes)} → {StorageCategoryVm.FormatBytes(newBytes)}";
             UpdateSummary();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             item.ActionStatus = "已取消";
         }
         catch (PluginException exception)
         {
             item.ActionStatus = exception.Message;
+        }
+        catch (OperationCanceledException)
+        {
+            item.ActionStatus = "已取消";
         }
         catch (Exception exception)
         {
@@ -234,7 +331,8 @@ public partial class VideoManagerWindow : Window
         }
         finally
         {
-            item.IsBusy = false;
+            _activeRedownloads.Remove(cts);
+            item.EndRedownload(cts);
         }
     }
 
@@ -251,6 +349,7 @@ public partial class VideoManagerWindow : Window
         try
         {
             File.Delete(item.FullPath);
+            _runtime.Library.DeleteVideoMemories([item.FullPath]);
             _items.Remove(item);
             HasChanges = true;
             UpdateSummary();
@@ -265,13 +364,12 @@ public partial class VideoManagerWindow : Window
     private async Task ReloadAsync()
     {
         var list = await Task.Run(ScanVideos);
+        _metadataLoader.Reset();
         _items.Clear();
         foreach (var item in list) _items.Add(item);
 
         UpdateSummary();
-
-        // 在后台 STA 线程逐条拉取 Windows 资源管理器原生缩略图与视频分辨率，不阻塞 UI。
-        VideoDirectoryScanner.LoadMetadata(list, Dispatcher, _cts.Token);
+        ScheduleVisibleRange();
     }
 
     private List<VideoItemVm> ScanVideos() =>

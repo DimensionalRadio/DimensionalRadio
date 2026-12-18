@@ -8,7 +8,7 @@
     <RootNamespace>DimensionalRadio.Plugins.NixieClock</RootNamespace>
     <Authors>Dimensional Radio</Authors>
     <!-- 版本号只写在这里，插件运行时读程序集；1.1.2 锁钮改回悬停显隐，穿透命中区保留 -->
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <!-- 官方插件随主程序协议走；SDK 默认 MIT 是给第三方的 -->
     <PluginLicense>Apache-2.0</PluginLicense>
   </PropertyGroup>

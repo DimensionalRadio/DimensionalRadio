@@ -41,6 +41,7 @@ public partial class BiliVideoPickerWindow : Window
 
     private int _searchToken;
     private int _partsToken;
+    private bool _isClosed;
     private bool _seeking;
     private bool _ready;
     private PickerPart? _playingPart;
@@ -435,92 +436,149 @@ public partial class BiliVideoPickerWindow : Window
         if (sender is not FrameworkElement { DataContext: PickerPart row }) return;
 
         var key = DownloadKey(row.Video, row.Part);
-        // 排队中、下载中、已下载均禁止重复触发，防止多线程争抢同一目标文件。
-        if (_downloadsByKey.TryGetValue(key, out var existing) &&
-            existing.State is PickerDownloadState.Queued or PickerDownloadState.Downloading or PickerDownloadState.Completed)
+        if (_downloadsByKey.TryGetValue(key, out var existing) && !existing.IsFinished)
+        {
+            if (existing.CanCancel) CancelDownload(existing);
             return;
+        }
 
+        if (row.DownloadState == PickerDownloadState.Completed) return;
         _ = StartDownloadAsync(row.Video, row.Part, key);
     }
 
+    private void CancelDownloadClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: PickerDownload job }) return;
+        CancelDownload(job);
+    }
+
+    private void CancelDownload(PickerDownload job)
+    {
+        if (!job.CanCancel || job.IsFinished) return;
+
+        job.CanCancel = false;
+        job.Status = "正在取消…";
+        job.RequestCancel();
+        var key = DownloadKey(job.Video, job.Part);
+        if (IsCurrentJob(key, job)) SyncPartRow(key, PickerDownloadState.Cancelling);
+        if (!_isClosed) QueueHint.Text = $"正在取消「{job.Title}」…";
+    }
+
+    private bool IsCurrentJob(string key, PickerDownload job) =>
+        _downloadsByKey.TryGetValue(key, out var current) && ReferenceEquals(current, job);
+
     private async Task StartDownloadAsync(SourceVideo video, SourcePart? part, string key)
     {
-        if (_downloadsByKey.TryGetValue(key, out var oldJob))
-            _queue.Remove(oldJob);
-
         var job = new PickerDownload(video, part);
         _downloadsByKey[key] = job;
         _queue.Add(job);
         SyncPartRow(key, PickerDownloadState.Queued);
 
+        var enteredGate = false;
         try
         {
-            await _downloadGate.WaitAsync(_lifetime.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            job.State = PickerDownloadState.Failed;
-            job.Status = "已取消";
-            SyncPartRow(key, job.State);
-            return;
-        }
-
-        using var maxCts = new CancellationTokenSource(DownloadMaxDuration);
-        using var stallCts = new CancellationTokenSource(DownloadStallTimeout);
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
-            _lifetime.Token, maxCts.Token, stallCts.Token);
-
-        try
-        {
-            job.State = PickerDownloadState.Downloading;
-            job.Status = "下载中…";
-            SyncPartRow(key, job.State);
-
-            var folder = _runtime.Settings.VideoDirectory;
-            Directory.CreateDirectory(folder);
-            var progress = new Progress<double>(value =>
+            using var queueCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, job.Token);
+            try
             {
-                job.Progress = value;
-                try { stallCts.CancelAfter(DownloadStallTimeout); } catch (ObjectDisposedException) { }
-            });
-
-            var result = part is not null && _panel is not null
-                ? await _panel.DownloadPartAsync(video, part, folder, progress, linkedCts.Token)
-                : await _source.DownloadAsync(video, folder, progress, linkedCts.Token);
-
-            job.Path = result.Path;
-            job.Progress = 1;
-            job.State = PickerDownloadState.Completed;
-            job.Status = result.Quality;
-            job.CanUse = true;
-            SyncPartRow(key, job.State);
-        }
-        catch (OperationCanceledException)
-        {
-            job.State = PickerDownloadState.Failed;
-            if (_lifetime.IsCancellationRequested)
+                await _downloadGate.WaitAsync(queueCts.Token);
+                enteredGate = true;
+            }
+            catch (OperationCanceledException)
             {
+                job.State = PickerDownloadState.Failed;
                 job.Status = "已取消";
+                job.Complete();
+                if (!_isClosed && IsCurrentJob(key, job))
+                {
+                    SyncPartRow(key, job.State);
+                    if (!_lifetime.IsCancellationRequested) QueueHint.Text = $"「{job.Title}」已取消，可重试";
+                }
+                return;
             }
-            else
+
+            using var maxCts = new CancellationTokenSource(DownloadMaxDuration);
+            using var stallCts = new CancellationTokenSource(DownloadStallTimeout);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
+                _lifetime.Token, job.Token, maxCts.Token, stallCts.Token);
+
+            try
             {
-                job.Status = "下载超时";
-                QueueHint.Text = $"「{job.Title}」长时间无响应已自动取消，可重试";
-                RadioLog.Warn($"下载「{job.Title}」超时取消");
+                job.Token.ThrowIfCancellationRequested();
+                job.State = PickerDownloadState.Downloading;
+                job.Status = "下载中…";
+                SyncPartRow(key, job.State);
+
+                var folder = _runtime.Settings.VideoDirectory;
+                Directory.CreateDirectory(folder);
+                var progress = new Progress<double>(value =>
+                {
+                    if (job.Token.IsCancellationRequested || job.IsFinished) return;
+                    job.Progress = value;
+                    try { stallCts.CancelAfter(DownloadStallTimeout); } catch (ObjectDisposedException) { }
+                });
+
+                var result = part is not null && _panel is not null
+                    ? await _panel.DownloadPartAsync(video, part, folder, progress, linkedCts.Token)
+                    : await _source.DownloadAsync(video, folder, progress, linkedCts.Token);
+
+                linkedCts.Token.ThrowIfCancellationRequested();
+                job.Path = result.Path;
+                job.Progress = 1;
+                job.State = PickerDownloadState.Completed;
+                job.Status = result.Quality;
+                job.CanUse = true;
+                if (IsCurrentJob(key, job)) SyncPartRow(key, job.State);
             }
-            SyncPartRow(key, job.State);
-        }
-        catch (Exception exception)
-        {
-            job.State = PickerDownloadState.Failed;
-            job.Status = "失败";
-            QueueHint.Text = $"「{job.Title}」没下成：{exception.Message}";
-            RadioLog.Warn($"下载「{job.Title}」失败", exception);
-            SyncPartRow(key, job.State);
+            catch (OperationCanceledException)
+            {
+                job.State = PickerDownloadState.Failed;
+                job.Path = null;
+                job.CanUse = false;
+                job.Progress = 0;
+
+                if (job.Token.IsCancellationRequested || _lifetime.IsCancellationRequested)
+                {
+                    job.Status = "已取消";
+                    if (!_isClosed && IsCurrentJob(key, job))
+                    {
+                        SyncPartRow(key, job.State);
+                        if (!_lifetime.IsCancellationRequested) QueueHint.Text = $"「{job.Title}」已取消，可重试";
+                    }
+                }
+                else
+                {
+                    job.Status = "下载超时";
+                    if (!_isClosed && IsCurrentJob(key, job))
+                    {
+                        SyncPartRow(key, job.State);
+                        QueueHint.Text = $"「{job.Title}」长时间无响应已自动取消，可重试";
+                        RadioLog.Warn($"下载「{job.Title}」超时取消");
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                job.State = PickerDownloadState.Failed;
+                job.Path = null;
+                job.CanUse = false;
+                job.Status = "失败";
+                if (!_isClosed && IsCurrentJob(key, job))
+                {
+                    SyncPartRow(key, job.State);
+                    QueueHint.Text = $"「{job.Title}」没下成：{exception.Message}";
+                    RadioLog.Warn($"下载「{job.Title}」失败", exception);
+                }
+            }
+            finally
+            {
+                job.Complete();
+                if (enteredGate) _downloadGate.Release();
+                if (!_isClosed && IsCurrentJob(key, job)) SyncPartRow(key, job.State);
+            }
         }
         finally
         {
-            _downloadGate.Release();
+            job.Dispose();
         }
     }
 
@@ -555,6 +613,7 @@ public partial class BiliVideoPickerWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _isClosed = true;
         _lifetime.Cancel();
 
         // 碰上卡住的网络流，mpv 的终止调用会一直等，丢到后台去收，界面该关就关。
@@ -600,6 +659,7 @@ public enum PickerDownloadState
     Idle,
     Queued,
     Downloading,
+    Cancelling,
     Completed,
     Failed
 }
@@ -615,12 +675,16 @@ public sealed partial class PickerPart(SourceVideo video, SourcePart part) : Obs
 
     [ObservableProperty] private PickerDownloadState _downloadState = PickerDownloadState.Idle;
 
-    public bool CanDownload => DownloadState is PickerDownloadState.Idle or PickerDownloadState.Failed;
+    public bool CanDownload => DownloadState is PickerDownloadState.Idle
+        or PickerDownloadState.Failed
+        or PickerDownloadState.Queued
+        or PickerDownloadState.Downloading;
 
     public string DownloadButtonText => DownloadState switch
     {
-        PickerDownloadState.Queued => "排队中",
-        PickerDownloadState.Downloading => "下载中…",
+        PickerDownloadState.Queued => "取消排队",
+        PickerDownloadState.Downloading => "取消下载",
+        PickerDownloadState.Cancelling => "正在取消…",
         PickerDownloadState.Completed => "已下载",
         PickerDownloadState.Failed => "重试",
         _ => "下载"
@@ -635,28 +699,50 @@ public sealed partial class PickerPart(SourceVideo video, SourcePart part) : Obs
     }
 }
 
-/// <summary>下载队列的一行。一个任务一条进度条。</summary>
+/// <summary>下载队列的一行。一个任务一条进度条，各自可以取消。</summary>
 public sealed partial class PickerDownload : ObservableObject
 {
+    private readonly CancellationTokenSource _cts = new();
+    private bool _completed;
+
     public PickerDownload(SourceVideo video, SourcePart? part)
     {
         Video = video;
         Part = part;
+        Token = _cts.Token;
     }
 
     public SourceVideo Video { get; }
     public SourcePart? Part { get; }
+    public CancellationToken Token { get; }
 
     public string Title => Part is null ? Video.Title : $"P{Part.Page} · {Part.Title}";
 
-    public PickerDownloadState State { get; set; } = PickerDownloadState.Queued;
+    [ObservableProperty] private PickerDownloadState _state = PickerDownloadState.Queued;
 
     [ObservableProperty] private double _progress;
     [ObservableProperty] private string _status = "排队中";
     [ObservableProperty] private bool _canUse;
     [ObservableProperty] private string? _path;
+    [ObservableProperty] private bool _canCancel = true;
 
+    public bool IsFinished => _completed || State is PickerDownloadState.Completed or PickerDownloadState.Failed;
     public string PercentText => $"{Progress:P0}";
+
+    public void RequestCancel()
+    {
+        if (_completed) return;
+        try { _cts.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>下载流程收尾：取消按钮退休，旧任务之后到达的进度回调也不再覆盖结果。</summary>
+    public void Complete()
+    {
+        _completed = true;
+        CanCancel = false;
+    }
+
+    public void Dispose() => _cts.Dispose();
 
     partial void OnProgressChanged(double value) => OnPropertyChanged(nameof(PercentText));
 }

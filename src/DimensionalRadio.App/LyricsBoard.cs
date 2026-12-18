@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using DimensionalRadio.Core;
+using DimensionalRadio.Core.Media.Notes;
 using DimensionalRadio.Core.Media.Playback;
 using DimensionalRadio.Core.Models;
 using DimensionalRadio.Plugins;
@@ -42,6 +43,12 @@ internal sealed class LyricsBoard
     private string _preferredAutoSource = "QQ 音乐";
     private LyricDocument? _current;
     private string _trackKey = string.Empty;
+    // 当前曲目的网易云歌曲 ID：网易云播放时来自播放器内存，其他播放器来自网易云歌词源的搜索匹配。
+    // 歌词页下方的信息框按它直查对应评论区；切歌时随新一轮广播换掉。
+    private string? _netEaseSongId;
+    // 当前曲目是否和麻枝准相关（歌名 / 歌手 / 歌词里出现 Jun Maeda、麻枝准），
+    // 对上了播放页就优先展示光玉寄语。
+    private bool _keyWishMatched;
     private double _broadcastDuration;
     private bool _durationRetried;
     private string _status = string.Empty;
@@ -94,6 +101,41 @@ internal sealed class LyricsBoard
 
     /// <summary>可用歌词源或当前生效源发生变化时通知菜单/页面刷新。</summary>
     public event Action? SourcesChanged;
+
+    /// <summary>当前曲目的网易云 ID 变了（切歌、网易云歌词源交来匹配结果）时通知页面。</summary>
+    public event Action? NetEaseSongChanged;
+
+    /// <summary>切歌（歌名 / 歌手变了）时通知：页面据此清掉上一首的附加数据。</summary>
+    public event Action? TrackChanged;
+
+    /// <summary>当前曲目是否命中麻枝准关键词发生变化时通知页面。</summary>
+    public event Action? KeyWishChanged;
+
+    /// <summary>当前曲目的网易云歌曲 ID；不知道对应哪首网易云歌曲时为 null。</summary>
+    public string? NetEaseSongId => _netEaseSongId;
+
+    /// <summary>当前曲目是否和麻枝准相关；命中时优先展示光玉寄语。</summary>
+    public bool KeyWishMatched => _keyWishMatched;
+
+    /// <summary>按当前曲目信息和手头的歌词重算麻枝准关键词命中；结果变了才通知。</summary>
+    private void RefreshKeyWish(PlaybackSnapshot? playback = null)
+    {
+        var matched = KeyWishPolicy.Matches(playback ?? _runtime.State.Playback, _documents);
+        if (matched == _keyWishMatched) return;
+
+        _keyWishMatched = matched;
+        KeyWishChanged?.Invoke();
+    }
+
+    /// <summary>换掉当前曲目的网易云 ID；只在真的变了时通知，同一首重复交来的不动。</summary>
+    private void SetNetEaseSongId(string? songId)
+    {
+        var normalized = string.IsNullOrWhiteSpace(songId) ? null : songId.Trim();
+        if (string.Equals(normalized, _netEaseSongId, StringComparison.Ordinal)) return;
+
+        _netEaseSongId = normalized;
+        NetEaseSongChanged?.Invoke();
+    }
 
     /// <summary>交来词的来源名，按到达先后排，右键菜单拿它列表。</summary>
     public IReadOnlyList<string> Sources => _documents.Select(item => item.Source).ToArray();
@@ -266,7 +308,10 @@ internal sealed class LyricsBoard
             _activeSource = null;
             _documents.Clear();
             _current = null;
+            // 旧歌的关键词命中跟着一起作废，新歌由随后的 Broadcast 重算；两首都是麻枝准也得重新通知一次。
+            _keyWishMatched = false;
             SourcesChanged?.Invoke();
+            TrackChanged?.Invoke();
             _broadcastDuration = playback.DurationSeconds;
             _durationRetried = false;
             Broadcast(playback);
@@ -480,6 +525,12 @@ internal sealed class LyricsBoard
             ? "网易云"
             : "QQ 音乐";
 
+        // 网易云在播时内存里直接有这首的 ID；没装歌词插件也能凭它拉评论，所以放在插件判断前面。
+        SetNetEaseSongId(playback.NetEaseSongId);
+
+        // 有些歌的歌手字段就写着麻枝准，不必等歌词到；歌词到齐后 Accept 里还会再算一次。
+        RefreshKeyWish(playback);
+
         var plugins = _host.LyricsPlugins;
 
         if (plugins.Count == 0)
@@ -606,6 +657,13 @@ internal sealed class LyricsBoard
 
         _status = string.Empty;
         _acceptedSerial = serial;
+
+        // 其他播放器播放时，网易云源搜索匹配到的歌 ID 随词一起交上来，记下来给热评框用。
+        if (!string.IsNullOrWhiteSpace(document.NetEaseSongId))
+            SetNetEaseSongId(document.NetEaseSongId);
+
+        // 歌词文本里可能写着「作词：麻枝准」，到词后再核一次。
+        RefreshKeyWish();
         SourcesChanged?.Invoke();
 
         RadioLog.Info($"[歌词换歌] “{title}” ← {document.Source} 交来 {document.Lines.Count} 行，" +

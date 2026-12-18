@@ -1,11 +1,15 @@
 using System.IO;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 
+[assembly: AssemblyMetadata("PluginFooter",
+    "免责声明：本插件仅在局域网内提供遥控入口，不连接外网、不上传数据。\n启用后请仅在信任的局域网中使用，并妥善保管配对码与二维码。")]
+
 namespace DimensionalRadio.Plugins.RemoteControl;
 
-public sealed class RemoteControlPlugin : ILyricsPanelPlugin, IOpenSourcePlugin
+public sealed class RemoteControlPlugin : ILyricsPanelPlugin, IOpenSourcePlugin, ILegalNoticePlugin
 {
     private sealed record TokenState(string Token);
 
@@ -45,12 +49,27 @@ public sealed class RemoteControlPlugin : ILyricsPanelPlugin, IOpenSourcePlugin
         new("QRCoder", "1.6.0", "MIT", "https://github.com/codebude/QRCoder", "生成局域网扫码直连二维码")
     ];
 
+    public string PrivacyPolicy =>
+        """
+        - **局域网监听**：启用后会在本机所有网卡上监听你设置的端口（默认 17890），提供 HTTP / WebSocket 遥控页面供同一局域网内的设备访问；本插件不连接外部网络，也不上传任何数据。
+        - **配对凭据**：首次启用时在本机随机生成 6 位数字配对码，保存在 `%LOCALAPPDATA%\DimensionalRadio\plugins-data\remote-control.json`，仅用于校验局域网内请求；包含配对码的二维码只在本机的配对窗口里显示，不会发送到外部。
+        - **远程可访问内容**：通过校验的局域网设备可以读取当前曲目、播放进度、歌词、封面与系统音量状态，并发起播放控制、音量调节以及壁纸 / 演出开关操作；这些数据仅在局域网内实时传输，不写入日志，也不上传到任何服务器。
+        - **网络诊断**：配对窗口里的诊断只读取本机网卡、局域网 IP 与 Windows 防火墙状态，并探测本机回环地址上的服务，不发起外网请求。
+        """;
+
+    public string TermsOfUse =>
+        """
+        - 本插件启用后会在局域网开放一个无需账号、仅凭配对码访问的遥控端口，请仅在信任的局域网（如家庭 Wi-Fi）中使用，不要将端口映射或暴露到公网，也不要向不信任的人展示配对二维码或配对码。
+        - 因路由器 AP 隔离、系统防火墙或网络环境导致的连接异常由使用者自行排查；因网络暴露、配对码泄露或第三方设备接入造成的风险与损失由使用者自行承担。
+        - 本插件为本地辅助控制工具，不提供任何在线服务，也不对第三方遥控页面内的设备或浏览器行为负责。
+        """;
+
     public IReadOnlyList<PluginSetting> Settings { get; } =
     [
         new("enabled", "启用远程控制", "在局域网开放 HTTP / WebSocket 遥控入口", PluginSettingType.Flag, "false"),
         new("port", "监听端口", "默认 17890，需放行局域网入站", PluginSettingType.Text, "17890", ShowWhen: "enabled=true"),
         new("show-pairing", "显示配对二维码", "弹出局域网扫码直连窗口", PluginSettingType.Flag, "false", ShowWhen: "enabled=true"),
-        new("show-toast", "操作提示", "远程操作时显示轻量提示", PluginSettingType.Flag, "true", ShowWhen: "enabled=true")
+        new("show-toast", "显示远程操作提示", "远程操作时显示轻量提示", PluginSettingType.Flag, "true", ShowWhen: "enabled=true")
     ];
 
     public void Initialize(IPluginContext context)

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using DimensionalRadio.Core.Context;
 using DimensionalRadio.Core.Media;
+using DimensionalRadio.Core.Media.Comments;
+using DimensionalRadio.Core.Media.Notes;
 using DimensionalRadio.Core.Media.Playback;
 using DimensionalRadio.Core.Models;
 using DimensionalRadio.Core.Storage;
@@ -20,11 +22,16 @@ public sealed class RadioRuntime : IDisposable
 
     private readonly SmtcMediaMonitor _monitor = new();
     private readonly AppleMusicOriginalResolver _appleMusic = new();
+    private readonly QqMusicDurationReader _qqDurations = new();
+    private string _qqDurationLogKey = string.Empty;
+    private readonly NetEaseComments _netEaseComments = new();
+    private readonly KeyWishes _keyWishes = new();
     private readonly LibraryStore _store;
     private readonly SettingsStore _settings;
     private readonly WorkMatcher _matcher;
     private readonly SceneDispatcher _dispatcher;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _memoryReconcileGate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
 
     private CancellationTokenSource? _appleMatchCts;
@@ -100,6 +107,7 @@ public sealed class RadioRuntime : IDisposable
         mpv.UpdateQuality(MpvQualityOptions.FromSettings(settings));
         mpv.UpdateAudio(settings.WallpaperAudioEnabled, settings.WallpaperVolume);
         mpv.UpdateScaleMode(settings.WallpaperScaleMode);
+        mpv.UpdateVideoLoadMode(settings.WallpaperVideoLoadMode);
 
         RadioLog.Info(mpv.IsAvailable
             ? $"壁纸后端：libmpv（{dll}）"
@@ -117,12 +125,36 @@ public sealed class RadioRuntime : IDisposable
     public RadioSettings Settings => _settings.Current;
     public IWallpaperProvider Wallpaper => _wallpaper;
     public AppleMusicOriginalResolver AppleMusicResolver => _appleMusic;
+    public NetEaseComments NetEaseComments => _netEaseComments;
+    public KeyWishes KeyWishes => _keyWishes;
 
     /// <summary>让壁纸后端把桌面当前画面存成一张图，首页拿去做场景预览。</summary>
     public bool TryCaptureWallpaperFrame(string resourcePath, string imagePath) =>
         _wallpaper is MpvWallpaperProvider mpv && mpv.TryCaptureFrame(resourcePath, imagePath);
     public bool IsMonitoring => _monitoring;
     public bool IsWallpaperManuallyPaused => _manualWallpaperPaused;
+
+    /// <summary>
+    /// 以文件系统为准对账壁纸记忆。启动、打开壁纸中心和监听到下载目录变化时调用，
+    /// 用户绕过程序手动删掉视频后，旧偏差不会继续套在下一条视频上。
+    /// </summary>
+    public async Task<VideoMemoryReconcileResult> ReconcileVideoMemoriesAsync()
+    {
+        await _memoryReconcileGate.WaitAsync();
+        try
+        {
+            var directory = Settings.VideoDirectory;
+            var extra = new List<string>();
+            if (!string.IsNullOrWhiteSpace(Settings.DefaultScenePath))
+                extra.Add(Settings.DefaultScenePath);
+
+            return await Task.Run(() => _store.ReconcileVideoMemories(directory, extra));
+        }
+        finally
+        {
+            _memoryReconcileGate.Release();
+        }
+    }
 
     /// <summary>手动暂停或恢复壁纸渲染（供托盘菜单和全局快捷键复用）。</summary>
     public void ToggleWallpaperPaused()
@@ -210,6 +242,10 @@ public sealed class RadioRuntime : IDisposable
 
                 try
                 {
+                    // 先让内存补充器（网易云 / 酷狗）把精确到小数 / 毫秒的时长与位置写进快照，
+                    // 再做时间轴校准和壁纸对齐：否则首拍会用 SMTC 的整秒时长算偏移，之后的半秒误差又落在容差内。
+                    PumpProgress();
+
                     // 时间轴每拍都拉一次真值，拖动和暂停这类插值算不准的地方最多半秒就跟上。
                     // 封面补刷、冷启动补探这些要发请求的活留在三拍档，别跟着涨上来。
                     CalibrateProgress(++_progressTicks);
@@ -221,7 +257,6 @@ public sealed class RadioRuntime : IDisposable
                         CheckPreviewFinished();
                     }
 
-                    PumpProgress();
                     ApplyCover();
                 }
                 catch (Exception exception)
@@ -517,6 +552,31 @@ public sealed class RadioRuntime : IDisposable
     }
 
     /// <summary>
+    /// 壁纸对齐用的歌曲时长：QQ 音乐 SMTC 只报到整秒，改读进程内存里的毫秒级时长，避免尾部对齐差半秒。
+    /// 其他播放器沿用播放快照里的时长（网易云 / 酷狗补充器本来就读到小数或毫秒）；读不到时回退原值。
+    /// </summary>
+    private double WallpaperSongDuration(PlaybackSnapshot playback)
+    {
+        var fallback = playback.DurationSeconds;
+        if (fallback <= 0 || !playback.SourceId.Contains("QQMusic", StringComparison.OrdinalIgnoreCase))
+            return fallback;
+
+        if (!_qqDurations.TryRead(playback.SourceId, fallback, out var precise)) return fallback;
+
+        if (Math.Abs(precise - fallback) >= 0.02)
+        {
+            var key = $"{playback.Title}\u0001{playback.Artist}";
+            if (!string.Equals(key, _qqDurationLogKey, StringComparison.Ordinal))
+            {
+                _qqDurationLogKey = key;
+                RadioLog.Info($"壁纸：QQ 音乐精确时长 {precise:0.000}s（播放器上报 {fallback:0.###}s，仅用于时长对齐）");
+            }
+        }
+
+        return precise;
+    }
+
+    /// <summary>
     /// 定时闭环校准：平时容差放宽到 1.0s，避免正常播放时频繁 seek 导致画面顿挫。
     /// </summary>
     private void SyncWallpaperProgress(PlaybackSnapshot playback) =>
@@ -531,6 +591,7 @@ public sealed class RadioRuntime : IDisposable
         if (_state.CurrentScene is null || IsDesktopScene(_state.CurrentScene)) return;
         if (_manualWallpaperPaused || (Settings.PauseOnFullscreen && _pausedByFullscreen)) return;
         if (!playback.IsPlaying || playback.DurationSeconds <= 0) return;
+        var songDuration = WallpaperSongDuration(playback);
 
         // 撞上后台正在 seek 时这一拍会读不到，等下一拍再算，别当成这一首坏了。
         var wallpaperPosition = _wallpaper.ReadPositionSeconds();
@@ -540,7 +601,7 @@ public sealed class RadioRuntime : IDisposable
         if (wallpaperDuration is not > 0.5) return;
 
         var musicPosition = PlaybackClock.EstimatePosition(playback, DateTimeOffset.Now);
-        var effectiveOffset = EffectiveOffset(playback.DurationSeconds, wallpaperDuration.Value);
+        var effectiveOffset = EffectiveOffset(songDuration, wallpaperDuration.Value);
         var goal = AlignToCircle(musicPosition + effectiveOffset, wallpaperDuration.Value);
 
         // 环形最短差值：折返到另一圈另一头时挑更近的方向纠。
@@ -604,7 +665,8 @@ public sealed class RadioRuntime : IDisposable
             var playback = State.Playback;
             if (scene is not null && playback.HasSession && playback.DurationSeconds > 0)
             {
-                var nextOffset = EffectiveOffset(playback.DurationSeconds, duration.Value) + deltaSeconds;
+                var songDuration = WallpaperSongDuration(playback);
+                var nextOffset = EffectiveOffset(songDuration, duration.Value) + deltaSeconds;
                 var musicPosition = PlaybackClock.EstimatePosition(playback, DateTimeOffset.Now);
                 var goal = AlignToCircle(musicPosition + nextOffset, duration.Value);
                 if (!_wallpaper.SeekSeconds(goal)) return false;
@@ -657,8 +719,8 @@ public sealed class RadioRuntime : IDisposable
         _manualOffsetActive = true;
 
         _store.SaveWallpaperOffset(new WallpaperOffset(
-            OffsetKeyFor(resourcePath),
-            BvIdOf(resourcePath),
+            WallpaperOffsetKeys.For(resourcePath),
+            WallpaperOffsetKeys.BvIdOf(resourcePath),
             resourcePath,
             _wallpaperOffset,
             DateTimeOffset.Now));
@@ -677,14 +739,14 @@ public sealed class RadioRuntime : IDisposable
 
             _manualOffsetActive = false;
             _wallpaperOffset = 0;
-            _store.DeleteWallpaperOffset(OffsetKeyFor(scene.ResourcePath));
+            _store.DeleteWallpaperOffset(WallpaperOffsetKeys.For(scene.ResourcePath));
 
             var duration = _wallpaper.ReadDurationSeconds();
             var playback = State.Playback;
             if (duration is > 0.5 && playback.HasSession)
             {
                 var musicPosition = PlaybackClock.EstimatePosition(playback, DateTimeOffset.Now);
-                var autoOffset = ComputeAutoOffset(playback.DurationSeconds, duration.Value);
+                var autoOffset = ComputeAutoOffset(WallpaperSongDuration(playback), duration.Value);
                 var goal = AlignToCircle(musicPosition + autoOffset, duration.Value);
                 _wallpaper.SeekSeconds(goal);
             }
@@ -696,24 +758,6 @@ public sealed class RadioRuntime : IDisposable
         {
             _gate.Release();
         }
-    }
-
-    /// <summary>B 站下载的文件名是 {BV号}-{cid}.mp4，拿 BV 号当键；别的文件用路径。</summary>
-    private static string OffsetKeyFor(string resourcePath)
-    {
-        var name = Path.GetFileNameWithoutExtension(resourcePath);
-        var dash = name.IndexOf('-');
-
-        if (name.StartsWith("BV", StringComparison.OrdinalIgnoreCase) && dash > 2)
-            return name[..dash];
-
-        return resourcePath.ToLowerInvariant();
-    }
-
-    private static string BvIdOf(string resourcePath)
-    {
-        var key = OffsetKeyFor(resourcePath);
-        return key.StartsWith("BV", StringComparison.OrdinalIgnoreCase) ? key : string.Empty;
     }
 
     private void PumpProgress()
@@ -1219,7 +1263,25 @@ public sealed class RadioRuntime : IDisposable
     /// <summary>这条视频以前手动调过就把偏差捡回来；没有就按自动同步走。</summary>
     private void LoadWallpaperOffset(string resourcePath)
     {
-        var memory = _store.GetWallpaperOffset(OffsetKeyFor(resourcePath));
+        var memory = _store.GetWallpaperOffset(WallpaperOffsetKeys.For(resourcePath));
+
+        // 数据库只是身份索引，文件在不在由文件系统说了算。
+        // 同一段 B 站视频换了位置时把路径修正过来；确实找不到文件就清掉这条记忆。
+        if (memory is { VideoPath.Length: > 0 } && !File.Exists(memory.VideoPath))
+        {
+            if (File.Exists(resourcePath) &&
+                string.Equals(memory.VideoKey, WallpaperOffsetKeys.For(resourcePath), StringComparison.OrdinalIgnoreCase))
+            {
+                memory = memory with { VideoPath = resourcePath };
+                _store.SaveWallpaperOffset(memory);
+            }
+            else
+            {
+                _store.DeleteWallpaperOffset(memory.VideoKey);
+                memory = null;
+                RadioLog.Info("壁纸：偏差记忆对应的视频文件已不在，已清除");
+            }
+        }
 
         _wallpaperOffset = memory?.OffsetSeconds ?? 0;
         _manualOffsetActive = memory is not null;
@@ -1365,6 +1427,7 @@ public sealed class RadioRuntime : IDisposable
             settings.WallpaperAudioEnabled != old.WallpaperAudioEnabled ||
             Math.Abs(settings.WallpaperVolume - old.WallpaperVolume) > 0.01;
         var scaleModeChanged = settings.WallpaperScaleMode != old.WallpaperScaleMode;
+        var videoLoadModeChanged = settings.WallpaperVideoLoadMode != old.WallpaperVideoLoadMode;
         var browserFilterChanged = settings.IgnoreBrowserSmtc != old.IgnoreBrowserSmtc;
 
         _settings.Save(settings);
@@ -1401,15 +1464,25 @@ public sealed class RadioRuntime : IDisposable
             if (qualityChanged)
             {
                 mpv.UpdateQuality(MpvQualityOptions.FromSettings(settings));
+            }
+
+            if (videoLoadModeChanged)
+            {
+                mpv.UpdateVideoLoadMode(settings.WallpaperVideoLoadMode);
+                RadioLog.Info($"视频壁纸加载方式：{settings.WallpaperVideoLoadMode}");
+            }
+
+            if (qualityChanged || videoLoadModeChanged)
+            {
                 if (_state.CurrentScene is { } activeScene)
                 {
-                    RadioLog.Info("壁纸画质设置已更新，正在重新应用当前壁纸");
+                    RadioLog.Info("壁纸渲染设置已更新，正在重新应用当前壁纸");
                     if (IsDesktopScene(activeScene)) _ = RestoreDefaultSceneAsync(force: true);
                     else _ = ApplySceneAsync(activeScene.Id);
                 }
                 else
                 {
-                    RadioLog.Info("壁纸画质设置已更新，下次切场景生效");
+                    RadioLog.Info("壁纸渲染设置已更新，下次切场景生效");
                 }
             }
         }
@@ -1878,6 +1951,7 @@ public sealed class RadioRuntime : IDisposable
         CancelAppleOriginalMatch();
         _monitor.Dispose();
         _appleClock.Dispose();
+        _qqDurations.Dispose();
 
         (_wallpaper as IDisposable)?.Dispose();
 

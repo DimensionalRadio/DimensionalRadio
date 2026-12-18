@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace DimensionalRadio.Core.Wallpaper;
@@ -15,12 +14,6 @@ public sealed record GpuCapabilities(
     double? NvidiaDriverVersion,
     IReadOnlyList<string> AdapterNames)
 {
-    private const uint VendorNvidia = 0x10DE;
-    private const uint VendorIntel = 0x8086;
-    private const uint DxgiAdapterFlagSoftware = 2;
-    private const int DxgiErrorNotFound = unchecked((int)0x887A0002);
-
-    // NVIDIA 官方最低驱动要求：RTX VSR >= 530.00，RTX Video HDR >= 551.23。
     private const double MinDriverForVsr = 530.00;
     private const double MinDriverForRtxHdr = 551.23;
 
@@ -30,74 +23,25 @@ public sealed record GpuCapabilities(
 
     private static GpuCapabilities DetectCore()
     {
-        var names = new List<string>();
-        var hasNvidiaRtx = false;
-        var hasIntel = false;
-
-        IntPtr factory = IntPtr.Zero;
-        try
-        {
-            var iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387"); // IDXGIFactory1
-            var hr = CreateDXGIFactory1(ref iid, out factory);
-            if (hr < 0 || factory == IntPtr.Zero)
-                return new GpuCapabilities(true, true, true, null, []);
-
-            var enumAdapters1 = GetVTableDelegate<EnumAdapters1Delegate>(factory, 12);
-
-            for (uint i = 0; ; i++)
-            {
-                hr = enumAdapters1(factory, i, out var adapter);
-                if (hr == DxgiErrorNotFound || hr < 0 || adapter == IntPtr.Zero)
-                    break;
-
-                try
-                {
-                    var getDesc1 = GetVTableDelegate<GetDesc1Delegate>(adapter, 10);
-                    if (getDesc1(adapter, out var desc) >= 0)
-                    {
-                        if ((desc.Flags & DxgiAdapterFlagSoftware) != 0)
-                            continue;
-
-                        var name = desc.Description?.Trim() ?? string.Empty;
-                        if (!string.IsNullOrWhiteSpace(name)) names.Add(name);
-
-                        if (desc.VendorId == VendorNvidia &&
-                            name.Contains("RTX", StringComparison.OrdinalIgnoreCase))
-                        {
-                            hasNvidiaRtx = true;
-                        }
-                        else if (desc.VendorId == VendorIntel)
-                        {
-                            hasIntel = true;
-                        }
-                    }
-                }
-                finally
-                {
-                    Marshal.Release(adapter);
-                }
-            }
-
-            if (names.Count == 0)
-                return new GpuCapabilities(true, true, true, null, []);
-
-            var nvDriver = hasNvidiaRtx ? TryReadNvidiaDriverVersion() : null;
-            var supportsVsr = hasNvidiaRtx && (nvDriver is null || nvDriver.Value >= MinDriverForVsr);
-            var supportsHdr = hasNvidiaRtx && (nvDriver is null || nvDriver.Value >= MinDriverForRtxHdr);
-
-            var driverText = nvDriver is double d ? d.ToString("0.00", CultureInfo.InvariantCulture) : "未知";
-            RadioLog.Info($"显卡检测：[{string.Join(" / ", names)}]（NV 驱动 {driverText}）→ RTX_VSR={supportsVsr}, RTX_HDR={supportsHdr}, Intel_VSR={hasIntel}");
-            return new GpuCapabilities(supportsVsr, supportsHdr, hasIntel, nvDriver, names);
-        }
-        catch (Exception ex)
-        {
-            RadioLog.Warn("DXGI 显卡检测失败，默认放行画质选项", ex);
+        var adapters = DxgiInterop.EnumerateAdapters()
+            .Where(adapter => adapter.IsPhysicalGpu)
+            .ToList();
+        if (adapters.Count == 0)
             return new GpuCapabilities(true, true, true, null, []);
-        }
-        finally
-        {
-            if (factory != IntPtr.Zero) Marshal.Release(factory);
-        }
+
+        var names = adapters.Select(adapter => adapter.Name).ToList();
+        var hasNvidiaRtx = adapters.Any(adapter =>
+            adapter.VendorId == GpuVendors.Nvidia &&
+            adapter.Name.Contains("RTX", StringComparison.OrdinalIgnoreCase));
+        var hasIntel = adapters.Any(adapter => adapter.VendorId == GpuVendors.Intel);
+
+        var nvDriver = hasNvidiaRtx ? TryReadNvidiaDriverVersion() : null;
+        var supportsVsr = hasNvidiaRtx && (nvDriver is null || nvDriver.Value >= MinDriverForVsr);
+        var supportsHdr = hasNvidiaRtx && (nvDriver is null || nvDriver.Value >= MinDriverForRtxHdr);
+
+        var driverText = nvDriver is double d ? d.ToString("0.00", CultureInfo.InvariantCulture) : "未知";
+        RadioLog.Info($"显卡检测：[{string.Join(" / ", names)}]（NV 驱动 {driverText}）→ RTX_VSR={supportsVsr}, RTX_HDR={supportsHdr}, Intel_VSR={hasIntel}");
+        return new GpuCapabilities(supportsVsr, supportsHdr, hasIntel, nvDriver, names);
     }
 
     /// <summary>
@@ -152,36 +96,4 @@ public sealed record GpuCapabilities(
             ? value
             : null;
     }
-
-    private static T GetVTableDelegate<T>(IntPtr comObject, int slot) where T : Delegate
-    {
-        var vtable = Marshal.ReadIntPtr(comObject);
-        var fnPtr = Marshal.ReadIntPtr(vtable, slot * IntPtr.Size);
-        return Marshal.GetDelegateForFunctionPointer<T>(fnPtr);
-    }
-
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate int EnumAdapters1Delegate(IntPtr factory, uint index, out IntPtr adapter);
-
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate int GetDesc1Delegate(IntPtr adapter, out DxgiAdapterDesc1 desc);
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct DxgiAdapterDesc1
-    {
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
-        public string Description;
-        public uint VendorId;
-        public uint DeviceId;
-        public uint SubSysId;
-        public uint Revision;
-        public nuint DedicatedVideoMemory;
-        public nuint DedicatedSystemMemory;
-        public nuint SharedSystemMemory;
-        public long AdapterLuid;
-        public uint Flags;
-    }
-
-    [DllImport("dxgi.dll")]
-    private static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr factory);
 }

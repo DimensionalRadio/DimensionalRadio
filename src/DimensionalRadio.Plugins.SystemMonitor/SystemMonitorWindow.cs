@@ -102,9 +102,11 @@ internal sealed class SystemMonitorWindow : Window, IManagedPanelWindow
     private HardwareSnapshot? _lastSnapshot;
     private double _audioPulse;
     private bool _dragging;
-    private Point _dragStartScreen;
+    private PanelWindowDrag.Origin _dragOrigin;
     private double _dragStartLeft;
     private double _dragStartTop;
+    private double _lastDragLeft;
+    private double _lastDragTop;
     private bool _manualMoved;
     private bool _lockHovered;
     private Action? _applyDesktopPin;
@@ -804,19 +806,22 @@ internal sealed class SystemMonitorWindow : Window, IManagedPanelWindow
 
         if (_config.Locked) return;
 
+        if (!PanelWindowDrag.TryBegin(this, out _dragOrigin)) return;
         _dragging = true;
-        _dragStartScreen = PointToScreen(e.GetPosition(this));
         _dragStartLeft = Left;
         _dragStartTop = Top;
+        _lastDragLeft = Left;
+        _lastDragTop = Top;
         CaptureMouse();
     }
 
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
         if (!_dragging) return;
-        var current = PointToScreen(e.GetPosition(this));
-        Left = _dragStartLeft + (current.X - _dragStartScreen.X);
-        Top = _dragStartTop + (current.Y - _dragStartScreen.Y);
+        // 直接按设备像素搬窗口（SetWindowPos），缩放屏下也跟手；WPF 的 Left/Top 松手时再对齐。
+        var delta = PanelWindowDrag.Move(this, _dragOrigin);
+        _lastDragLeft = _dragStartLeft + delta.X;
+        _lastDragTop = _dragStartTop + delta.Y;
         _manualMoved = true;
     }
 
@@ -825,6 +830,10 @@ internal sealed class SystemMonitorWindow : Window, IManagedPanelWindow
         if (!_dragging) return;
         _dragging = false;
         ReleaseMouseCapture();
+
+        // 把 WPF 侧的 Left/Top 和真实位置对齐，后面存记忆、吸附都读它
+        Left = _lastDragLeft;
+        Top = _lastDragTop;
         SavePosition();
     }
 

@@ -1,4 +1,5 @@
 using System.Text;
+using DimensionalRadio.Plugins.Shared;
 using Lyricify.Lyrics.Helpers;
 using Lyricify.Lyrics.Helpers.Optimization;
 using Lyricify.Lyrics.Models;
@@ -63,6 +64,9 @@ internal static class LyricParser
             : infos;
 
         if (presentable.Count == 0) return null;
+
+        // 制作署名行在过滤前先收一份，宿主靠它识别创作者。
+        var credits = CreditLines.Collect(presentable.Select(line => line.Text));
 
         // 前奏里的「作词 : 某某」不是歌词，留着会让第一句一直不对。
         var infoFlags = options.FilterInfoLines ? InfoLines.CheckInfoLines(presentable) : null;
@@ -139,7 +143,7 @@ internal static class LyricParser
                 Background(info, start, end, originalOptions)));
         }
 
-        return lines.Count > 0 ? new LyricDocument(lines, source) : null;
+        return lines.Count > 0 ? new LyricDocument(lines, source) { Credits = credits } : null;
     }
 
     /// <summary>

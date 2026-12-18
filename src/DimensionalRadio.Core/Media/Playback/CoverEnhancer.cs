@@ -18,7 +18,7 @@ public sealed partial class CoverEnhancer
     private const string KuGou = "kugou";
     private const string Soda = "soda";
     private const string Apple = "apple";
-    private const int CacheLimit = 16;
+    private const int CacheLimit = 8;
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(6) };
     private static readonly HttpClient SodaHttp = new() { Timeout = TimeSpan.FromSeconds(15) };

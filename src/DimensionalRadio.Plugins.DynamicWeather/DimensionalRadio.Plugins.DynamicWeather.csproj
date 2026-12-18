@@ -7,7 +7,7 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>DimensionalRadio.Plugins.DynamicWeather</RootNamespace>
     <Authors>Dimensional Radio</Authors>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <PluginLicense>Apache-2.0</PluginLicense>
   </PropertyGroup>
 
@@ -16,6 +16,7 @@
     <Compile Include="..\DimensionalRadio.Plugins.Shared\AdaptiveLyrics.cs" Link="AdaptiveLyrics.cs" />
     <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelClickThrough.cs" Link="PanelClickThrough.cs" />
     <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelDesktopPin.cs" Link="PanelDesktopPin.cs" />
+    <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelWindowDrag.cs" Link="PanelWindowDrag.cs" />
   </ItemGroup>
 
 </Project>

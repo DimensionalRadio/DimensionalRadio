@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -10,8 +11,22 @@ using DimensionalRadio.Core.Models;
 using DimensionalRadio.Core.Show;
 using DimensionalRadio.Core.Wallpaper;
 using DimensionalRadio.Plugins;
+using DimensionalRadio.Plugins.Shared;
 
 namespace DimensionalRadio.App.ViewModels;
+
+/// <summary>通知常驻歌词条读的一帧：正文、译文、句内已唱秒数和这句歌词的时长。</summary>
+public readonly record struct ToastLyricState(string Text, string Translation, double Elapsed, double Duration);
+
+/// <summary>演出页的频谱样式胶囊：只带名字和选中态，点下去由 <see cref="ShowViewModel"/> 统一改。</summary>
+public sealed partial class ShowSpectrumStyleOption : ObservableObject
+{
+    public ShowSpectrumStyleOption(string name) => Name = name;
+
+    public string Name { get; }
+
+    [ObservableProperty] private bool _isSelected;
+}
 
 /// <summary>
 /// 演出页。舞台本身是 <see cref="ShowStageHost"/>，这里管状态、参数和预览绑定。
@@ -32,8 +47,11 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     private bool _loading;
     private bool _savePending;
     private bool _manuallyPaused;
+    private bool _updateSuspended;
 
-    private float _beatPrevLow;
+    private readonly object _beatLock = new();
+    private readonly StageBeatDetector _beatDetector = new();
+    private long _beatLastTimestamp;
     private volatile float _beatPulse;
 
     // 特效层在渲染线程上读它，不走 settings，避免跨线程翻 ShowPresets 集合
@@ -83,12 +101,15 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         ShowLyrics = options.ShowLyrics;
         ShowLyricsTranslation = options.ShowLyricsTranslation;
         ShowLyricsRomanization = options.ShowLyricsRomanization;
+        ShowStageHeader = options.ShowStageHeader;
         ShowProgress = options.ShowProgress;
         ContentScale = options.ContentScale;
         StageOpacity = options.Opacity;
         BackgroundOpacity = options.BackgroundOpacity;
-        BlockDesktop = options.BlockDesktop;
-        SpectrumStyle = options.SpectrumStyle;
+        BlockDesktop = options.BlockDesktop && Background != ShowBackgroundSource.Wallpaper;
+        // 老设置里存的还是旧样式名（对称柱状、光点……），载入时归到当前名，胶囊才高亮得出来
+        SpectrumStyle = SpectrumStyleCatalog.NormalizeName(options.SpectrumStyle);
+        SyncSpectrumStyleSelection();
         EffectOpacity = options.EffectOpacity;
         ActivePresetId = _show.Definition.Id;
         if (Monitors.All(monitor => monitor.Index != MonitorIndex)) MonitorIndex = 0;
@@ -115,13 +136,22 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     internal bool ReadSpectrum(Span<float> destination)
     {
         var ok = _host.ReadAudioSpectrum(destination);
-        if (ok && destination.Length >= 5)
+
+        // 演出层主推送（后台定时器）、特效层和全息环（渲染线程）都会调进来，判拍状态要串行更新
+        lock (_beatLock)
         {
-            // 低频上升沿当鼓点，阈值压低一点，安静段落别乱跳
-            var low = (destination[0] + destination[1] + destination[2] + destination[3] + destination[4]) / 5f;
-            var rise = low - _beatPrevLow;
-            _beatPrevLow = low;
-            if (rise > 0.09f) _beatPulse = 1f;
+            var timestamp = Stopwatch.GetTimestamp();
+            var elapsed = _beatLastTimestamp == 0
+                ? 0f
+                : (float)Stopwatch.GetElapsedTime(_beatLastTimestamp, timestamp).TotalSeconds;
+            _beatLastTimestamp = timestamp;
+
+            // 断流时喂空频段：底噪和能量照常往下落，间隔计时也照常走
+            ReadOnlySpan<float> bands = ok ? destination : default;
+            var sample = _beatDetector.Sample(bands, elapsed);
+
+            // 鼓点强度就是包络峰值，弱拍给低一点的峰值，残值没落完时不盖过它
+            if (sample.BeatStrength > 0f) _beatPulse = Math.Max(_beatPulse, sample.BeatStrength);
         }
 
         return ok;
@@ -132,7 +162,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     public bool IsVinylSpectrumVisible => IsVinyl && IsProgressVisible;
 
     /// <summary>桌面舞台是不是正占着屏幕。桌面歌词看到这个就让位，别跟台上的词重影。</summary>
-    public bool IsStageOnScreen => Enabled && _stage is { IsVisible: true };
+    public bool IsStageOnScreen => Enabled && !_updateSuspended && _stage is { IsVisible: true };
 
     public bool IsShowManuallyPaused => _manuallyPaused;
     private bool _fullscreenSuspended;
@@ -144,7 +174,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         _fullscreenSuspended = suspended;
         if (!Enabled || _manuallyPaused) return;
 
-        if (suspended)
+        if (suspended || _updateSuspended)
         {
             HideStage();
             _lyricsBoard.SetStageWants(false);
@@ -158,7 +188,37 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         SyncShowHosted();
     }
 
-    public bool IsShowActive => Enabled && !_manuallyPaused && !_fullscreenSuspended;
+    /// <summary>
+    /// 强制更新弹窗期间临时收起桌面演出，不改写持久化的“桌面演出”开关。
+    /// 弹窗关闭后按进入前的状态恢复，和全屏避让、手动暂停互不覆盖。
+    /// </summary>
+    public void SetUpdateSuspended(bool suspended)
+    {
+        if (_updateSuspended == suspended) return;
+        _updateSuspended = suspended;
+
+        if (!Enabled)
+        {
+            SyncShowHosted();
+            return;
+        }
+
+        // 手动暂停和全屏避让时舞台本来就不该出现，恢复时也要等它们都结束。
+        if (suspended || _manuallyPaused || _fullscreenSuspended)
+        {
+            HideStage();
+            _lyricsBoard.SetStageWants(false);
+        }
+        else
+        {
+            EnsureStage();
+            _lyricsBoard.SetStageWants(true);
+        }
+
+        SyncShowHosted();
+    }
+
+    public bool IsShowActive => Enabled && !_manuallyPaused && !_fullscreenSuspended && !_updateSuspended;
 
     public bool IsShowPaused => _manuallyPaused;
 
@@ -173,7 +233,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
             HideStage();
             _lyricsBoard.SetStageWants(false);
         }
-        else if (!_fullscreenSuspended)
+        else if (!_fullscreenSuspended && !_updateSuspended)
         {
             EnsureStage();
             _lyricsBoard.SetStageWants(true);
@@ -192,9 +252,9 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     /// <summary>托盘菜单退出演出，直接关掉桌面演出开关。</summary>
     public void ExitShow() => Enabled = false;
 
-    /// <summary>底部频谱的可选样式，值直接喂给频谱插件。</summary>
-    public IReadOnlyList<string> SpectrumStyles { get; } =
-        ["柱状", "对称柱状", "像素柱", "波形", "光点", "面积"];
+    /// <summary>底部频谱的样式胶囊，名字和顺序都取自共享样式表，改成什么都能被频谱插件直接认出来。</summary>
+    public IReadOnlyList<ShowSpectrumStyleOption> SpectrumStyleOptions { get; } =
+        [.. SpectrumStyleCatalog.Entries.Select(entry => new ShowSpectrumStyleOption(entry.Name))];
 
     public ShowPreset Definition => _show.Definition;
     public string ShowName => Definition.Name;
@@ -225,6 +285,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private bool _showCover;
     [ObservableProperty] private bool _showLyrics;
     [ObservableProperty] private bool _showProgress;
+    [ObservableProperty] private bool _showStageHeader = true;
     [ObservableProperty] private double _contentScale = 1.0;
     [ObservableProperty] private double _stageOpacity = 1.0;
     [ObservableProperty] private double _backgroundOpacity = 1.0;
@@ -232,12 +293,16 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     /// <summary>整层 D3D 的亮度，只有带这层的套装才露滑杆。</summary>
     [ObservableProperty] private double _effectOpacity = 1.0;
     [ObservableProperty] private bool _blockDesktop;
-    [ObservableProperty] private string _spectrumStyle = "对称柱状";
+    [ObservableProperty] private string _spectrumStyle = SpectrumStyleCatalog.DefaultShowStyleName;
 
     [ObservableProperty] private ImageSource? _cover;
     [ObservableProperty] private string? _coverAccentHex;
     [ObservableProperty] private bool _hasCover;
     [ObservableProperty] private string _title = "次元电台";
+    /// <summary>Apple Music 原名还原出的原名；播放器没给就是空。只给特效匹配拼歌名用，不对外暴露。</summary>
+    private string _canonicalTitle = string.Empty;
+    /// <summary>特效匹配用的歌名：播放器标题和原名拼一起给各特效层 contains 匹配，舞台显示的仍是 Title。</summary>
+    [ObservableProperty] private string _effectTitle = "次元电台";
     [ObservableProperty] private string _artist = "等待音乐开始";
     [ObservableProperty] private string _album = string.Empty;
     [ObservableProperty] private string _sourceName = string.Empty;
@@ -247,6 +312,11 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private LyricsPanelFrame? _lyricsPanel;
     [ObservableProperty] private string _lyricTranslation = string.Empty;
     [ObservableProperty] private string _lyricRomanization = string.Empty;
+    private double _lyricElapsed;
+    private double _lyricDuration;
+
+    /// <summary>通知常驻歌词条拿的一帧，滚动按句内时间算。</summary>
+    internal ToastLyricState ToastLyric => new(LyricText, LyricTranslation, _lyricElapsed, _lyricDuration);
     [ObservableProperty] private bool _showLyricsTranslation = true;
     [ObservableProperty] private bool _showLyricsRomanization = true;
     [ObservableProperty] private bool _hasLyric;
@@ -267,6 +337,9 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     public string PlaybackStateText => IsPlaying ? "PLAYING" : HasSession ? "PAUSED" : "READY";
 
     public bool IsWallpaperBackground => Background == ShowBackgroundSource.Wallpaper;
+
+    /// <summary>「不透出桌面底层」只对封面 / 玻璃背景有意义；选壁纸时本来就该透出桌面。</summary>
+    public bool ShowsBlockDesktop => !IsWallpaperBackground;
     public bool IsArtworkBackground => Background == ShowBackgroundSource.Artwork;
     public bool IsGlassBackground => Background == ShowBackgroundSource.Glass;
     public bool IsArtworkBackdrop => IsArtworkBackground && HasCover;
@@ -285,7 +358,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     /// <summary>启动时如果上次开着演出，就把桌面舞台拉起来。</summary>
     public void StartIfEnabled()
     {
-        if (!Enabled) return;
+        if (!Enabled || _updateSuspended) return;
 
         EnsureStage();
         _lyricsBoard.SetStageWants(true);
@@ -321,6 +394,14 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         RebuildPresets();
     }
 
+    private void RefreshEffectTitle()
+    {
+        var canonical = _canonicalTitle;
+        EffectTitle = string.IsNullOrWhiteSpace(canonical) || string.Equals(canonical, Title, StringComparison.Ordinal)
+            ? Title
+            : $"{Title} {canonical}";
+    }
+
     public void ApplyState(RadioState state)
     {
         var playback = state.Playback;
@@ -328,6 +409,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         Title = playback.HasSession && !string.IsNullOrWhiteSpace(playback.Title)
             ? playback.Title
             : "次元电台";
+        _canonicalTitle = playback.CanonicalTitle ?? string.Empty;
+        RefreshEffectTitle();
         Artist = string.IsNullOrWhiteSpace(playback.Artist)
             ? (playback.HasSession ? "未知歌手" : "等待音乐开始")
             : playback.Artist;
@@ -343,7 +426,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
             if (playback.Artwork is { Length: > 0 })
             {
                 _coverClearTimer.Stop();
-                Cover = ArtworkImage.Create(playback.Artwork);
+                // 舞台封面 380px、背景虚化 640×360，统一按 640 解码。
+                Cover = ArtworkImage.Create(playback.Artwork, 640);
                 HasCover = Cover is not null;
                 CoverAccentHex = CoverAccentExtractor.ExtractHex(playback.Artwork);
             }
@@ -376,6 +460,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         LyricRomanization = playing && !string.IsNullOrWhiteSpace(frame.Romanization) ? frame.Romanization.Trim() : string.Empty;
         HasLyric = !string.IsNullOrWhiteSpace(LyricText);
         LyricsPanel = _lyricsBoard.CurrentPanelFrame;
+        _lyricElapsed = playing ? frame.Elapsed : 0;
+        _lyricDuration = playing ? frame.Duration : 0;
     }
 
     [RelayCommand]
@@ -468,7 +554,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
             BlockDesktop,
             EffectOpacity,
             ShowLyricsTranslation,
-            ShowLyricsRomanization));
+            ShowLyricsRomanization,
+            ShowStageHeader));
     }
 
     /// <summary>在调用线程创建插件内容。舞台线程和预览线程各自调用，不共享视觉树。</summary>
@@ -494,7 +581,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     /// </summary>
     private void SyncShowHosted()
     {
-        var hosted = Enabled && (IsVinyl || Definition.Layout == Core.Show.StageLayout.Crime);
+        // 演出真正在屏上时才让插件面板接管；手动暂停、全屏避让、强更静默期间一律收起。
+        var hosted = IsShowActive && (IsVinyl || Definition.Layout == Core.Show.StageLayout.Crime);
         foreach (var plugin in _host.Loaded.OfType<IShowPanelPlugin>()) plugin.ShowHosted = hosted;
     }
 
@@ -544,8 +632,11 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
 
         if (value)
         {
-            EnsureStage();
-            _lyricsBoard.SetStageWants(true);
+            if (!_updateSuspended)
+            {
+                EnsureStage();
+                _lyricsBoard.SetStageWants(true);
+            }
             if (_runtime.Settings.DesktopLyrics)
                 (Application.Current.MainWindow as MainWindow)?.ShowToast("已开启桌面演出，桌面歌词已自动暂时隐藏");
         }
@@ -575,6 +666,9 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         OnPropertyChanged(nameof(IsGlassBackdrop));
         OnPropertyChanged(nameof(IsBackdropVisible));
         OnPropertyChanged(nameof(BackgroundHint));
+        OnPropertyChanged(nameof(ShowsBlockDesktop));
+        // 选壁纸就是要透出桌面：之前勾过的「不透出桌面底层」自动取消
+        if (value == ShowBackgroundSource.Wallpaper && BlockDesktop) BlockDesktop = false;
         Persist();
     }
 
@@ -612,10 +706,39 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         Persist();
     }
 
+    partial void OnShowStageHeaderChanged(bool value) => Persist();
+
+    /// <summary>点频谱样式胶囊时调用；样式名直接取 <see cref="SpectrumStyleOptions"/> 里的名字。</summary>
+    [RelayCommand]
+    private void SelectSpectrumStyle(string? style)
+    {
+        if (!string.IsNullOrWhiteSpace(style)) SpectrumStyle = style;
+    }
+
+    [RelayCommand]
+    private void ResetContentScale() => ContentScale = 1.0;
+
+    [RelayCommand]
+    private void ResetStageOpacity() => StageOpacity = 1.0;
+
+    [RelayCommand]
+    private void ResetBackgroundOpacity() => BackgroundOpacity = 1.0;
+
+    [RelayCommand]
+    private void ResetEffectOpacity() => EffectOpacity = 1.0;
+
     partial void OnSpectrumStyleChanged(string value)
     {
+        SyncSpectrumStyleSelection();
         OnPropertyChanged(nameof(IsVinylSpectrumVisible));
         Persist();
+    }
+
+    /// <summary>胶囊的选中态跟着当前样式名走；构造时载入的样式恰好是默认值也要对一次。</summary>
+    private void SyncSpectrumStyleSelection()
+    {
+        foreach (var option in SpectrumStyleOptions)
+            option.IsSelected = string.Equals(option.Name, SpectrumStyle, StringComparison.Ordinal);
     }
 
     partial void OnContentScaleChanged(double value)

@@ -305,6 +305,30 @@ public sealed class LibraryStore
             DateTimeOffset.Parse(reader.GetString(4)));
     }
 
+    public IReadOnlyList<WallpaperOffset> GetAllWallpaperOffsets()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT video_key, source_id, video_path, offset_seconds, updated_at
+            FROM wallpaper_offsets;
+            """;
+
+        using var reader = command.ExecuteReader();
+        var offsets = new List<WallpaperOffset>();
+        while (reader.Read())
+        {
+            offsets.Add(new WallpaperOffset(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetDouble(3),
+                DateTimeOffset.Parse(reader.GetString(4))));
+        }
+
+        return offsets;
+    }
+
     public void SaveWallpaperOffset(WallpaperOffset offset)
     {
         using var connection = Open();
@@ -333,6 +357,231 @@ public sealed class LibraryStore
         command.CommandText = "DELETE FROM wallpaper_offsets WHERE video_key = @key;";
         command.Parameters.AddWithValue("@key", videoKey);
         command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// 视频文件被清掉后，连同它的壁纸偏差记忆和播放时间一起删。
+    /// 偏差按键（BV 号或小写路径）匹配，播放时间按完整路径匹配；以后重新下载同一段视频
+    /// 不会翻出上一次手动调过的旧偏差。
+    /// </summary>
+    /// <returns>删掉的记忆条数。</returns>
+    public int DeleteVideoMemories(IEnumerable<string> videoPaths)
+    {
+        var paths = videoPaths
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (paths.Count == 0) return 0;
+
+        try
+        {
+            using var connection = Open();
+            using var transaction = connection.BeginTransaction();
+            var removed = 0;
+
+            foreach (var path in paths)
+            {
+                using (var offset = connection.CreateCommand())
+                {
+                    offset.Transaction = transaction;
+                    offset.CommandText = """
+                        DELETE FROM wallpaper_offsets
+                        WHERE video_path = @path COLLATE NOCASE
+                           OR video_key = @key COLLATE NOCASE;
+                        """;
+                    offset.Parameters.AddWithValue("@path", path);
+                    offset.Parameters.AddWithValue("@key", WallpaperOffsetKeys.For(path));
+                    removed += offset.ExecuteNonQuery();
+                }
+
+                using (var usage = connection.CreateCommand())
+                {
+                    usage.Transaction = transaction;
+                    usage.CommandText = "DELETE FROM resource_usage WHERE resource_path = @path COLLATE NOCASE;";
+                    usage.Parameters.AddWithValue("@path", path);
+                    removed += usage.ExecuteNonQuery();
+                }
+            }
+
+            transaction.Commit();
+
+            if (removed > 0) RadioLog.Info($"已清理 {removed} 条视频壁纸记忆");
+            return removed;
+        }
+        catch (SqliteException exception)
+        {
+            // 记忆清理失败不该反过来让视频也删不掉，记下来下次再说。
+            RadioLog.Warn("清理视频壁纸记忆失败", exception);
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// 以文件系统为准对账壁纸记忆：文件不存在就删掉偏差和播放时间；
+    /// 同一段 B 站视频只是换了路径时，把记忆跟到新文件上。
+    /// 空 <c>video_path</c> 的轻量包预置记忆是给未来下载准备的，不能因为当前没有文件就删。
+    /// </summary>
+    /// <param name="videoDirectory">下载目录，参与视频身份扫描。</param>
+    /// <param name="extraVideoPaths">下载目录之外还需要认作“在用”的视频，例如默认场景。</param>
+    public VideoMemoryReconcileResult ReconcileVideoMemories(
+        string? videoDirectory = null,
+        IEnumerable<string>? extraVideoPaths = null)
+    {
+        try
+        {
+            var offsets = GetAllWallpaperOffsets();
+            var usage = ReadResourceUsage();
+            var inventory = BuildVideoInventory(videoDirectory, extraVideoPaths);
+
+            using var connection = Open();
+            using var transaction = connection.BeginTransaction();
+            var removedOffsets = 0;
+            var removedUsage = 0;
+            var relocated = 0;
+
+            foreach (var offset in offsets)
+            {
+                // 预置记忆没有绑定具体文件，留给以后下载的同 BV 视频用。
+                if (string.IsNullOrWhiteSpace(offset.VideoPath)) continue;
+                if (File.Exists(offset.VideoPath)) continue;
+
+                var replacement = FindReplacement(offset, inventory);
+                if (replacement is null)
+                {
+                    using var delete = connection.CreateCommand();
+                    delete.Transaction = transaction;
+                    delete.CommandText = "DELETE FROM wallpaper_offsets WHERE video_key = @key;";
+                    delete.Parameters.AddWithValue("@key", offset.VideoKey);
+                    removedOffsets += delete.ExecuteNonQuery();
+                    continue;
+                }
+
+                // 播放时间跟着文件走，否则重新绑定同一段视频后会被当成“很久没播”。
+                using (var moveUsage = connection.CreateCommand())
+                {
+                    moveUsage.Transaction = transaction;
+                    moveUsage.CommandText = """
+                        INSERT INTO resource_usage (resource_path, played_at)
+                        SELECT @newPath, played_at FROM resource_usage
+                        WHERE resource_path = @oldPath COLLATE NOCASE
+                        ON CONFLICT(resource_path) DO UPDATE SET
+                            played_at = MAX(resource_usage.played_at, excluded.played_at);
+                        DELETE FROM resource_usage WHERE resource_path = @oldPath COLLATE NOCASE;
+                        """;
+                    moveUsage.Parameters.AddWithValue("@newPath", replacement);
+                    moveUsage.Parameters.AddWithValue("@oldPath", offset.VideoPath);
+                    moveUsage.ExecuteNonQuery();
+                }
+
+                var newKey = WallpaperOffsetKeys.For(replacement);
+                var conflict = 0;
+                using (var exists = connection.CreateCommand())
+                {
+                    exists.Transaction = transaction;
+                    exists.CommandText = """
+                        SELECT COUNT(*) FROM wallpaper_offsets
+                        WHERE video_key = @newKey COLLATE NOCASE AND video_key <> @oldKey COLLATE NOCASE;
+                        """;
+                    exists.Parameters.AddWithValue("@newKey", newKey);
+                    exists.Parameters.AddWithValue("@oldKey", offset.VideoKey);
+                    conflict = Convert.ToInt32(exists.ExecuteScalar());
+                }
+
+                using (var update = connection.CreateCommand())
+                {
+                    update.Transaction = transaction;
+                    update.CommandText = conflict > 0
+                        // 新路径已经有一条记忆时保留那一条，旧的这条只负责退场。
+                        ? "DELETE FROM wallpaper_offsets WHERE video_key = @oldKey;"
+                        : newKey.Equals(offset.VideoKey, StringComparison.OrdinalIgnoreCase)
+                            ? "UPDATE wallpaper_offsets SET video_path = @newPath WHERE video_key = @oldKey;"
+                            : """
+                              UPDATE wallpaper_offsets
+                              SET video_key = @newKey, video_path = @newPath
+                              WHERE video_key = @oldKey;
+                              """;
+                    update.Parameters.AddWithValue("@newKey", newKey);
+                    update.Parameters.AddWithValue("@newPath", replacement);
+                    update.Parameters.AddWithValue("@oldKey", offset.VideoKey);
+                    update.ExecuteNonQuery();
+                }
+
+                relocated++;
+            }
+
+            // 播放时间单独对账：文件已经不在的，留着也只会让清理器误判。
+            foreach (var path in usage.Keys)
+            {
+                if (File.Exists(path)) continue;
+
+                using var delete = connection.CreateCommand();
+                delete.Transaction = transaction;
+                delete.CommandText = "DELETE FROM resource_usage WHERE resource_path = @path COLLATE NOCASE;";
+                delete.Parameters.AddWithValue("@path", path);
+                removedUsage += delete.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+
+            var result = new VideoMemoryReconcileResult(removedOffsets, removedUsage, relocated);
+            if (result.Total > 0)
+                RadioLog.Info($"壁纸记忆对账：移除偏差 {removedOffsets} 条、播放记录 {removedUsage} 条，跟随文件迁移 {relocated} 条");
+
+            return result;
+        }
+        catch (Exception exception) when (exception is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            // 对账只是清理，失败不能让启动或打开壁纸中心跟着失败。
+            RadioLog.Warn("壁纸记忆对账失败", exception);
+            return new VideoMemoryReconcileResult(0, 0, 0);
+        }
+    }
+
+    private Dictionary<string, string> BuildVideoInventory(
+        string? videoDirectory,
+        IEnumerable<string>? extraVideoPaths)
+    {
+        var inventory = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+
+            var full = Path.GetFullPath(path);
+            var key = WallpaperOffsetKeys.For(full);
+            if (key.Length > 0) inventory.TryAdd(key, full);
+        }
+
+        if (!string.IsNullOrWhiteSpace(videoDirectory) && Directory.Exists(videoDirectory))
+        {
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(videoDirectory))
+                    Add(file);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                RadioLog.Warn($"扫描下载目录参与壁纸记忆对账失败：{videoDirectory}", exception);
+            }
+        }
+
+        foreach (var scene in GetScenes())
+            Add(scene.ResourcePath);
+
+        if (extraVideoPaths is not null)
+            foreach (var path in extraVideoPaths)
+                Add(path);
+
+        return inventory;
+    }
+
+    private static string? FindReplacement(WallpaperOffset offset, IReadOnlyDictionary<string, string> inventory)
+    {
+        if (inventory.TryGetValue(offset.VideoKey, out var byKey)) return byKey;
+        if (!string.IsNullOrWhiteSpace(offset.SourceId) &&
+            inventory.TryGetValue(offset.SourceId, out var bySource)) return bySource;
+
+        return null;
     }
 
     // ---------------------------------------------------------------- 作品

@@ -63,17 +63,9 @@ internal static class SpectrumRules
     /// <summary>默认柱色：白。颜色来源解析失败时都回这里，面板永远不该变透明。</summary>
     public static Color DefaultColor => Colors.White;
 
-    /// <summary>按设置字符串解析样式，认不出的回到面积曲线。</summary>
-    public static SpectrumStyle ParseStyle(string value) => value switch
-    {
-        "柱状" => SpectrumStyle.Bars,
-        "对称柱状" => SpectrumStyle.MirroredBars,
-        "像素柱" => SpectrumStyle.PixelBars,
-        "波形" => SpectrumStyle.Waveform,
-        "光点" => SpectrumStyle.Dots,
-        "面积" => SpectrumStyle.Area,
-        _ => SpectrumStyle.Area
-    };
+    /// <summary>按设置字符串解析样式，名字表在共享的样式对照里，认不出的回到面积曲线。</summary>
+    public static SpectrumStyle ParseStyle(string value) =>
+        SpectrumStyleCatalog.TryParse(value, out var style) ? style : SpectrumStyle.Area;
 
     /// <summary>解析 #RRGGBB / #AARRGGBB，格式不对就回白色，别让用户写错一个字母面板变透明。</summary>
     public static Color ParseColor(string value)

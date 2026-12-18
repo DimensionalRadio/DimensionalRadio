@@ -5,22 +5,25 @@ using System.Net.Http;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 
 namespace DimensionalRadio.App.Views;
 
-/// <summary>致谢与版权弹窗：展示体验与测试鸣谢、按作者分组聚合的插件署名，以及底部主程序版权。</summary>
+/// <summary>致谢与版权弹窗：展示体验与测试鸣谢、内容来源、按作者分组聚合的插件署名，以及底部主程序版权。</summary>
 public partial class CreditsWindow : Window
 {
     private static readonly HttpClient AvatarHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
     private static readonly ConcurrentDictionary<string, ImageSource> AvatarCache = new(StringComparer.Ordinal);
+    private static readonly IEasingFunction EaseOut = new CubicEase { EasingMode = EasingMode.EaseOut };
 
-    private sealed class TesterCreditItem(string name, string qq) : INotifyPropertyChanged
+    private sealed class TesterCreditItem(string name, string qq, string note) : INotifyPropertyChanged
     {
         private ImageSource? _avatar;
 
         public string Name { get; } = name;
         public string Qq { get; } = qq;
+        public string Note { get; } = note;
         public string Initial { get; } = name.Length > 0 ? name[..1] : "?";
 
         public ImageSource? Avatar
@@ -52,8 +55,9 @@ public partial class CreditsWindow : Window
 
         var testers = new TesterCreditItem[]
         {
-            new("一行琉璃", "3110056073"),
-            new("柚旅时光机", "3038750689")
+            new("一行琉璃", "3110056073", "きみと見た夢は 必ず持ってくよ"),
+            new("柚旅时光机", "3038750689", "生活总是充满了遗憾"),
+            new("Soukutty", "1661614281", "(˙꒫˙`)")
         };
         TesterList.ItemsSource = testers;
         _ = LoadTesterAvatarsAsync(testers);
@@ -122,6 +126,43 @@ public partial class CreditsWindow : Window
             }
         }
     }
+
+    private CancellationTokenSource? _toastCts;
+
+    /// <summary>点测试员胶囊：弹一条他们各自的那句话，几秒后自己收走。</summary>
+    private async void OnTesterClicked(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: TesterCreditItem tester } || string.IsNullOrWhiteSpace(tester.Note)) return;
+        e.Handled = true;
+
+        _toastCts?.Cancel();
+        _toastCts?.Dispose();
+        _toastCts = new CancellationTokenSource();
+        var token = _toastCts.Token;
+
+        ToastText.Text = tester.Note;
+        Toast.Visibility = Visibility.Visible;
+        Toast.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = EaseOut });
+        ToastSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = EaseOut });
+
+        try
+        {
+            await Task.Delay(2800, token);
+            var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = EaseOut };
+            fadeOut.Completed += (_, _) =>
+            {
+                if (!token.IsCancellationRequested) Toast.Visibility = Visibility.Collapsed;
+            };
+            Toast.BeginAnimation(OpacityProperty, fadeOut);
+            ToastSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 8, TimeSpan.FromMilliseconds(220)) { EasingFunction = EaseOut });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void OpenKeyMemorialClicked(object sender, RoutedEventArgs e) =>
+        Shell.OpenUrl("https://key.richardliuda.top/wish");
 
     private void OpenPluginChipClicked(object sender, MouseButtonEventArgs e)
     {
