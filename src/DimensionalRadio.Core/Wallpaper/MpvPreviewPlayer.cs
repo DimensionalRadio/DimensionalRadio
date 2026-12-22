@@ -79,7 +79,7 @@ public sealed class MpvPreviewPlayer : IDisposable
             interop.SetOption("audio", "yes");
             interop.SetOption("volume", _volume.ToString("0"));
             interop.SetOption("mute", _muted ? "yes" : "no");
-            interop.SetOption("speed", _speed.ToString("0.##"));
+            interop.SetOption("speed", _speed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
             interop.SetOption("loop-file", _loop ? "inf" : "no");
             if (_startPaused) interop.SetOption("pause", "yes");
             if (_startPosition > 0.05) interop.SetOption("start", _startPosition.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
@@ -107,7 +107,7 @@ public sealed class MpvPreviewPlayer : IDisposable
             interop.SetOption("hwdec", _quality.EnableVsr || _quality.EnableIntelVsr || _quality.EnableRtxHdr ? "d3d11va" : "auto-safe");
             interop.SetOption("d3d11-flip", "yes");
 
-            MpvWallpaperProvider.ApplyQualityOptions(interop, _quality, "预览");
+            MpvScreenRenderer.ApplyQualityOptions(interop, _quality, "预览");
 
             var logFile = Path.Combine(AppPaths.LogDirectory, _logFileName);
             interop.SetOption("log-file", logFile);
@@ -138,13 +138,13 @@ public sealed class MpvPreviewPlayer : IDisposable
     /// <summary>前后跳，单位秒，负数往回。</summary>
     public bool SeekRelative(double seconds)
     {
-        lock (_gate) return _mpv?.Command("seek", seconds.ToString("0.###")) ?? false;
+        lock (_gate) return _mpv?.Command("seek", seconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)) ?? false;
     }
 
     /// <summary>跳到某个时间点。滑块松手时用这个。</summary>
     public bool SeekAbsolute(double seconds)
     {
-        lock (_gate) return _mpv is not null && _mpv.Command("seek", seconds.ToString("0.###"), "absolute");
+        lock (_gate) return _mpv is not null && _mpv.Command("seek", seconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), "absolute");
     }
 
     public bool IsPaused
@@ -214,7 +214,7 @@ public sealed class MpvPreviewPlayer : IDisposable
             lock (_gate)
             {
                 _speed = Math.Clamp(value, 0.25, 4);
-                _mpv?.SetProperty("speed", _speed.ToString("0.##"));
+                _mpv?.SetProperty("speed", _speed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
             }
         }
     }

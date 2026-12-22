@@ -43,7 +43,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     private readonly DispatcherTimer _beatTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly DispatcherTimer _coverClearTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private byte[]? _lastArtworkBytes;
-    private ShowStageHost? _stage;
+    /// <summary>每块勾选的显示器各一台舞台，按显示器编号索引。</summary>
+    private readonly SortedDictionary<int, ShowStageHost> _stages = [];
     private bool _loading;
     private bool _savePending;
     private bool _manuallyPaused;
@@ -95,7 +96,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         var options = _show.Options;
         _loading = true;
         Enabled = options.Enabled;
-        MonitorIndex = options.MonitorIndex;
+        RebuildMonitorOptions(options.MonitorIndexes);
         Background = options.Background;
         ShowCover = options.ShowCover;
         ShowLyrics = options.ShowLyrics;
@@ -112,7 +113,6 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         SyncSpectrumStyleSelection();
         EffectOpacity = options.EffectOpacity;
         ActivePresetId = _show.Definition.Id;
-        if (Monitors.All(monitor => monitor.Index != MonitorIndex)) MonitorIndex = 0;
         _loading = false;
         _host.Changed += OnPluginsChanged;
         SyncShowHosted();
@@ -162,7 +162,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     public bool IsVinylSpectrumVisible => IsVinyl && IsProgressVisible;
 
     /// <summary>桌面舞台是不是正占着屏幕。桌面歌词看到这个就让位，别跟台上的词重影。</summary>
-    public bool IsStageOnScreen => Enabled && !_updateSuspended && _stage is { IsVisible: true };
+    public bool IsStageOnScreen => Enabled && !_updateSuspended && _stages.Values.Any(stage => stage.IsVisible);
 
     public bool IsShowManuallyPaused => _manuallyPaused;
     private bool _fullscreenSuspended;
@@ -260,6 +260,13 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     public string ShowName => Definition.Name;
     public string ShowEnglishName => Definition.EnglishName;
     public string ShowDescription => Definition.Description;
+    public bool IsCustom => Definition.Layout == StageLayout.Custom && Definition.Scene is not null;
+    public ShowScene? Scene => Definition.Scene;
+    public string EditorButtonText => IsCustom ? "编辑版式" : "新建自定义演出";
+    public bool ShowsContentOptions => !IsCustom;
+
+    /// <summary>点了“编辑版式 / 新建自定义”后交给主窗口开编辑器。</summary>
+    public event EventHandler? EditorRequested;
 
     public ObservableCollection<ShowPresetCard> Presets { get; } = new();
 
@@ -267,20 +274,11 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
 
     public PlaybackProgress Progress => _progress;
     public IReadOnlyList<MonitorBounds> Monitors { get; private set; }
-    public bool HasMultipleMonitors => Monitors.Count > 1;
 
-    public MonitorBounds? SelectedMonitor
-    {
-        get => Monitors.FirstOrDefault(monitor => monitor.Index == MonitorIndex) ?? Monitors.FirstOrDefault();
-        set
-        {
-            if (value is not null && value.Index != MonitorIndex)
-                MonitorIndex = value.Index;
-        }
-    }
+    /// <summary>演出页的显示器勾选项，可以同时勾多块。</summary>
+    public ObservableCollection<MonitorOption> MonitorOptions { get; } = [];
 
     [ObservableProperty] private bool _enabled;
-    [ObservableProperty] private int _monitorIndex;
     [ObservableProperty] private ShowBackgroundSource _background;
     [ObservableProperty] private bool _showCover;
     [ObservableProperty] private bool _showLyrics;
@@ -367,12 +365,15 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     public void Refresh()
     {
         Monitors = DimensionalRadio.Core.Wallpaper.Monitors.All();
-        OnPropertyChanged(nameof(Monitors));
-        OnPropertyChanged(nameof(SelectedMonitor));
-        OnPropertyChanged(nameof(HasMultipleMonitors));
 
-        if (Monitors.All(monitor => monitor.Index != MonitorIndex))
-            MonitorIndex = 0;
+        // 重建勾选项时别把「补选主屏」当成用户操作触发一次保存。
+        var wasLoading = _loading;
+        _loading = true;
+        RebuildMonitorOptions();
+        _loading = wasLoading;
+        OnPropertyChanged(nameof(Monitors));
+
+        if (IsShowActive) EnsureStage();
 
         if (_host.LyricsPlugins.Count == 0)
         {
@@ -474,6 +475,166 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     private void UseGlassBackground() => Background = ShowBackgroundSource.Glass;
 
     [RelayCommand]
+    private void OpenEditor() => EditorRequested?.Invoke(this, EventArgs.Empty);
+
+    [RelayCommand]
+    private void ExportCustomPreset()
+    {
+        if (!IsCustom) return;
+        if (_savePending) SaveNow();
+
+        var preset = _show.Definition;
+        var owner = System.Windows.Application.Current.MainWindow;
+        var initialAuthor = !string.IsNullOrWhiteSpace(preset.Author) ? preset.Author : (_runtime.Settings.PackAuthor ?? string.Empty);
+        var initialVersion = !string.IsNullOrWhiteSpace(preset.Version) ? preset.Version : "1.0";
+        if (!ConfirmWindow.TryPromptPackageExportMeta(
+            owner,
+            "导出演出信息",
+            "演出名称：",
+            preset.Name,
+            initialAuthor,
+            initialVersion,
+            "导出后打开投稿页面（提交收录）",
+            out var name,
+            out var author,
+            out var version,
+            out var submitForListing))
+            return;
+
+        if (!string.Equals(author, _runtime.Settings.PackAuthor, StringComparison.Ordinal))
+        {
+            var updated = _runtime.Settings.Clone();
+            updated.PackAuthor = author;
+            _runtime.UpdateSettings(updated);
+        }
+
+        var displayName = string.IsNullOrWhiteSpace(name) ? preset.Name : name;
+        var safeName = AppPaths.SanitizeName(displayName, "custom-show");
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出自定义演出",
+            Filter = $"次元电台演出包 (*{Core.Show.ShowPresetTransfer.FileExtension})|*{Core.Show.ShowPresetTransfer.FileExtension}",
+            DefaultExt = Core.Show.ShowPresetTransfer.FileExtension,
+            FileName = $"{safeName}{Core.Show.ShowPresetTransfer.FileExtension}"
+        };
+        if (dialog.ShowDialog(owner) != true) return;
+
+        try
+        {
+            Core.Show.ShowPresetTransfer.Export(preset, dialog.FileName, author, version, displayName);
+            if (submitForListing)
+            {
+                var displayAuthor = string.IsNullOrWhiteSpace(author) ? "匿名" : author;
+                var displayVersion = string.IsNullOrWhiteSpace(version) ? "1.0" : version;
+                var title = Uri.EscapeDataString($"[演出投稿] {displayName}");
+                var body = Uri.EscapeDataString(
+                    $"### 演出名称\n{displayName}\n\n" +
+                    $"### 作者署名\n{displayAuthor}\n\n" +
+                    $"### 版本\n{displayVersion}\n\n" +
+                    $"### 演出文件\n请把刚导出的 `{System.IO.Path.GetFileName(dialog.FileName)}` 拖入此 Issue 上传，并附一张预览截图。\n");
+                Shell.OpenUrl($"https://github.com/Gorden-86/DimensionalRadio/issues/new?title={title}&body={body}");
+                try
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{dialog.FileName}\"") { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    RadioLog.Warn("定位导出演出文件失败", ex);
+                }
+            }
+            else
+            {
+                ConfirmWindow.Alert(owner, "导出成功", $"已导出演出「{preset.Name}」。");
+            }
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("导出自定义演出失败", exception);
+            ConfirmWindow.Alert(owner, "导出失败", exception.Message);
+        }
+    }
+
+    [RelayCommand]
+    private void ImportCustomPreset()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "导入自定义演出",
+            Filter = $"次元电台演出包 (*{Core.Show.ShowPresetTransfer.FileExtension})|*{Core.Show.ShowPresetTransfer.FileExtension}"
+        };
+        if (dialog.ShowDialog() != true) return;
+
+        try
+        {
+            var imported = Core.Show.ShowPresetTransfer.Import(dialog.FileName, _show);
+            ActivePresetId = imported.Id;
+            var selected = _show.Select(imported.Id);
+            ApplyPreset(selected);
+            RebuildPresets();
+            NotifyDefinition();
+            System.Windows.MessageBox.Show($"已导入演出「{imported.Name}」。", "次元电台",
+                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("导入自定义演出失败", exception);
+            System.Windows.MessageBox.Show($"导入失败：{exception.Message}", "次元电台",
+                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+        }
+    }
+
+    /// <summary>以默认构图新建一套自定义演出并切过去，供编辑器接手。</summary>
+    public ShowPreset CreateCustomPreset()
+    {
+        if (_savePending) SaveNow();
+
+        var preset = _show.CreateCustom(null, ShowScene.CreateDefault());
+        ActivePresetId = preset.Id;
+        var selected = _show.Select(preset.Id);
+        ApplyPreset(selected);
+        RebuildPresets();
+        NotifyDefinition();
+        return selected;
+    }
+
+    /// <summary>编辑器自动保存时回写自定义套装的名称和版式，显示参数以设置里的当前值为准。</summary>
+    public void UpdateCustomPreset(string id, string name, ShowScene scene)
+    {
+        // 背景开关这些参数走另一条防抖保存链，先把没落盘的改动写掉再合并，免得旧背景覆盖回去。
+        if (_savePending) SaveNow();
+
+        var existing = _show.Presets.FirstOrDefault(preset => preset.Id == id);
+        if (existing is null || existing.IsBuiltIn) return;
+
+        var trimmed = string.IsNullOrWhiteSpace(name) ? existing.Name : name.Trim();
+        var updated = existing with { Name = trimmed, Scene = scene.Clone() };
+        if (!_show.UpdateCustom(updated)) return;
+
+        RebuildPresets();
+        if (id == ActivePresetId) NotifyDefinition();
+    }
+
+    [RelayCommand(CanExecute = nameof(IsCustom))]
+    private void DeleteCustom()
+    {
+        if (!IsCustom) return;
+        DeleteCustomPreset(ActivePresetId);
+    }
+
+    private void DeleteCustomPreset(string id)
+    {
+        if (_savePending) SaveNow();
+        if (!_show.DeleteCustom(id)) return;
+        if (ActivePresetId == id)
+        {
+            ActivePresetId = Definition.Id;
+            ApplyPreset(Definition);
+        }
+        RebuildPresets();
+        NotifyDefinition();
+    }
+
+    [RelayCommand]
     private void SelectPreset(string? id)
     {
         if (string.IsNullOrWhiteSpace(id) || id == ActivePresetId) return;
@@ -516,6 +677,11 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         OnPropertyChanged(nameof(ShowName));
         OnPropertyChanged(nameof(ShowEnglishName));
         OnPropertyChanged(nameof(ShowDescription));
+        OnPropertyChanged(nameof(IsCustom));
+        DeleteCustomCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(Scene));
+        OnPropertyChanged(nameof(EditorButtonText));
+        OnPropertyChanged(nameof(ShowsContentOptions));
         OnPropertyChanged(nameof(IsVinyl));
         OnPropertyChanged(nameof(ProgressComponentName));
         OnPropertyChanged(nameof(IsVinylSpectrumVisible));
@@ -542,7 +708,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         _show.Save(new ShowOptions(
             ActivePresetId,
             Enabled,
-            MonitorIndex,
+            SelectedMonitorIndexes(),
             Background,
             ShowCover,
             ShowLyrics,
@@ -561,14 +727,18 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     /// <summary>在调用线程创建插件内容。舞台线程和预览线程各自调用，不共享视觉树。</summary>
     internal IShowPanel? CreateShowPanel(string id)
     {
+        var plugin = _host.Loaded.OfType<IShowPanelPlugin>()
+            .FirstOrDefault(plugin => plugin.Id == id);
+        if (plugin is null) return null;
+
         try
         {
-            return _host.Loaded.OfType<IShowPanelPlugin>()
-                .FirstOrDefault(plugin => plugin.Id == id)?.CreateShowPanel();
+            return plugin.CreateShowPanel();
         }
         catch (Exception exception)
         {
-            RadioLog.Warn($"演出插件 {id} 创建嵌入内容失败", exception);
+            if (!_host.ReportPluginException(plugin, exception, "创建演出面板"))
+                RadioLog.Warn($"演出插件 {id} 创建嵌入内容失败", exception);
             return null;
         }
     }
@@ -582,33 +752,105 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     private void SyncShowHosted()
     {
         // 演出真正在屏上时才让插件面板接管；手动暂停、全屏避让、强更静默期间一律收起。
-        var hosted = IsShowActive && (IsVinyl || Definition.Layout == Core.Show.StageLayout.Crime);
-        foreach (var plugin in _host.Loaded.OfType<IShowPanelPlugin>()) plugin.ShowHosted = hosted;
+        var builtInHosted = IsShowActive && (IsVinyl || Definition.Layout == Core.Show.StageLayout.Crime);
+        var customScene = IsShowActive && IsCustom ? Scene : null;
+        var hasCustomSpectrum = customScene?.Elements.Any(e => e.IsVisible && e.Kind == Core.Show.ShowElementKind.Spectrum) == true;
+        var hasCustomLyrics = customScene?.Elements.Any(e => e.IsVisible && e.Kind == Core.Show.ShowElementKind.LyricsPanel) == true;
+
+        foreach (var plugin in _host.Loaded.OfType<IShowPanelPlugin>())
+        {
+            var hosted = builtInHosted || (customScene is not null && (
+                (hasCustomSpectrum && plugin.Id.Contains("spectrum", StringComparison.OrdinalIgnoreCase)) ||
+                (hasCustomLyrics && plugin.Id.Contains("lyric", StringComparison.OrdinalIgnoreCase))));
+            try
+            {
+                plugin.ShowHosted = hosted;
+            }
+            catch (Exception exception)
+            {
+                _host.ReportPluginException(plugin, exception, "切换演出内嵌状态");
+            }
+        }
+    }
+
+    /// <summary>演出当前勾选的显示器编号，至少一块（主屏）。</summary>
+    private IReadOnlyList<int> SelectedMonitorIndexes()
+    {
+        var selected = MonitorOptions.Where(option => option.IsSelected).Select(option => option.Index).Order().ToList();
+        if (selected.Count == 0) selected.Add(0);
+        return selected;
+    }
+
+    /// <summary>按勾选状态重建显示器选项；不传就沿用当前勾选，一块都没勾时落到第一块屏。</summary>
+    private void RebuildMonitorOptions(IEnumerable<int>? selectedIndexes = null)
+    {
+        var selected = (selectedIndexes ?? SelectedMonitorIndexes()).ToHashSet();
+        var items = Monitors
+            .Select(monitor => new MonitorOption(monitor.Index, monitor.Label, selected.Contains(monitor.Index), OnMonitorToggled))
+            .ToList();
+        if (items.Count > 0 && items.All(item => !item.IsSelected)) items[0].IsSelected = true;
+
+        MonitorOptions.Clear();
+        foreach (var item in items) MonitorOptions.Add(item);
+    }
+
+    private void OnMonitorToggled()
+    {
+        if (_loading) return;
+
+        // 至少保留一块屏；全取消就把第一块勾回去，这次勾选会再回调进来走完保存。
+        if (MonitorOptions.Count > 0 && MonitorOptions.All(option => !option.IsSelected))
+        {
+            MonitorOptions[0].IsSelected = true;
+            return;
+        }
+
+        if (IsShowActive) EnsureStage();
+        Persist();
     }
 
     private void EnsureStage()
     {
-        _stage ??= new ShowStageHost(this);
-        if (!_stage.Prepare())
+        var wanted = SelectedMonitorIndexes();
+
+        foreach (var index in _stages.Keys.Where(index => !wanted.Contains(index)).ToList())
         {
-            RadioLog.Warn("演出层挂不上桌面，舞台先不显示");
-            return;
+            _stages[index].Dispose();
+            _stages.Remove(index);
         }
 
-        _stage.PlaceToMonitor(MonitorIndex);
-        if (!_stage.IsVisible) _stage.Show();
+        foreach (var index in wanted)
+        {
+            if (!_stages.TryGetValue(index, out var stage))
+            {
+                stage = new ShowStageHost(this, index);
+                _stages[index] = stage;
+            }
 
-        // Show 之后 WPF 会把窗口再摆一次，重新插回图标层下面。
-        _stage.PlaceToMonitor(MonitorIndex);
+            if (!stage.Prepare())
+            {
+                RadioLog.Warn($"演出层挂不上桌面（显示器 {index}），这块屏先不显示舞台");
+                continue;
+            }
+
+            stage.PlaceToMonitor(index);
+            if (!stage.IsVisible) stage.Show();
+
+            // Show 之后 WPF 会把窗口再摆一次，重新插回图标层下面。
+            stage.PlaceToMonitor(index);
+        }
     }
 
     private void HideStage()
     {
-        if (_stage is { IsVisible: true }) _stage.Hide();
+        foreach (var stage in _stages.Values)
+            if (stage.IsVisible)
+                stage.Hide();
     }
 
     public void Detach()
     {
+        _beatTimer.Stop();
         _saveTimer.Stop();
         _coverClearTimer.Stop();
         if (_savePending) SaveNow();
@@ -618,10 +860,11 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         _lyricsBoard.SetStageWants(false);
         _lyricsBoard.SetPageWants(false);
 
-        _stage?.Dispose();
-        _stage = null;
+        foreach (var stage in _stages.Values) stage.Dispose();
+        _stages.Clear();
 
-        foreach (var plugin in _host.Loaded.OfType<IShowPanelPlugin>()) plugin.ShowHosted = false;
+        foreach (var plugin in _host.Loaded.OfType<IShowPanelPlugin>())
+            try { plugin.ShowHosted = false; } catch { /* 收尾阶段不让插件异常拦住退出 */ }
     }
 
     partial void OnEnabledChanged(bool value)
@@ -647,13 +890,6 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         }
 
         SyncShowHosted();
-        Persist();
-    }
-
-    partial void OnMonitorIndexChanged(int value)
-    {
-        OnPropertyChanged(nameof(SelectedMonitor));
-        if (_stage is not null) _stage.PlaceToMonitor(value);
         Persist();
     }
 

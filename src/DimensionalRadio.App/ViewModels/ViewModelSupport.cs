@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows.Media.Imaging;
+using DimensionalRadio.App.Themes;
 using DimensionalRadio.Core;
 
 namespace DimensionalRadio.App.ViewModels;
@@ -24,6 +25,10 @@ internal static class ArtworkImage
         try
         {
             using var stream = new MemoryStream(bytes, writable: false);
+            var sourceContext = WpfColorManagement.Enabled
+                ? WpfColorManagement.TryReadSourceColorContext(stream)
+                : null;
+
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
@@ -33,7 +38,7 @@ internal static class ArtworkImage
             image.EndInit();
             image.StreamSource = null;
             image.Freeze();
-            return image;
+            return WpfColorManagement.Apply(image, sourceContext);
         }
         catch (Exception exception)
         {

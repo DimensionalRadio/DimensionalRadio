@@ -272,6 +272,7 @@ internal sealed class StageSceneFrame
     public bool IsPlaying { get; init; }
     public bool IsVinyl { get; init; }
     public StageLayout Layout { get; init; }
+    public ShowScene? Scene { get; init; }
     public string SpectrumStyle { get; init; } = SpectrumStyleCatalog.DefaultShowStyleName;
     public bool BlockDesktop { get; init; }
     public bool HideBackdrop { get; init; }
@@ -313,6 +314,7 @@ internal sealed partial class StageSnapshot : ObservableObject
     [ObservableProperty] private bool _isPlaying;
     [ObservableProperty] private bool _isVinyl;
     [ObservableProperty] private StageLayout _layout;
+    [ObservableProperty] private ShowScene? _scene;
     [ObservableProperty] private string _spectrumStyle = SpectrumStyleCatalog.DefaultShowStyleName;
     [ObservableProperty] private bool _blockDesktop;
     [ObservableProperty] private bool _backdropLayerVisible = true;
@@ -359,6 +361,7 @@ internal sealed partial class StageSnapshot : ObservableObject
         IsPlaying = frame.IsPlaying;
         IsVinyl = frame.IsVinyl;
         Layout = frame.Layout;
+        Scene = frame.Scene;
         SpectrumStyle = frame.SpectrumStyle;
         BlockDesktop = frame.BlockDesktop;
         BackdropLayerVisible = !frame.HideBackdrop;

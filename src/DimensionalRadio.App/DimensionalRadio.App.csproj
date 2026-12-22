@@ -1,8 +1,9 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -12,7 +13,7 @@
     <AssemblyTitle>次元电台 Dimensional Radio</AssemblyTitle>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.2.1</Version>
+    <Version>1.3.0</Version>
     <!-- CI 发版只通过 AppVersion 覆盖主程序版本，避免全局 -p:Version 污染插件契约程序集版本 -->
     <Version Condition="'$(AppVersion)' != ''">$(AppVersion)</Version>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
@@ -45,6 +46,14 @@
     <None Include="Assets\packs\*.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- 画质增强着色器（NIS / AMD FSR / Anime4K，均为 MIT，按需在设置中开启） -->
     <None Include="Assets\shaders\*.glsl" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 内置官方网页壁纸示例 -->
+    <Content Include="Assets\samples\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- 内置 libmpv（LGPL-2.1+，由 scripts/fetch-mpv.ps1 从 DimensionalRadio-Mpv 发行包取回，不进版本库） -->
+    <Content Include="mpv\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('mpv')" />
+    <!-- Corsair iCUE SDK 官方 redist 客户端库，用于壁纸灯效直连本机 iCUE -->
+    <Content Include="Assets\lighting\iCUESDK.x64_2019.dll" Link="lighting\iCUESDK.x64_2019.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('Assets\lighting\iCUESDK.x64_2019.dll')" />
+    <!-- 稀疏身份包的图标直接从安装目录读取 -->
+    <None Update="Assets\app-logo.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- 赞助赞赏码内置为 WPF 资源 -->
     <Resource Include="Assets\sponsor-qr.png" />
     <!-- 麻枝准纪念网站 favicon（48×48 帧转 PNG），麻枝准相关曲目的寄语来源图标 -->

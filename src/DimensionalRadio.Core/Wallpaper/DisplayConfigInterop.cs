@@ -74,6 +74,72 @@ internal static class DisplayConfigInterop
         }
     }
 
+    /// <summary>查询指定显示器（\\.\DISPLAYn）是否启用了 Windows 高级色彩（HDR 或 Win11 ACM 自动色彩管理）。</summary>
+    public static bool IsAdvancedColorEnabled(string? gdiDeviceName)
+    {
+        try
+        {
+            var status = GetDisplayConfigBufferSizes(QdcOnlyActivePaths, out var pathCount, out var modeCount);
+            if (status != 0 || pathCount == 0)
+                return false;
+
+            var paths = new DisplayConfigPathInfo[pathCount];
+            var modes = new DisplayConfigModeInfo[modeCount];
+            status = QueryDisplayConfig(QdcOnlyActivePaths, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero);
+            if (status != 0)
+                return false;
+
+            for (var index = 0; index < pathCount; index++)
+            {
+                ref var path = ref paths[index];
+
+                if (!string.IsNullOrWhiteSpace(gdiDeviceName))
+                {
+                    var source = new DisplayConfigSourceDeviceName
+                    {
+                        Header = new DisplayConfigDeviceInfoHeader
+                        {
+                            Type = 1, // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
+                            Size = (uint)Marshal.SizeOf<DisplayConfigSourceDeviceName>(),
+                            AdapterId = path.Source.AdapterId,
+                            Id = path.Source.Id
+                        }
+                    };
+
+                    if (DisplayConfigGetSourceDeviceName(ref source) != 0 ||
+                        !string.Equals(source.ViewGdiDeviceName, gdiDeviceName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                }
+
+                var info = new DisplayConfigGetAdvancedColorInfo
+                {
+                    Header = new DisplayConfigDeviceInfoHeader
+                    {
+                        Type = 9, // DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO
+                        Size = (uint)Marshal.SizeOf<DisplayConfigGetAdvancedColorInfo>(),
+                        AdapterId = path.Target.AdapterId,
+                        Id = path.Target.Id
+                    }
+                };
+
+                if (DisplayConfigGetAdvancedColor(ref info) != 0)
+                    return false;
+
+                // bit 1 = advancedColorEnabled（覆盖 HDR 与 Windows 11 自动色彩管理 ACM）
+                return (info.Value & 0x2u) != 0;
+            }
+
+            return false;
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("查询 Windows 高级色彩（HDR / ACM）状态失败", exception);
+            return false;
+        }
+    }
+
     /// <summary>系统是否暴露标准 ADS / Display MUX 设备（Win11 24H2+ 或厂商驱动注册的 MUX 接口）。</summary>
     public static bool HasDisplayMuxDevice()
     {
@@ -173,6 +239,15 @@ internal static class DisplayConfigInterop
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct DisplayConfigGetAdvancedColorInfo
+    {
+        public DisplayConfigDeviceInfoHeader Header;
+        public uint Value;
+        public int ColorEncoding;
+        public uint BitsPerColorChannel;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct SpDeviceInterfaceData
     {
         public uint cbSize;
@@ -191,6 +266,9 @@ internal static class DisplayConfigInterop
 
     [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
     private static extern int DisplayConfigGetSourceDeviceName(ref DisplayConfigSourceDeviceName deviceName);
+
+    [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
+    private static extern int DisplayConfigGetAdvancedColor(ref DisplayConfigGetAdvancedColorInfo colorInfo);
 
     [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr SetupDiGetClassDevs(ref Guid classGuid, string? enumerator,

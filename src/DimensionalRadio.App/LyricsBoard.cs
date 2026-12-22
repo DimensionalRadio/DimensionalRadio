@@ -74,9 +74,7 @@ internal sealed class LyricsBoard
     private bool _stageWants;
     private bool _toastWants;
     private bool _taskbarWants;
-
-    // 每帧都过的口子，插件坏了别每帧刷日志：一个插件一轮只记一次。
-    private readonly HashSet<string> _panelErrors = new(StringComparer.Ordinal);
+    private bool _webWallpaperWants;
 
     public LyricsBoard(RadioRuntime runtime, PluginHost host)
     {
@@ -92,7 +90,6 @@ internal sealed class LyricsBoard
     private void OnPluginsChanged()
     {
         _panels = _host.LyricsPanels;
-        _panelErrors.Clear();
         RefreshTimer();
     }
 
@@ -266,10 +263,18 @@ internal sealed class LyricsBoard
         RefreshTimer();
     }
 
+    /// <summary>网页壁纸订阅了 dradio.onLyrics 时保持歌词板计时器运转。</summary>
+    public void SetWebWallpaperWants(bool wants)
+    {
+        if (_webWallpaperWants == wants) return;
+        _webWallpaperWants = wants;
+        RefreshTimer();
+    }
+
     /// <summary>桌面歌词卡要就开；卡不要但还有歌词面板插件或正在播放页在用，也得开着喂它们。</summary>
     private void RefreshTimer()
     {
-        if (_windowWants || _pageWants || _stageWants || _toastWants || _taskbarWants || _panels.Count > 0)
+        if (_windowWants || _pageWants || _stageWants || _toastWants || _taskbarWants || _webWallpaperWants || _panels.Count > 0)
         {
             _timer.Start();
         }
@@ -388,14 +393,15 @@ internal sealed class LyricsBoard
 
         foreach (var panel in _panels)
         {
+            if (!_host.IsPluginEnabled(panel.Id)) continue;
+
             try
             {
                 panel.OnLyricsFrame(frame);
             }
             catch (Exception exception)
             {
-                if (_panelErrors.Add(panel.Id))
-                    RadioLog.Warn($"[歌词面板] {panel.Id} 处理帧出错，后续静默", exception);
+                _host.ReportPluginException(panel, exception, "绘制歌词帧");
             }
         }
     }
@@ -622,7 +628,8 @@ internal sealed class LyricsBoard
         }
         catch (Exception exception)
         {
-            RadioLog.Warn($"[歌词广播] {plugin.Id} 找词出错：{title}", exception);
+            if (!_host.ReportPluginException(plugin, exception, "歌词找词"))
+                RadioLog.Warn($"[歌词广播] {plugin.Id} 找词出错：{title}", exception);
             return false;
         }
     }
@@ -719,7 +726,8 @@ internal sealed class LyricsBoard
         catch (Exception exception)
         {
             _status = "字幕导入失败";
-            RadioLog.Warn($"[歌词导入] {Path.GetFileName(path)} 解析失败", exception);
+            if (!_host.ReportPluginException(importer, exception, "解析字幕"))
+                RadioLog.Warn($"[歌词导入] {Path.GetFileName(path)} 解析失败", exception);
 
             return $"字幕导入失败：{exception.Message}";
         }

@@ -91,8 +91,21 @@ public static class PluginSecurityPolicyCatalog
 
             if (string.IsNullOrWhiteSpace(json)) return null;
 
+            var signature = await PluginCatalog.FetchUncachedRawAsync(
+                PluginCatalog.Repository,
+                "main",
+                FileName + ".sig",
+                "DimensionalRadio",
+                cancellationToken);
+
+            if (string.IsNullOrWhiteSpace(signature) || !PluginManifestSignature.Verify(json, signature))
+            {
+                RadioLog.Warn("插件安全策略签名缺失或校验失败，忽略本次拉取");
+                return null;
+            }
+
             var policy = PluginSecurityPolicy.Parse(json);
-            SaveCached(json);
+            SaveCached(json, signature);
             return policy;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -116,10 +129,21 @@ public static class PluginSecurityPolicyCatalog
         {
             if (!File.Exists(CachePath)) return null;
 
-            var json = File.ReadAllText(CachePath);
-            if (string.IsNullOrWhiteSpace(json)) return null;
+            var raw = File.ReadAllText(CachePath);
+            if (string.IsNullOrWhiteSpace(raw)) return null;
 
-            return PluginSecurityPolicy.Parse(json);
+            var sigPath = CachePath + ".sig";
+            if (File.Exists(sigPath))
+            {
+                var sig = File.ReadAllText(sigPath);
+                if (!PluginManifestSignature.Verify(raw, sig))
+                {
+                    RadioLog.Warn("插件安全策略缓存签名校验失败，忽略本地缓存");
+                    return null;
+                }
+            }
+
+            return PluginSecurityPolicy.Parse(raw);
         }
         catch (Exception exception)
         {
@@ -128,7 +152,7 @@ public static class PluginSecurityPolicyCatalog
         }
     }
 
-    private static void SaveCached(string json)
+    private static void SaveCached(string json, string signature)
     {
         try
         {
@@ -137,6 +161,11 @@ public static class PluginSecurityPolicyCatalog
             var temp = CachePath + ".tmp";
             File.WriteAllText(temp, json);
             File.Move(temp, CachePath, overwrite: true);
+
+            var sigPath = CachePath + ".sig";
+            var sigTemp = sigPath + ".tmp";
+            File.WriteAllText(sigTemp, signature);
+            File.Move(sigTemp, sigPath, overwrite: true);
         }
         catch (Exception exception)
         {

@@ -33,6 +33,32 @@ public partial class TextContentWindow : Window
         Viewer.Document = RenderMarkdown(content);
     }
 
+    /// <summary>隐私政策更新后提示老用户阅读并重新确认：不同意则退出程序。</summary>
+    public static bool ShowPrivacyUpdatePrompt(Window? owner, string content)
+    {
+        var window = new TextContentWindow("隐私政策已更新", content)
+        {
+            Width = 680,
+            Height = 560
+        };
+        window.ConsentBar.Visibility = Visibility.Visible;
+        window.ConsentHintText.Text = "隐私政策已更新，请阅读并同意后继续使用";
+        window.SecondaryActionButton.Visibility = Visibility.Collapsed;
+        window.CancelButton.Content = "不同意并退出";
+        window.AcceptButton.Content = "同意并继续";
+        if (owner is not null)
+        {
+            window.Owner = owner;
+        }
+        else
+        {
+            window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            window.ShowInTaskbar = true;
+        }
+
+        return window.ShowDialog() == true;
+    }
+
     /// <summary>需要用户阅读并同意条款时使用：展示底部「取消 / 同意并安装」栏并返回确认结果。</summary>
     public static bool ShowConsent(Window? owner, string title, string content, string acceptText = "同意并安装")
     {

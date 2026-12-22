@@ -1,3 +1,5 @@
+using DimensionalRadio.Core.Models;
+
 namespace DimensionalRadio.Core.Wallpaper;
 
 /// <summary>壁纸后端出错时抛这个，消息直接显示在界面上，不要包一层"操作失败"就完事。</summary>
@@ -13,7 +15,7 @@ public interface IWallpaperProvider
     bool IsAvailable { get; }
 
     /// <summary>把桌面切到指定场景资源。资源不存在、进程失败、超时都抛 <see cref="WallpaperException"/>。</summary>
-    Task SetSceneAsync(string resourcePath, CancellationToken cancellationToken = default);
+    Task SetSceneAsync(string resourcePath, SceneResourceType resourceType, CancellationToken cancellationToken = default);
 
     /// <summary>播放 / 暂停当前壁纸。音乐停了壁纸也该停，不然各放各的。</summary>
     Task SetPlayingAsync(bool playing, CancellationToken cancellationToken = default);

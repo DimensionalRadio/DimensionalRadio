@@ -1221,7 +1221,7 @@ public sealed class LibraryStore
             INSERT INTO play_history (track_id, work_id, scene_id, played_at) VALUES (@track, @work, @scene, @now);
 
             DELETE FROM play_history WHERE id NOT IN (
-                SELECT id FROM play_history ORDER BY played_at DESC LIMIT 50
+                SELECT id FROM play_history ORDER BY played_at DESC LIMIT 5000
             );
             """;
         insert.Parameters.AddWithValue("@track", trackId);
@@ -1262,6 +1262,210 @@ public sealed class LibraryStore
         }
 
         return entries;
+    }
+
+    public sealed record ListeningTrackRank(string Title, string Artist, string WorkName, int PlayCount);
+    public sealed record ListeningNameRank(string Name, int PlayCount);
+
+    public sealed record FavoriteWorkSpotlight(
+        int WorkId,
+        string Name,
+        string OriginalName,
+        int PlayCount,
+        int UniqueTrackCount,
+        string TopTrackTitle,
+        string? SceneResourcePath,
+        SceneResourceType SceneResourceType);
+
+    public sealed record ListeningStatsReport(
+        int TotalPlays,
+        int UniqueTracks,
+        int UniqueArtists,
+        int UniqueWorks,
+        int ActiveDays,
+        int PeakHour,
+        DateTimeOffset? FirstPlayAt,
+        IReadOnlyList<ListeningTrackRank> TopTracks,
+        IReadOnlyList<ListeningNameRank> TopArtists,
+        IReadOnlyList<ListeningNameRank> TopWorks,
+        FavoriteWorkSpotlight? FavoriteWork = null);
+
+    /// <summary>清空本机听歌历史记录，不影响曲库、作品与场景。</summary>
+    public int ClearPlayHistory()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM play_history;";
+        return command.ExecuteNonQuery();
+    }
+
+    /// <summary>纯本地统计听歌足迹；recentDays 为 null 时统计全部记录。</summary>
+    public ListeningStatsReport GetListeningStats(int? recentDays = null)
+    {
+        var cutoff = recentDays is > 0 ? DateTimeOffset.Now.AddDays(-recentDays.Value) : (DateTimeOffset?)null;
+
+        var totalPlays = 0;
+        var trackCounts = new Dictionary<int, (string Title, string Artist, string WorkName, int Count)>();
+        var artistCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var workCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var workDetails = new Dictionary<int, (string Name, string OriginalName, int Count, HashSet<int> TrackIds, Dictionary<string, int> TrackPlays)>();
+        var activeDays = new HashSet<DateOnly>();
+        var hourBuckets = new int[24];
+        DateTimeOffset? firstPlayAt = null;
+
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT p.track_id, t.title, t.artist, COALESCE(w.name, ''), p.played_at,
+                   COALESCE(p.work_id, 0), COALESCE(w.original_name, '')
+            FROM play_history p
+            JOIN tracks t ON t.id = p.track_id
+            LEFT JOIN works w ON w.id = p.work_id
+            ORDER BY p.played_at DESC;
+            """;
+
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                if (!DateTimeOffset.TryParse(reader.GetString(4), out var playedAt))
+                    continue;
+                if (cutoff is { } minTime && playedAt < minTime)
+                    continue;
+
+                var local = playedAt.ToLocalTime();
+                totalPlays++;
+                activeDays.Add(DateOnly.FromDateTime(local.DateTime));
+                hourBuckets[local.Hour]++;
+                if (firstPlayAt is null || playedAt < firstPlayAt)
+                    firstPlayAt = playedAt;
+
+                var trackId = reader.GetInt32(0);
+                var title = reader.GetString(1);
+                var artist = reader.GetString(2);
+                var workName = reader.GetString(3);
+                var workId = reader.GetInt32(5);
+                var originalName = reader.GetString(6);
+
+                if (trackCounts.TryGetValue(trackId, out var existing))
+                    trackCounts[trackId] = (existing.Title, existing.Artist, string.IsNullOrEmpty(existing.WorkName) ? workName : existing.WorkName, existing.Count + 1);
+                else
+                    trackCounts[trackId] = (title, artist, workName, 1);
+
+                if (!string.IsNullOrWhiteSpace(artist))
+                {
+                    var trimmedArtist = artist.Trim();
+                    artistCounts[trimmedArtist] = artistCounts.GetValueOrDefault(trimmedArtist) + 1;
+                }
+
+                if (!string.IsNullOrWhiteSpace(workName))
+                {
+                    var trimmedWork = workName.Trim();
+                    workCounts[trimmedWork] = workCounts.GetValueOrDefault(trimmedWork) + 1;
+
+                    if (workId > 0)
+                    {
+                        if (!workDetails.TryGetValue(workId, out var detail))
+                        {
+                            detail = (trimmedWork, originalName.Trim(), 0, [], new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
+                        }
+                        detail.Count++;
+                        detail.TrackIds.Add(trackId);
+                        detail.TrackPlays[title] = detail.TrackPlays.GetValueOrDefault(title) + 1;
+                        workDetails[workId] = detail;
+                    }
+                }
+            }
+        }
+
+        var peakHour = -1;
+        var peakCount = 0;
+        for (var h = 0; h < 24; h++)
+        {
+            if (hourBuckets[h] > peakCount)
+            {
+                peakCount = hourBuckets[h];
+                peakHour = h;
+            }
+        }
+
+        var topTracks = trackCounts.Values
+            .OrderByDescending(x => x.Count)
+            .ThenBy(x => x.Title, StringComparer.OrdinalIgnoreCase)
+            .Take(8)
+            .Select(x => new ListeningTrackRank(x.Title, x.Artist, x.WorkName, x.Count))
+            .ToList();
+
+        var topArtists = artistCounts
+            .OrderByDescending(x => x.Value)
+            .ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+            .Take(5)
+            .Select(x => new ListeningNameRank(x.Key, x.Value))
+            .ToList();
+
+        var topWorks = workCounts
+            .OrderByDescending(x => x.Value)
+            .ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+            .Take(5)
+            .Select(x => new ListeningNameRank(x.Key, x.Value))
+            .ToList();
+
+        FavoriteWorkSpotlight? favoriteWork = null;
+        if (workDetails.Count > 0)
+        {
+            var top = workDetails
+                .OrderByDescending(kv => kv.Value.Count)
+                .ThenBy(kv => kv.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .First();
+            var topTrackTitle = top.Value.TrackPlays
+                .OrderByDescending(kv => kv.Value)
+                .ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(kv => kv.Key)
+                .FirstOrDefault() ?? string.Empty;
+
+            string? scenePath = null;
+            var sceneType = SceneResourceType.Video;
+            using (var sceneCmd = connection.CreateCommand())
+            {
+                sceneCmd.CommandText = """
+                    SELECT resource_path, resource_type
+                    FROM scenes
+                    WHERE work_id = @workId AND resource_path != ''
+                    ORDER BY is_default DESC, id ASC
+                    LIMIT 1;
+                    """;
+                sceneCmd.Parameters.AddWithValue("@workId", top.Key);
+                using var sceneReader = sceneCmd.ExecuteReader();
+                if (sceneReader.Read())
+                {
+                    scenePath = sceneReader.GetString(0);
+                    Enum.TryParse(sceneReader.GetString(1), ignoreCase: true, out sceneType);
+                }
+            }
+
+            favoriteWork = new FavoriteWorkSpotlight(
+                top.Key,
+                top.Value.Name,
+                top.Value.OriginalName,
+                top.Value.Count,
+                top.Value.TrackIds.Count,
+                topTrackTitle,
+                scenePath,
+                sceneType);
+        }
+
+        return new ListeningStatsReport(
+            totalPlays,
+            trackCounts.Count,
+            artistCounts.Count,
+            workCounts.Count,
+            activeDays.Count,
+            peakHour,
+            firstPlayAt,
+            topTracks,
+            topArtists,
+            topWorks,
+            favoriteWork);
     }
 
     // ---------------------------------------------------------------- 演示数据

@@ -22,10 +22,11 @@ public partial class ExitConfirmWindow : Window
         InitializeComponent();
     }
 
-    public static ExitChoice Ask(Window owner)
+    public static ExitChoice Ask(Window owner, out bool rememberChoice)
     {
         var dialog = new ExitConfirmWindow { Owner = owner };
         dialog.ShowDialog();
+        rememberChoice = dialog.RememberCheck.IsChecked == true;
         return dialog._choice;
     }
 

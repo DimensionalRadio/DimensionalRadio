@@ -87,6 +87,9 @@ public partial class SettingsView : UserControl
             case nameof(SettingsViewModel.ShowWallpaperTab) when _boundVm.ShowWallpaperTab:
                 FadeSlideUp(WallpaperTabRoot, WallpaperTabSlide);
                 break;
+            case nameof(SettingsViewModel.ShowLightingTab) when _boundVm.ShowLightingTab:
+                FadeSlideUp(LightingTabRoot, LightingTabSlide);
+                break;
             case nameof(SettingsViewModel.ShowAppearanceTab) when _boundVm.ShowAppearanceTab:
                 FadeSlideUp(AppearanceTabRoot, AppearanceTabSlide);
                 break;
@@ -143,22 +146,6 @@ public partial class SettingsView : UserControl
         {
             BeginTime = delay,
             EasingFunction = EaseOut
-        });
-    }
-
-    /// <summary>切换左侧插件时，右侧详情卡片从右侧轻快滑入。</summary>
-    private void SlideInFromRight(UIElement target, TranslateTransform transform)
-    {
-        target.BeginAnimation(OpacityProperty, null);
-        transform.BeginAnimation(TranslateTransform.XProperty, null);
-        target.Opacity = 0;
-        transform.X = 28;
-
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            var duration = TimeSpan.FromMilliseconds(250);
-            target.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = EaseOut });
-            transform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(28, 0, duration) { EasingFunction = EaseOut });
         });
     }
 

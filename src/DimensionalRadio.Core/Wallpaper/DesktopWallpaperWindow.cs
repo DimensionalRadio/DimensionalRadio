@@ -21,6 +21,10 @@ internal sealed class DesktopWallpaperWindow : IDisposable
 
     private const int GwlStyle = -16;
     private const int GwlExStyle = -20;
+    private const int DwmwaTransitionsForceDisabled = 3;
+
+    /// <summary>是否禁用壁纸窗口的 Windows 默认淡入淡出过渡动画。</summary>
+    internal static volatile bool DisableTransitions;
 
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_NOACTIVATE = 0x08000000;
@@ -34,7 +38,7 @@ internal sealed class DesktopWallpaperWindow : IDisposable
     private const uint WM_PAINT = 0x000F;
     private const uint WM_MOUSEACTIVATE = 0x0021;
 
-    private const uint WM_WAKE = 0x0400 + 1; // WM_APP + 1，用来唤醒消息循环
+    private const uint WM_WAKE = 0x8000 + 1; // WM_APP + 1，用来唤醒消息循环
     private const uint WM_QUIT = 0x0012;
     private const uint PM_NOREMOVE = 0x0000;
     private const uint RdwInvalidate = 0x0001;
@@ -50,6 +54,7 @@ internal sealed class DesktopWallpaperWindow : IDisposable
     // 窗口过程就指向一块回收过的内存，下一封消息进来整个进程就没了。
     private static readonly WndProcDelegate WindowProc = WndProc;
     private static readonly object ClassLock = new();
+    private static readonly object FindLock = new();
     private static bool _classRegistered;
     private static IntPtr _workerW;
     private static long _lastProbe;
@@ -78,6 +83,7 @@ internal sealed class DesktopWallpaperWindow : IDisposable
             {
                 if (_window != IntPtr.Zero)
                 {
+                    ApplyTransitionPreference(_window);
                     var parent = GetAncestor(_window, 1);
                     ShowWindow(_window, visible ? SwShowNoActivate : SwHide);
                     if (!visible) RedrawDesktopHost(parent);
@@ -129,30 +135,70 @@ internal sealed class DesktopWallpaperWindow : IDisposable
         _thread = new Thread(() =>
         {
             _threadId = GetCurrentThreadId();
+            var comReady = CoInitializeEx(IntPtr.Zero, 0x2) >= 0; // STA，WebView2 控制器要求线程有消息循环和 COM 套间
 
             // 先把消息队列建出来，不然别的线程 PostThreadMessage 会失败。
             MSG probe;
             PeekMessage(out probe, IntPtr.Zero, 0, 0, PM_NOREMOVE);
+            // WebView2 的异步调用完成后要回到这条线程；给等待中的 await 一个投递入口。
+            SynchronizationContext.SetSynchronizationContext(new PumpSynchronizationContext(this));
             ready.Set();
 
-            MSG message;
-            while (GetMessage(out message, IntPtr.Zero, 0, 0) > 0)
+            try
             {
-                if (message.message == WM_WAKE)
+                MSG message;
+                while (GetMessage(out message, IntPtr.Zero, 0, 0) > 0)
                 {
-                    while (_jobs.TryDequeue(out var job)) job();
-                    continue;
-                }
+                    if (message.message == WM_WAKE && message.hwnd == IntPtr.Zero)
+                    {
+                        // 只看线程消息：WebView2 自己也会往隐藏窗口发 WM_APP+1，
+                        // 之前没区分 hwnd，把它的回调消息吞了，控制器创建就一直等了 25 秒。
+                        while (_jobs.TryDequeue(out var job))
+                        {
+                            try { job(); }
+                            catch (Exception exception) { RadioLog.Warn("壁纸窗口线程任务异常", exception); }
+                        }
+                        continue;
+                    }
 
-                TranslateMessage(ref message);
-                DispatchMessage(ref message);
+                    TranslateMessage(ref message);
+                    DispatchMessage(ref message);
+                }
+            }
+            finally
+            {
+                if (comReady) CoUninitialize();
             }
         });
 
+        _thread.SetApartmentState(ApartmentState.STA);
         _thread.IsBackground = true;
         _thread.Name = "壁纸窗口";
         _thread.Start();
         ready.Wait();
+    }
+
+    /// <summary>往壁纸线程丢一个不等结果的活儿；音频频谱这类高频推送走这里，别卡调用方。</summary>
+    public void Post(Action job)
+    {
+        if (_thread is null) return;
+        EnqueueJob(job);
+    }
+
+    private void EnqueueJob(Action job)
+    {
+        _jobs.Enqueue(job);
+        PostThreadMessage(_threadId, WM_WAKE, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    /// <summary>把线程上的回调转成队列任务，让 await 的续体还能在壁纸线程的消息循环里跑。</summary>
+    private sealed class PumpSynchronizationContext(DesktopWallpaperWindow owner) : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback callback, object? state) =>
+            owner.EnqueueJob(() => callback(state));
+
+        public override void Send(SendOrPostCallback callback, object? state) =>
+            throw new NotSupportedException("壁纸线程不支持同步 Send");
     }
 
     /// <summary>
@@ -163,10 +209,11 @@ internal sealed class DesktopWallpaperWindow : IDisposable
     private T Run<T>(Func<T> work, int timeoutMs = 1500)
     {
         if (_thread is null) StartThread();
+        if (Environment.CurrentManagedThreadId == _thread!.ManagedThreadId) return work();
 
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        _jobs.Enqueue(() =>
+        EnqueueJob(() =>
         {
             try
             {
@@ -178,13 +225,46 @@ internal sealed class DesktopWallpaperWindow : IDisposable
             }
         });
 
-        PostThreadMessage(_threadId, WM_WAKE, IntPtr.Zero, IntPtr.Zero);
-
         if (!tcs.Task.Wait(timeoutMs))
             throw new WallpaperException("壁纸窗口线程卡住了，没能及时响应");
 
         return tcs.Task.GetAwaiter().GetResult();
     }
+
+    /// <summary>在壁纸线程上跑异步活儿（WebView2 的控制器创建、导航、脚本注入都走这里）。</summary>
+    public async Task<T> RunAsync<T>(Func<Task<T>> work, int timeoutMs = 15000)
+    {
+        if (_thread is null) StartThread();
+        if (Environment.CurrentManagedThreadId == _thread!.ManagedThreadId) return await work();
+
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        EnqueueJob(() => _ = RunWorkAsync());
+
+        async Task RunWorkAsync()
+        {
+            try
+            {
+                tcs.TrySetResult(await work());
+            }
+            catch (Exception exception)
+            {
+                tcs.TrySetException(exception);
+            }
+        }
+
+        if (await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)) != tcs.Task)
+            throw new WallpaperException("壁纸窗口线程卡住了，没能及时响应");
+
+        return await tcs.Task;
+    }
+
+    public async Task RunAsync(Func<Task> work, int timeoutMs = 15000) =>
+        await RunAsync(async () =>
+        {
+            await work();
+            return true;
+        }, timeoutMs);
 
     private bool CreateCore(int screenIndex, IntPtr workerW)
     {
@@ -277,25 +357,25 @@ internal sealed class DesktopWallpaperWindow : IDisposable
         var insertAfter = IntPtr.Zero;
         var posFlags = SwpNoZorder | SwpNoActivate | SwpShowWindow;
 
-        var actualParent = TryAttach(window, workerW);
+        var (actualParent, error) = TryAttach(window, workerW);
         if (actualParent == workerW) return (actualParent, insertAfter, posFlags);
 
         // Win11 24H2 Raised Desktop 下 Progman / 子 WorkerW 带 WS_EX_NOREDIRECTIONBITMAP，
         // 子窗口需要补 WS_EX_LAYERED 才能通过 SetParent 并参与桌面层合成。
         var workerEx = GetWindowLongPtr(workerW, GwlExStyle).ToInt64();
-        RadioLog.Warn($"首次 SetParent(WorkerW 0x{workerW.ToInt64():X}, ex=0x{workerEx:X}) 未生效，actual=0x{actualParent.ToInt64():X}，尝试补 WS_EX_LAYERED");
+        RadioLog.Warn($"首次 SetParent(WorkerW 0x{workerW.ToInt64():X}, ex=0x{workerEx:X}) 未生效，actual=0x{actualParent.ToInt64():X}, err={error}，尝试补 WS_EX_LAYERED");
 
         var ex = GetWindowLongPtr(window, GwlExStyle).ToInt64();
         SetWindowLongPtr(window, GwlExStyle, (IntPtr)(ex | WS_EX_LAYERED));
         SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
 
-        actualParent = TryAttach(window, workerW);
+        (actualParent, error) = TryAttach(window, workerW);
         if (actualParent == workerW) return (actualParent, insertAfter, posFlags);
 
         if (progman != IntPtr.Zero && progman != workerW)
         {
-            actualParent = TryAttach(window, progman);
-            RadioLog.Info($"回退 SetParent(Progman 0x{progman.ToInt64():X})：actual=0x{actualParent.ToInt64():X}, defView=0x{defView.ToInt64():X}");
+            (actualParent, error) = TryAttach(window, progman);
+            RadioLog.Info($"回退 SetParent(Progman 0x{progman.ToInt64():X})：actual=0x{actualParent.ToInt64():X}, err={error}, defView=0x{defView.ToInt64():X}");
             if (actualParent == progman && defView != IntPtr.Zero)
             {
                 insertAfter = defView;
@@ -322,7 +402,22 @@ internal sealed class DesktopWallpaperWindow : IDisposable
         var style = GetWindowLongPtr(hwnd, GwlStyle).ToInt64();
         var childStyle = (style & ~0x80000000L) | WS_CHILD;
         SetWindowLongPtr(hwnd, GwlStyle, (IntPtr)childStyle);
+        ApplyTransitionPreference(hwnd);
         return hwnd;
+    }
+
+    private static void ApplyTransitionPreference(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            var disabled = DisableTransitions ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DwmwaTransitionsForceDisabled, ref disabled, sizeof(int));
+        }
+        catch
+        {
+            // 忽略不支持 DWM 属性的精简环境。
+        }
     }
 
     private static IntPtr TrySetThreadDpiContext(IntPtr context)
@@ -346,10 +441,11 @@ internal sealed class DesktopWallpaperWindow : IDisposable
         }
     }
 
-    private static IntPtr TryAttach(IntPtr child, IntPtr parent)
+    private static (IntPtr ActualParent, int Error) TryAttach(IntPtr child, IntPtr parent)
     {
         SetParent(child, parent);
-        return GetAncestor(child, 1); // GA_PARENT = 1，直接查真实父窗口（比 GetParent 准确，不混 owner）
+        var error = Marshal.GetLastWin32Error();
+        return (GetAncestor(child, 1), error); // GA_PARENT = 1，直接查真实父窗口（比 GetParent 准确，不混 owner）
     }
 
     private bool DestroyCore()
@@ -376,6 +472,12 @@ internal sealed class DesktopWallpaperWindow : IDisposable
     /// 这条消息会让 explorer 把壁纸层拆了重建，每次切场景都发一遍很容易把 shell 搞挂。
     /// </summary>
     private static IntPtr FindWorkerW()
+    {
+        // 多屏时几块屏会同时建窗口，串行找，免得同时给 explorer 发 0x052C 拆壁纸层。
+        lock (FindLock) return FindWorkerWCore();
+    }
+
+    private static IntPtr FindWorkerWCore()
     {
         // 找到就记着。explorer 没重启时这个句柄一直有效，不必每次切场景都重新枚举 ——
         // 枚举一旦落空就要发 0x052C，那条消息的代价是整个壁纸层被拆了重建。
@@ -611,6 +713,12 @@ internal sealed class DesktopWallpaperWindow : IDisposable
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetModuleHandle(IntPtr moduleName);
 
+    [DllImport("ole32.dll")]
+    private static extern int CoInitializeEx(IntPtr reserved, uint coInit);
+
+    [DllImport("ole32.dll")]
+    private static extern void CoUninitialize();
+
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
@@ -625,6 +733,9 @@ internal sealed class DesktopWallpaperWindow : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool TranslateMessage(ref MSG message);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
 
     [DllImport("user32.dll")]
     private static extern IntPtr DispatchMessage(ref MSG message);

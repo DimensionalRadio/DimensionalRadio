@@ -17,8 +17,10 @@ public sealed record PluginEntry(
     string Homepage,
     string? DownloadUrl = null,
     string? Md5 = null,
+    string? Sha256 = null,
     string? File = null,
     string? FileMd5 = null,
+    string? FileSha256 = null,
     IReadOnlyList<PluginDependency>? Deps = null,
     string? Notes = null,
     string? InstallTo = null,
@@ -55,8 +57,8 @@ public sealed record PluginEntry(
     /// <summary>有下载地址才能装；只给了主页的只能去主页看。</summary>
     public bool CanDownload => !string.IsNullOrWhiteSpace(DownloadUrl);
 
-    /// <summary>插件 DLL 的文件名。本地加载时按这个名字去仓库登记里对 MD5。</summary>
-    public bool HasFile => !string.IsNullOrWhiteSpace(File) && !string.IsNullOrWhiteSpace(FileMd5);
+    /// <summary>插件 DLL 的文件名。本地加载时按这个名字去仓库登记里对 SHA-256。</summary>
+    public bool HasFile => !string.IsNullOrWhiteSpace(File) && !string.IsNullOrWhiteSpace(FileSha256);
 }
 
 /// <summary>插件清单从哪儿拉。国内直连 GitHub 经常不通，让用户自己挑一条能走的路。</summary>
@@ -81,23 +83,29 @@ public enum PluginMirror
 /// <summary>单条插件仓库线路的连通性与延迟测速结果。</summary>
 public sealed record MirrorProbeResult(PluginMirror Mirror, bool Reachable, int LatencyMs);
 
-/// <summary>插件附带的一个依赖文件。和插件本体一样要登记 MD5，否则照样拒绝加载。</summary>
-public sealed record PluginDependency(string File, string Md5);
+/// <summary>插件附带的一个依赖文件。和插件本体一样要登记 SHA-256，否则照样拒绝加载。</summary>
+public sealed record PluginDependency(string File, string Md5, string? Sha256 = null);
 
 /// <summary>读插件仓库失败。消息直接显示给用户，要带上具体的 HTTP 状态码。</summary>
 public sealed class PluginFeedException(string message) : Exception(message);
 
+/// <summary>一份验过维护者签名的清单：原文 + 分离的签名文件内容。</summary>
+public sealed record SignedManifest(string Manifest, string Signature);
+
 /// <summary>
 /// 从 GitHub 仓库拉插件清单。
 ///
-/// 只读一个 JSON，不下载、不加载任何可执行文件 —— 插件装不装、怎么装是用户和插件作者的事，
+/// 只读清单和它的签名，不下载、不加载任何可执行文件 —— 插件装不装、怎么装是用户和插件作者的事，
 /// 客户端不承担加载别人代码的风险。清单地址写死在这里，换仓库改这一行。
+/// 清单必须带维护者签名（plugins.json.sig）才认，所以仓库地址可以和密钥分开看：
+/// 地址管从哪拿，公钥管谁写的算数。
 /// </summary>
 public sealed class PluginCatalog
 {
     public const string Repository = "Gorden-86/DimensionalRadio-Plugins";
     private const string IndexPath = "plugins.json";
     private const string Branch = "main";
+    private const string UserAgent = "DimensionalRadio/0.2";
 
     private static readonly HttpClient Http = CreateClient();
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
@@ -155,45 +163,54 @@ public sealed class PluginCatalog
         string userAgent = "DimensionalRadio/1.0",
         CancellationToken cancellationToken = default)
     {
-        var cleanPath = path.TrimStart('/');
         var stamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var raw = $"{BuildRawUrl(PluginMirror.GitHub, repository, branch, cleanPath)}?v={stamp}";
-        var urls = new[] { raw, $"https://gh-proxy.com/{raw}" };
+        return await FetchFromRawChannelAsync(repository, branch, path, viaGhProxy: false, stamp, userAgent, cancellationToken)
+            ?? await FetchFromRawChannelAsync(repository, branch, path, viaGhProxy: true, stamp, userAgent, cancellationToken);
+    }
 
-        foreach (var url in urls)
+    /// <summary>走一条不缓存通道：GitHub Raw 直连，或者经 gh-proxy 转发。拉不到返回 null。</summary>
+    private static async Task<string?> FetchFromRawChannelAsync(
+        string repository,
+        string branch,
+        string path,
+        bool viaGhProxy,
+        long stamp,
+        string userAgent,
+        CancellationToken cancellationToken)
+    {
+        var raw = $"{BuildRawUrl(PluginMirror.GitHub, repository, branch, path.TrimStart('/'))}?v={stamp}";
+        var url = viaGhProxy ? $"https://gh-proxy.com/{raw}" : raw;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+
+        try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(4));
-
-            try
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.UserAgent.ParseAdd(userAgent);
+            request.Headers.CacheControl = new CacheControlHeaderValue
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.UserAgent.ParseAdd(userAgent);
-                request.Headers.CacheControl = new CacheControlHeaderValue
-                {
-                    NoCache = true,
-                    NoStore = true,
-                    MaxAge = TimeSpan.Zero
-                };
-                request.Headers.Pragma.ParseAdd("no-cache");
+                NoCache = true,
+                NoStore = true,
+                MaxAge = TimeSpan.Zero
+            };
+            request.Headers.Pragma.ParseAdd("no-cache");
 
-                using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-                if (!response.IsSuccessStatusCode) continue;
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (!response.IsSuccessStatusCode) return null;
 
-                var text = await response.Content.ReadAsStringAsync(timeout.Token);
-                if (!string.IsNullOrWhiteSpace(text)) return text;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch
-            {
-                // 这条线路不通就换下一条；策略类文件拉不到时由调用方降级。
-            }
+            var text = await response.Content.ReadAsStringAsync(timeout.Token);
+            return string.IsNullOrWhiteSpace(text) ? null : text;
         }
-
-        return null;
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // 这条通道不通就返回 null，由调用方换下一条。
+            return null;
+        }
     }
 
     /// <summary>
@@ -249,14 +266,97 @@ public sealed class PluginCatalog
         return new MirrorProbeResult(mirror, false, int.MaxValue);
     }
 
+    /// <summary>
+    /// 拉插件清单，验过维护者签名才交出去。
+    ///
+    /// 清单和签名成对取、成对验。按「用户选的线路 → 其它镜像 → GitHub 不缓存直连」的顺序试，
+    /// 哪条先凑齐一对且验签通过就用哪条：某条镜像没同步齐或者挂了一阵，不该把整个插件中心拖垮。
+    /// 全都不行才拒绝。
+    /// </summary>
     public async Task<IReadOnlyList<PluginEntry>> FetchAsync(CancellationToken cancellationToken = default)
     {
-        var indexUrl = BuildUrl(_mirror);
+        var signed = await FetchSignedAsync(cancellationToken);
 
+        // 验过签名的清单顺手存成本地信任表，下次启动不联网也按它校验插件。
+        PluginIndexCache.Save(signed);
+        return ParseIndex(signed.Manifest);
+    }
+
+    private async Task<SignedManifest> FetchSignedAsync(CancellationToken cancellationToken)
+    {
+        foreach (var mirror in FetchOrder())
+        {
+            var signed = await TryFetchFromMirrorAsync(mirror, cancellationToken);
+            if (signed is not null) return signed;
+        }
+
+        // 镜像线路全拉不到或者还没同步齐，回 GitHub Raw 和 gh-proxy 两条不缓存通道逐条试。
+        // 每条通道都成对取清单和签名，验过了才用 —— 缓存里存着旧签名时，换另一条就能拿到新的。
+        var stamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var fetched = false;
+
+        foreach (var viaGhProxy in new[] { false, true })
+        {
+            var freshJson = await FetchFromRawChannelAsync(Repository, Branch, IndexPath, viaGhProxy, stamp, UserAgent, cancellationToken);
+            var freshSignature = await FetchFromRawChannelAsync(Repository, Branch, PluginManifestSignature.FileName, viaGhProxy, stamp, UserAgent, cancellationToken);
+            if (freshJson is null || freshSignature is null) continue;
+
+            fetched = true;
+            if (PluginManifestSignature.Verify(freshJson, freshSignature)) return new SignedManifest(freshJson, freshSignature);
+        }
+
+        throw new PluginFeedException(fetched ? "插件清单签名校验失败，已拒绝使用" : "连不上插件仓库");
+    }
+
+    /// <summary>用户选的线路打头，其余镜像跟上，全是列表页用的那套镜像地址。</summary>
+    private IEnumerable<PluginMirror> FetchOrder()
+    {
+        yield return _mirror;
+
+        foreach (var mirror in AllMirrors)
+        {
+            if (mirror != _mirror) yield return mirror;
+        }
+    }
+
+    private static async Task<SignedManifest?> TryFetchFromMirrorAsync(PluginMirror mirror, CancellationToken cancellationToken)
+    {
+        // 一条线路超过几秒没动静就当它不通，换下一条。镜像多，别让一个挂掉的拖住整个列表页。
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+
+        try
+        {
+            // 清单和签名一起发出去，省一半等待时间。
+            var manifestTask = GetTextAsync(BuildUrl(mirror), timeout.Token);
+            var signatureTask = GetTextAsync(
+                BuildRawUrl(mirror, Repository, Branch, PluginManifestSignature.FileName), timeout.Token);
+            await Task.WhenAll(manifestTask, signatureTask);
+
+            var json = manifestTask.Result;
+            var signature = signatureTask.Result;
+            if (PluginManifestSignature.Verify(json, signature)) return new SignedManifest(json, signature);
+
+            RadioLog.Warn($"{GetDisplayName(mirror)}的清单签名对不上，换下一条线路");
+        }
+        catch (PluginFeedException exception)
+        {
+            RadioLog.Warn($"从{GetDisplayName(mirror)}拉取清单失败：{exception.Message}");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            RadioLog.Warn($"{GetDisplayName(mirror)}拉取清单超时，换下一条线路");
+        }
+
+        return null;
+    }
+
+    private static async Task<string> GetTextAsync(string url, CancellationToken cancellationToken)
+    {
         HttpResponseMessage response;
         try
         {
-            response = await Http.GetAsync(indexUrl, cancellationToken);
+            response = await Http.GetAsync(url, cancellationToken);
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -276,26 +376,27 @@ public sealed class PluginCatalog
                 throw new PluginFeedException($"HTTP {(int)response.StatusCode}{reason}");
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            return await response.Content.ReadAsStringAsync(cancellationToken);
+        }
+    }
 
-            PluginIndex? index;
-            try
-            {
-                index = JsonSerializer.Deserialize<PluginIndex>(json, JsonOptions);
-            }
-            catch (JsonException)
-            {
-                throw new PluginFeedException("插件清单不是有效的 JSON");
-            }
-
+    internal static IReadOnlyList<PluginEntry> ParseIndex(string json)
+    {
+        try
+        {
+            var index = JsonSerializer.Deserialize<PluginIndex>(json, JsonOptions);
             return index?.Plugins ?? [];
+        }
+        catch (JsonException)
+        {
+            throw new PluginFeedException("插件清单不是有效的 JSON");
         }
     }
 
     private static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("DimensionalRadio/0.2");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         return client;
     }
 

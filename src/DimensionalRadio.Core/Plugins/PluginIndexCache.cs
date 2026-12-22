@@ -6,18 +6,16 @@ using System.Text.Json.Serialization;
 namespace DimensionalRadio.Core.Plugins;
 
 /// <summary>
-/// 仓库清单的本地副本，只留「文件名 → MD5」这张表。
+/// 本地信任表：一份带维护者签名的清单快照（原文 + 签名），「文件名 → SHA-256」由它现算。
 ///
-/// 启动时要拿它校验本地插件，不能每次都等网络：上次成功拉到的清单存下来，
-/// 离线也能加载已经登记过的插件。清单本身改不改由仓库决定，这里只做缓存。
-///
-/// 落盘内容做了混淆（异或密钥流 + 完整性校验），防的是拿记事本顺手改表绕过校验 ——
-/// 这是一道门槛，不是安全边界：能从程序里翻出密钥的人，本来就能改主程序本体。
+/// 启动时用它校验本地插件，不用等网络。想往表里塞文件或改哈希，就得改清单原文或签名，
+/// 两头都要过维护者私钥那关 —— 验签不过就当被改过，回仓库重新拉一份重建。
+/// 落盘做了混淆（异或密钥流 + 完整性校验），防的是拿记事本顺手改两下的情况。
 /// </summary>
 public static class PluginIndexCache
 {
-    /// <summary>混淆格式的标记头，带版本号，以后换算法能识别旧文件。</summary>
-    private const string Magic = "DimRadio1.";
+    /// <summary>混淆格式的标记头，带版本号。里面存的是签名清单快照。</summary>
+    private const string Magic = "DimRadio2.";
 
     // 异或密钥流分两层，各自 SHA256 派生，加解密各跑一遍（异或自反，顺序无关）。
     // 第一层盐串就是给改表的人看的一句话。拿到任何单独一把都还原不出内容。
@@ -27,87 +25,187 @@ public static class PluginIndexCache
     private static readonly byte[] Key1 = SHA256.HashData(Encoding.UTF8.GetBytes(Key1Text));
     private static readonly byte[] Key2 = SHA256.HashData(Encoding.UTF8.GetBytes(Key2Text));
 
+    /// <summary>最多保留几份历史已验签清单快照，避免用户浏览扩展中心后未升级的旧插件被误拦。</summary>
+    private const int MaxSnapshots = 8;
+
+    private static readonly object FileLock = new();
     private static readonly JsonSerializerOptions JsonOptions = new();
     private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };
 
     public static string FilePath => Path.Combine(AppPaths.Root, "plugin-index.json");
 
-    public static IReadOnlyDictionary<string, string> Load()
+    /// <summary>
+    /// 读出信任表。Tampered 为 true 表示文件在、但内容不是维护者签过的那份（校验不过或验签不过），
+    /// 调用方该回仓库重建并告诉用户。文件不存在或还是旧格式只算没有表，不算被改。
+    /// </summary>
+    public static (bool Tampered, IReadOnlyDictionary<string, IReadOnlySet<string>> Files) Load()
     {
         try
         {
-            if (!File.Exists(FilePath)) return Empty();
+            if (!File.Exists(FilePath)) return (false, Empty());
 
             var content = File.ReadAllText(FilePath);
 
-            // 只认带校验头的混淆格式；旧明文或损坏文件直接回退为空，由宿主从仓库重新拉取。
             if (!content.StartsWith(Magic, StringComparison.Ordinal))
             {
-                RadioLog.Warn("插件索引缓存格式无效，已忽略");
-                return Empty();
+                RadioLog.Warn("插件信任表格式过期或不是信任表，按没有信任表处理");
+                return (false, Empty());
             }
 
-            return Decode(content) ?? Empty();
+            var cache = Decode(content);
+            if (cache is null) return (true, Empty());
+
+            var snapshots = ReadSnapshots(cache);
+            if (snapshots.Count == 0) return (true, Empty());
+
+            var merged = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            var validCount = 0;
+
+            foreach (var snapshot in snapshots)
+            {
+                if (!PluginManifestSignature.Verify(snapshot.Manifest ?? string.Empty, snapshot.Signature ?? string.Empty))
+                {
+                    RadioLog.Warn("插件信任表里有签名对不上的快照，跳过");
+                    continue;
+                }
+
+                try
+                {
+                    MergeInto(merged, PluginCatalog.ParseIndex(snapshot.Manifest!));
+                    validCount++;
+                }
+                catch (PluginFeedException exception)
+                {
+                    RadioLog.Warn("插件信任表里的清单解析不出来", exception);
+                }
+            }
+
+            if (validCount == 0)
+            {
+                RadioLog.Warn("插件信任表签名对不上，判定被篡改");
+                return (true, Empty());
+            }
+
+            return (false, ToReadOnly(merged));
         }
         catch (Exception exception) when (exception is IOException or FormatException or JsonException)
         {
-            RadioLog.Warn("插件索引缓存读不出来，按没有缓存处理", exception);
-            return Empty();
+            RadioLog.Warn("插件信任表读不出来，按没有信任表处理", exception);
+            return (false, Empty());
         }
     }
 
-    private static IReadOnlyDictionary<string, string> Empty() =>
-        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    private static IReadOnlyDictionary<string, IReadOnlySet<string>> Empty() =>
+        new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>清单里登记的文件名和 MD5。首次运行还没有缓存时，拿它当初始信任表。</summary>
-    public static Dictionary<string, string> FromEntries(IEnumerable<PluginEntry> plugins)
+    /// <summary>清单里登记的文件名和 SHA-256 集合。</summary>
+    public static IReadOnlyDictionary<string, IReadOnlySet<string>> FromEntries(IEnumerable<PluginEntry> plugins)
     {
-        var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var files = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        MergeInto(files, plugins);
+        return ToReadOnly(files);
+    }
 
+    private static void MergeInto(Dictionary<string, HashSet<string>> target, IEnumerable<PluginEntry> plugins)
+    {
         foreach (var plugin in plugins)
         {
-            if (plugin.HasFile) files[plugin.File!] = plugin.FileMd5!;
+            if (plugin.HasFile) AddHash(target, plugin.File!, plugin.FileSha256!);
 
-            // 依赖和插件本体一视同仁，都要有登记的 MD5。
+            // 依赖和插件本体一视同仁，都要有登记的 SHA-256。
             if (plugin.Deps is null) continue;
 
             foreach (var dep in plugin.Deps)
             {
-                if (string.IsNullOrWhiteSpace(dep.File) || string.IsNullOrWhiteSpace(dep.Md5)) continue;
-                files[dep.File] = dep.Md5;
+                if (string.IsNullOrWhiteSpace(dep.File) || string.IsNullOrWhiteSpace(dep.Sha256)) continue;
+                AddHash(target, dep.File, dep.Sha256);
             }
         }
-
-        return files;
     }
 
-    /// <summary>
-    /// 把一批真实哈希并进缓存。安装装完文件之后用它登记，
-    /// 记的是盘上算出来的值，不是照抄清单里的 —— 不然本地这份永远被清单的新版本挡在外面。
-    /// </summary>
-    public static void Merge(IReadOnlyDictionary<string, string> files)
+    private static void AddHash(Dictionary<string, HashSet<string>> target, string file, string sha256)
     {
-        try
-        {
-            var current = new Dictionary<string, string>(Load(), StringComparer.OrdinalIgnoreCase);
-            foreach (var (name, hash) in files) current[name] = hash;
+        var normalized = sha256.Trim();
+        if (normalized.Length == 0) return;
 
-            Directory.CreateDirectory(AppPaths.Root);
-            WriteFiles(current);
-        }
-        catch (IOException exception)
+        if (!target.TryGetValue(file, out var hashes))
         {
-            RadioLog.Warn("插件索引缓存写不进去", exception);
+            hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            target[file] = hashes;
         }
+
+        hashes.Add(normalized);
     }
 
-    // —— 混淆格式：DimRadio1. + Base64(负载)，负载 = JSON 字节 XOR「ZXC123ASD456QWE789」密钥流，尾部附 SHA256 前 8 字节校验 ——
-
-    private static void WriteFiles(Dictionary<string, string> files)
+    private static IReadOnlyDictionary<string, IReadOnlySet<string>> ToReadOnly(Dictionary<string, HashSet<string>> source)
     {
-        var json = JsonSerializer.Serialize(new CacheFile { Files = files }, JsonOptions);
-        File.WriteAllText(FilePath, Encode(json));
+        var result = new Dictionary<string, IReadOnlySet<string>>(source.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (file, hashes) in source) result[file] = hashes;
+        return result;
     }
+
+    /// <summary>把刚验过签名的清单合并进信任表（保留最近几份已验签历史快照），原子写盘。</summary>
+    public static void Save(SignedManifest signed)
+    {
+        lock (FileLock)
+        {
+            try
+            {
+                var snapshots = new List<SignedSnapshot>
+                {
+                    new() { Manifest = signed.Manifest, Signature = signed.Signature }
+                };
+
+                // 保留已有合法快照，避免浏览扩展中心但未升级时把旧版已装插件误判损坏。
+                if (File.Exists(FilePath))
+                {
+                    try
+                    {
+                        var existingText = File.ReadAllText(FilePath);
+                        if (existingText.StartsWith(Magic, StringComparison.Ordinal))
+                        {
+                            var existingCache = Decode(existingText);
+                            if (existingCache is not null)
+                            {
+                                foreach (var old in ReadSnapshots(existingCache))
+                                {
+                                    if (snapshots.Count >= MaxSnapshots) break;
+                                    if (string.Equals(old.Signature, signed.Signature, StringComparison.Ordinal)) continue;
+                                    if (!PluginManifestSignature.Verify(old.Manifest ?? string.Empty, old.Signature ?? string.Empty)) continue;
+                                    snapshots.Add(old);
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception exception) when (exception is IOException or FormatException or JsonException)
+                    {
+                        RadioLog.Warn("读取旧插件信任表快照失败，仅保存当前快照", exception);
+                    }
+                }
+
+                var json = JsonSerializer.Serialize(new CacheFile { Snapshots = snapshots }, JsonOptions);
+                Directory.CreateDirectory(AppPaths.Root);
+
+                var tempPath = FilePath + ".tmp";
+                File.WriteAllText(tempPath, Encode(json));
+                File.Move(tempPath, FilePath, overwrite: true);
+            }
+            catch (IOException exception)
+            {
+                RadioLog.Warn("插件信任表写不进去", exception);
+            }
+        }
+    }
+
+    private static List<SignedSnapshot> ReadSnapshots(CacheFile cache)
+    {
+        if (cache.Snapshots is { Count: > 0 }) return cache.Snapshots;
+        if (!string.IsNullOrEmpty(cache.Manifest) && !string.IsNullOrEmpty(cache.Signature))
+            return [new SignedSnapshot { Manifest = cache.Manifest, Signature = cache.Signature }];
+        return [];
+    }
+
+    // —— 混淆格式：DimRadio2. + Base64(负载)，负载 = JSON 字节 XOR 密钥流，尾部附 SHA256 前 8 字节校验 ——
 
     private static string Encode(string json)
     {
@@ -122,8 +220,8 @@ public static class PluginIndexCache
         return Magic + Convert.ToBase64String(bytes);
     }
 
-    /// <summary>解码混淆内容。校验不过或格式损坏都返回 null，调用方按没有缓存处理。</summary>
-    private static IReadOnlyDictionary<string, string>? Decode(string content)
+    /// <summary>解码混淆内容。校验不过或格式损坏都返回 null，调用方按被改过处理。</summary>
+    private static CacheFile? Decode(string content)
     {
         byte[] bytes;
         try
@@ -132,7 +230,7 @@ public static class PluginIndexCache
         }
         catch (FormatException)
         {
-            RadioLog.Warn("插件索引缓存不是有效格式，按没有缓存处理");
+            RadioLog.Warn("插件信任表不是有效格式");
             return null;
         }
 
@@ -140,7 +238,7 @@ public static class PluginIndexCache
 
         if (bytes.Length < 8)
         {
-            RadioLog.Warn("插件索引缓存不完整，按没有缓存处理");
+            RadioLog.Warn("插件信任表不完整");
             return null;
         }
 
@@ -151,20 +249,17 @@ public static class PluginIndexCache
         {
             if (checksum[i] == bytes[^(8 - i)]) continue;
 
-            RadioLog.Warn("插件索引缓存校验不过（可能被手动改过），按没有缓存处理");
+            RadioLog.Warn("插件信任表校验不过（可能被手动改过）");
             return null;
         }
 
         try
         {
-            var cache = JsonSerializer.Deserialize<CacheFile>(Encoding.UTF8.GetString(payload), ReadOptions);
-            return cache?.Files is null
-                ? null
-                : new Dictionary<string, string>(cache.Files, StringComparer.OrdinalIgnoreCase);
+            return JsonSerializer.Deserialize<CacheFile>(Encoding.UTF8.GetString(payload), ReadOptions);
         }
         catch (JsonException exception)
         {
-            RadioLog.Warn("插件索引缓存内容损坏，按没有缓存处理", exception);
+            RadioLog.Warn("插件信任表内容损坏", exception);
             return null;
         }
     }
@@ -183,6 +278,14 @@ public static class PluginIndexCache
 
     private sealed class CacheFile
     {
-        [JsonPropertyName("files")] public Dictionary<string, string>? Files { get; set; }
+        [JsonPropertyName("snapshots")] public List<SignedSnapshot>? Snapshots { get; set; }
+        [JsonPropertyName("manifest")] public string? Manifest { get; set; }
+        [JsonPropertyName("signature")] public string? Signature { get; set; }
+    }
+
+    private sealed class SignedSnapshot
+    {
+        [JsonPropertyName("manifest")] public string? Manifest { get; set; }
+        [JsonPropertyName("signature")] public string? Signature { get; set; }
     }
 }

@@ -18,7 +18,7 @@
         <StackPanel>
             <TextBlock Text="开发者选项" FontSize="{StaticResource Fs17}" FontWeight="SemiBold" />
 
-            <!-- 不校验插件来源：开了之后目录里的 DLL 不对 MD5 也照常加载 -->
+            <!-- 不校验插件来源：开了之后目录里的 DLL 不对 SHA-256 也照常加载 -->
             <Grid Margin="0,22,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -27,7 +27,7 @@
                 <StackPanel Grid.Column="0">
                     <TextBlock Text="不校验插件来源" FontSize="{StaticResource Fs14}" />
                     <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0"
-                               Text="目录里的 DLL 不查登记和 MD5，直接加载。" />
+                               Text="目录里的 DLL 不查登记和 SHA-256，直接加载。" />
                 </StackPanel>
                 <CheckBox Grid.Column="1" VerticalAlignment="Center"
                           IsChecked="{Binding AllowUnverifiedPlugins}" />

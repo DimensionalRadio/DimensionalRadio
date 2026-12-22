@@ -18,12 +18,33 @@ public static class AppPaths
     public static string LogDirectory => Path.Combine(Root, "logs");
     public static string PluginDirectory => Path.Combine(Root, "plugins");
 
+    /// <summary>网页壁纸的 WebView2 独立用户数据目录，不碰系统里其他 WebView2 的缓存。</summary>
+    public static string WebViewDirectory => Path.Combine(Root, "webview2");
+
+    /// <summary>本地崩溃转储和对应的文字摘要。</summary>
+    public static string CrashDirectory => Path.Combine(Root, "dumps");
+
+    /// <summary>一键导出的诊断包存放目录。</summary>
+    public static string DiagnosticsDirectory => Path.Combine(Root, "diagnostics");
+
+    /// <summary>运行中标记：正常退出会删掉，下次启动还在就说明上次没好好收尾。</summary>
+    public static string SessionMarkerPath => Path.Combine(Root, "session.lock");
+
     /// <summary>卸载时删不掉的文件记在这里，下次启动（插件还没加载）时补删。</summary>
     public static string PendingDeletePath => Path.Combine(Root, "pending-delete.txt");
     public static string ThemeDirectory => Path.Combine(Root, "themes");
 
     /// <summary>视频场景的预览帧，一个场景一张，抓到就存着复用。</summary>
     public static string ThumbnailDirectory => Path.Combine(Root, "thumbs");
+
+    /// <summary>演出编辑器导入的图片和 GIF，复制一份放这里，原文件挪走也不影响。</summary>
+    public static string ShowAssetDirectory => Path.Combine(Root, "show-assets");
+
+    /// <summary>网页壁纸通过文件选择口子导入的背景图片与视频。</summary>
+    public static string WebAssetDirectory => Path.Combine(Root, "web-assets");
+
+    /// <summary>从 .drweb 导入的网页壁纸解压托管目录。</summary>
+    public static string WebWallpapersDirectory => Path.Combine(Root, "web-wallpapers");
 
     /// <summary>
     /// 把外来的标识符变成安全的文件/目录名。
@@ -54,6 +75,11 @@ public static class AppPaths
         Directory.CreateDirectory(Root);
         Directory.CreateDirectory(LogDirectory);
         Directory.CreateDirectory(ThumbnailDirectory);
+        Directory.CreateDirectory(ShowAssetDirectory);
+        Directory.CreateDirectory(WebAssetDirectory);
+        Directory.CreateDirectory(WebWallpapersDirectory);
+        Directory.CreateDirectory(CrashDirectory);
+        Directory.CreateDirectory(WebViewDirectory);
     }
 
     private static string ResolveRoot()

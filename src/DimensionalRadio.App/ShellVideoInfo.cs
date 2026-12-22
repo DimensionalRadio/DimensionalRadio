@@ -16,9 +16,10 @@ internal static class ShellVideoInfo
     private static readonly Guid IidShellItemImageFactory = new("BCC18B79-BA16-442F-80C4-8A59C30C463B");
     private static readonly Guid IidShellItem2 = new("7E9FB0D3-919F-4307-AB2E-9B1860310C93");
 
-    // System.Video.FrameWidth / System.Video.FrameHeight（资源管理器“详细信息”同款属性键）
+    // System.Video.FrameWidth / System.Video.FrameHeight / System.Media.Duration（资源管理器“详细信息”同款属性键）
     private static readonly PropertyKey PkeyVideoFrameWidth = new(new Guid("64440491-4C8B-11D1-8B70-080036B11A03"), 3);
     private static readonly PropertyKey PkeyVideoFrameHeight = new(new Guid("64440491-4C8B-11D1-8B70-080036B11A03"), 4);
+    private static readonly PropertyKey PkeyMediaDuration = new(new Guid("64440490-4C8B-11D1-8B70-080036B11A03"), 3);
 
     public static ImageSource? TryGetThumbnail(string filePath, int width = 240, int height = 136)
     {
@@ -52,33 +53,47 @@ internal static class ShellVideoInfo
         }
     }
 
-    public static string? TryGetResolution(string filePath)
+    public static string? TryGetResolution(string filePath) => TryGetMediaInfo(filePath).Resolution;
+
+    public static (string? Resolution, string? Duration) TryGetMediaInfo(string filePath)
     {
-        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return null;
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return (null, null);
 
         IShellItem2? item = null;
         try
         {
             var hr = SHCreateItemFromParsingName(filePath, IntPtr.Zero, IidShellItem2, out var unk);
-            if (hr != 0 || unk is null) return null;
+            if (hr != 0 || unk is null) return (null, null);
 
             item = (IShellItem2)unk;
+            string? resolution = null;
             var keyW = PkeyVideoFrameWidth;
             var keyH = PkeyVideoFrameHeight;
-            if (item.GetUInt32(ref keyW, out var w) != 0 || w == 0) return null;
-            if (item.GetUInt32(ref keyH, out var h) != 0 || h == 0) return null;
+            if (item.GetUInt32(ref keyW, out var w) == 0 && w > 0 &&
+                item.GetUInt32(ref keyH, out var h) == 0 && h > 0)
+            {
+                resolution = FormatQualityLabel(w, h);
+            }
 
-            return FormatQualityLabel(w, h);
+            string? duration = null;
+            var keyDur = PkeyMediaDuration;
+            if (item.GetUInt64(ref keyDur, out var ticks100ns) == 0 && ticks100ns > 0)
+                duration = FormatDuration(TimeSpan.FromTicks((long)ticks100ns));
+
+            return (resolution, duration);
         }
         catch
         {
-            return null;
+            return (null, null);
         }
         finally
         {
             if (item is not null) Marshal.ReleaseComObject(item);
         }
     }
+
+    private static string FormatDuration(TimeSpan span) =>
+        span.TotalHours >= 1 ? span.ToString(@"h\:mm\:ss") : span.ToString(@"mm\:ss");
 
     /// <summary>按视频短边像素折算为直观清晰度档位，兼容横屏与竖屏。</summary>
     private static string FormatQualityLabel(uint width, uint height)
@@ -142,6 +157,9 @@ internal static class ShellVideoInfo
 
         [PreserveSig]
         int GetUInt32(ref PropertyKey key, out uint value);
+
+        [PreserveSig]
+        int GetUInt64(ref PropertyKey key, out ulong value);
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]

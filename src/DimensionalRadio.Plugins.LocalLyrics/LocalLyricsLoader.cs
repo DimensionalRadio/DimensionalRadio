@@ -521,7 +521,23 @@ internal static class LocalLyricsLoader
 
     private static SortedDictionary<int, string>? BuildTimeMap(string text)
     {
+        // QQ 音乐缓存的 _qmts.qrc / _qmRoma.qrc 外面也包着 XML，先把 LyricContent 抠出来，避免第一句和最后一句被吞。
+        if (text.Contains("LyricContent=", StringComparison.OrdinalIgnoreCase))
+        {
+            var lyricContent = QrcContentRegex.Match(text);
+            if (lyricContent.Success) text = lyricContent.Groups[1].Value;
+        }
+
         var map = new SortedDictionary<int, string>();
+        void Put(int ts, string value)
+        {
+            if (!map.TryGetValue(ts, out var existing) ||
+                (Secondary(existing) is null && Secondary(value) is not null))
+            {
+                map[ts] = value;
+            }
+        }
+
         foreach (var raw in text.Split('\n'))
         {
             var line = raw.Trim();
@@ -531,23 +547,21 @@ internal static class LocalLyricsLoader
             if (lrc.Success)
             {
                 var body = EnhancedWordRegex.Replace(lrc.Groups[2].Value, string.Empty).Trim();
-                if (body.Length == 0) continue;
                 foreach (Match tag in LrcTagRegex.Matches(lrc.Groups[1].Value))
-                    map.TryAdd(ParseTagMs(tag), body);
+                    Put(ParseTagMs(tag), body);
                 continue;
             }
 
             // QQ 缓存的罗马音伴随文件是 QRC 行格式，词被 (开始,时长) 切碎，去掉时间标签拼回整行。
+            // 空占位行也要留着占坑，避免前面紧贴的词/曲/编曲署名行把第一句正文的罗马音错借走。
             var qrc = QrcMapLineRegex.Match(line);
             if (!qrc.Success) continue;
 
             var qrcBody = SpaceRegex.Replace(QrcWordTagRegex.Replace(qrc.Groups[2].Value, string.Empty), " ").Trim();
-            if (qrcBody.Length == 0) continue;
-
-            map.TryAdd(int.Parse(qrc.Groups[1].Value, CultureInfo.InvariantCulture), qrcBody);
+            Put(int.Parse(qrc.Groups[1].Value, CultureInfo.InvariantCulture), qrcBody);
         }
 
-        return map.Count > 0 ? map : null;
+        return map.Values.Any(v => Secondary(v) is not null) ? map : null;
     }
 
     private static string? MatchNearby(SortedDictionary<int, string>? map, int startMs)
@@ -555,13 +569,22 @@ internal static class LocalLyricsLoader
         if (map is null || map.Count == 0) return null;
         if (map.TryGetValue(startMs, out var exact)) return Secondary(exact);
 
+        // 在 ±250ms 窗口里找距离最近的一条，而不是遇到第一条就返回——
+        // 否则 QQ 歌词开头词/曲/编曲的 "//" 占位行（仅早几十毫秒）会把第一句真译文截胡。
+        var bestDiff = 251;
+        string? bestValue = null;
         foreach (var (k, v) in map)
         {
-            if (Math.Abs(k - startMs) <= 250) return Secondary(v);
             if (k > startMs + 250) break;
+            var diff = Math.Abs(k - startMs);
+            if (diff < bestDiff || (diff == bestDiff && Secondary(bestValue) is null && Secondary(v) is not null))
+            {
+                bestDiff = diff;
+                bestValue = v;
+            }
         }
 
-        return null;
+        return Secondary(bestValue);
     }
 
     /// <summary>译文/音译里 trim 完只剩 // 或 \\ 的，是源拿来标"这行没有内容"，按没给处理。</summary>

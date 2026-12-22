@@ -151,7 +151,7 @@ public partial class PackScenesDetailWindow : Window
 
         if (!MpvLibrary.IsAvailable())
         {
-            ConfirmWindow.Alert(this, "需要 libmpv", "预览视频需要 libmpv 运行时，请先在扩展中心安装。");
+            ConfirmWindow.Alert(this, "视频引擎缺失", "未找到内置 libmpv，请重新安装次元电台。");
             return;
         }
 

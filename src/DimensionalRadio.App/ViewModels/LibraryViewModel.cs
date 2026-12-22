@@ -90,6 +90,10 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 
 
     [ObservableProperty] private bool _hasVideoSource;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedWorkPackMeta))]
+    private string _selectedWorkPackMeta = string.Empty;
+    public bool HasSelectedWorkPackMeta => !string.IsNullOrWhiteSpace(SelectedWorkPackMeta);
 
     // 右栏两个标签：场景（默认） / 歌曲与作品信息
     [ObservableProperty] private bool _showScenesTab = true;
@@ -296,6 +300,21 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     [RelayCommand]
     private void SaveScene() => TrySaveCurrentScene(showSavedToast: true);
 
+    [ObservableProperty] private bool _hasWallpaperProperties;
+
+    [RelayCommand]
+    private void OpenWallpaperProperties()
+    {
+        if (!HasWallpaperProperties) return;
+        WallpaperPropertiesWindow.Show(Application.Current.MainWindow, _runtime, EditScenePath.Trim());
+    }
+
+    private void UpdateWallpaperPropertiesAvailability()
+    {
+        var project = EditSceneType == SceneResourceType.Web ? WeWebProject.TryLoad(EditScenePath) : null;
+        HasWallpaperProperties = project?.HasEditableProperties == true;
+    }
+
     private bool TrySaveCurrentScene(bool showSavedToast)
     {
         if (SelectedScene is null) return false;
@@ -405,31 +424,21 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     {
         if (EditSceneType == SceneResourceType.Video && !MpvLibrary.IsAvailable())
         {
-            ShowFeedback("视频壁纸需要 libmpv，可在扩展中心安装");
+            ShowFeedback("视频引擎缺失，请重新安装次元电台");
             return;
         }
 
         var dialog = new OpenFileDialog
         {
             Title = "选择壁纸文件",
-            Filter = EditSceneType switch
-            {
-                SceneResourceType.Web => "网页|*.html;*.htm|所有文件|*.*",
-                SceneResourceType.Image => "图片 / GIF|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif|所有文件|*.*",
-                _ => "视频|*.mp4;*.webm;*.mkv;*.mov;*.avi|所有文件|*.*"
-            }
+            Filter = WallpaperSource.BuildDialogFilter()
         };
 
         if (dialog.ShowDialog() == true)
         {
-            EditScenePath = dialog.FileName;
-            var ext = Path.GetExtension(dialog.FileName).ToLowerInvariant();
-            EditSceneType = ext switch
-            {
-                ".html" or ".htm" => SceneResourceType.Web,
-                ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif" => SceneResourceType.Image,
-                _ => SceneResourceType.Video
-            };
+            var (resolvedType, resolvedPath, _) = WallpaperSource.ResolveSelection(dialog.FileName);
+            EditScenePath = resolvedPath;
+            EditSceneType = resolvedType;
             if (TrySaveCurrentScene(showSavedToast: false))
             {
                 RefreshCurrentWorkWallpaperFlag();
@@ -456,7 +465,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
             }
             if (!MpvLibrary.IsAvailable())
             {
-                ShowFeedback("预览视频需要 libmpv，可在扩展中心安装");
+                ShowFeedback("视频引擎缺失，请重新安装次元电台");
                 return;
             }
 
@@ -492,6 +501,37 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     [RelayCommand]
     private async Task OpenBiliPickerAsync()
     {
+        var owner = Application.Current.MainWindow;
+        var choiceWindow = new VideoSourceChoiceWindow(HasVideoSource);
+        if (owner is not null) choiceWindow.Owner = owner;
+        else choiceWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+        if (choiceWindow.ShowDialog() != true) return;
+
+        if (choiceWindow.Choice == VideoSourceChoice.WallpaperCenter)
+        {
+            var picker = new WallpaperPickerWindow(_runtime, _host);
+            if (owner is not null) picker.Owner = owner;
+            else picker.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+            if (picker.ShowDialog() == true && !string.IsNullOrEmpty(picker.SelectedPath))
+            {
+                var (type, resolvedPath, _) = WallpaperSource.ResolveSelection(picker.SelectedPath);
+                EditScenePath = resolvedPath;
+                EditSceneType = type;
+                HasResource = true;
+                if (TrySaveCurrentScene(showSavedToast: false))
+                {
+                    RefreshCurrentWorkWallpaperFlag();
+                    if (SelectedScene is not null) LoadScenePreview(SelectedScene, forceRefreshThumb: true);
+                    ShowFeedback("已绑定并保存为当前场景壁纸");
+                }
+            }
+            return;
+        }
+
+        if (choiceWindow.Choice != VideoSourceChoice.Bili) return;
+
         var source = _host.VideoSources.FirstOrDefault();
         if (source is null)
         {
@@ -501,14 +541,14 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 
         if (!MpvLibrary.IsAvailable())
         {
-            ShowFeedback("预览需要 libmpv，可在扩展中心安装");
+            ShowFeedback("视频引擎缺失，请重新安装次元电台");
             return;
         }
 
         var initialQuery = SelectedWork?.Work.Name ?? string.Empty;
         var window = new BiliVideoPickerWindow(source, MpvLibrary.ResolvePath(), _runtime,
             initialQuery, _runtime.State.Playback.Title);
-        if (Application.Current.MainWindow is { } owner) window.Owner = owner;
+        if (owner is not null) window.Owner = owner;
 
         if (window.ShowDialog() == true && !string.IsNullOrEmpty(window.SelectedPath))
         {
@@ -587,10 +627,10 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         {
             imagePath = scene.ResourcePath;
         }
-        else if (scene.ResourceType == SceneResourceType.Video)
+        else if (scene.ResourceType is SceneResourceType.Video or SceneResourceType.Web)
         {
             var byId = Path.Combine(AppPaths.ThumbnailDirectory, $"scene-{scene.Id}.jpg");
-            if (File.Exists(byId))
+            if (scene.ResourceType == SceneResourceType.Video && File.Exists(byId))
             {
                 imagePath = byId;
             }
@@ -599,6 +639,8 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
                 var hash = SHA256.HashData(Encoding.UTF8.GetBytes(scene.ResourcePath.ToLowerInvariant()));
                 var byHash = Path.Combine(AppPaths.ThumbnailDirectory, $"video-{Convert.ToHexString(hash, 0, 8).ToLowerInvariant()}.jpg");
                 if (File.Exists(byHash)) imagePath = byHash;
+                else if (scene.ResourceType == SceneResourceType.Web)
+                    imagePath = WeWebProject.TryLoad(scene.ResourcePath)?.PreviewFullPath;
             }
         }
 
@@ -643,6 +685,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         try
         {
             HasWorkSelection = value is not null;
+            SelectedWorkPackMeta = ResolveWorkPackMeta(value?.Work.Id);
             Tracks = [];
             SelectedTrack = null;
             EditWorkName = value?.Work.Name ?? string.Empty;
@@ -719,6 +762,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
                 EditScenePath = string.Empty;
                 Choices = [];
                 HasResource = false;
+                HasWallpaperProperties = false;
                 ResourceDisplayName = "尚未选择画面";
                 ClearScenePreview();
                 return;
@@ -731,6 +775,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
             EditSceneDefault = value.IsDefault;
             HasResource = File.Exists(value.ResourcePath);
             ResourceDisplayName = ResolveResourceLabel(value.ResourcePath);
+            UpdateWallpaperPropertiesAvailability();
 
             var linked = _runtime.Library.GetSceneTracks(value.Id).Select(track => track.Id).ToHashSet();
             Choices = new ObservableCollection<TrackChoice>(
@@ -754,7 +799,12 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         _nameSaveTimer.Start();
     }
 
-    partial void OnEditSceneTypeChanged(SceneResourceType value) => OnSceneFieldChanged();
+    partial void OnEditSceneTypeChanged(SceneResourceType value)
+    {
+        UpdateWallpaperPropertiesAvailability();
+        OnSceneFieldChanged();
+    }
+
     partial void OnEditSceneEnabledChanged(bool value) => OnSceneFieldChanged();
     partial void OnEditSceneDefaultChanged(bool value) => OnSceneFieldChanged();
 
@@ -768,6 +818,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     {
         HasResource = File.Exists(value);
         ResourceDisplayName = ResolveResourceLabel(value);
+        UpdateWallpaperPropertiesAvailability();
         OnPropertyChanged(nameof(CanPreviewResource));
     }
 
@@ -819,6 +870,18 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
                 if (scene.ResourceType == SceneResourceType.Image)
                 {
                     image = LoadBitmapImage(path, 480);
+                }
+                else if (scene.ResourceType == SceneResourceType.Web)
+                {
+                    // 优先用桌面运行时的实拍截图，没有就退回项目自带预览图。
+                    var hash = SHA256.HashData(Encoding.UTF8.GetBytes(path.ToLowerInvariant()));
+                    var shotPath = Path.Combine(AppPaths.ThumbnailDirectory, $"video-{Convert.ToHexString(hash, 0, 8).ToLowerInvariant()}.jpg");
+                    if (File.Exists(shotPath)) image = LoadBitmapImage(shotPath, 480);
+                    if (image is null)
+                    {
+                        var previewPath = WeWebProject.TryLoad(path)?.PreviewFullPath;
+                        if (previewPath is not null) image = LoadBitmapImage(previewPath, 480);
+                    }
                 }
                 else if (scene.ResourceType == SceneResourceType.Video)
                 {
@@ -1011,7 +1074,25 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         {
             ShowFeedback($"正在导入 {label}…");
             var videoDir = _runtime.Settings.VideoDirectory;
-            var result = await Task.Run(() => WorkPackService.ImportPack(_runtime.Library, path, videoDir, overwriteConflicts));
+            var result = await Task.Run(() =>
+            {
+                var imported = WorkPackService.ImportPack(_runtime.Library, path, videoDir, overwriteConflicts);
+                if (imported.AddedWorkIds is { Count: > 0 } &&
+                    WorkPackService.TryInspectPackFile(path, out var manifest, out _) &&
+                    manifest is not null)
+                {
+                    var packId = AppPaths.SanitizeName(
+                        string.IsNullOrWhiteSpace(manifest.Name) ? Path.GetFileNameWithoutExtension(path) : manifest.Name,
+                        "local-pack");
+                    WorkPackService.SaveInstalledPack(
+                        packId,
+                        manifest.Version ?? string.Empty,
+                        imported.AddedWorkIds,
+                        manifest.Name,
+                        manifest.Author);
+                }
+                return imported;
+            });
             Refresh();
             if (SelectedScene is not null)
                 LoadScenePreview(SelectedScene, forceRefreshThumb: true);
@@ -1232,9 +1313,10 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         if (SelectedScene is null) return;
 
         var sceneId = SelectedScene.Id;
-        if (!TryPromptPackMeta(out var author, out var version)) return;
+        var initialName = $"{SelectedWork?.Work.Name ?? "scene"} · {SelectedScene.Name}";
+        if (!TryPromptPackMeta("导出场景包", "场景包名称：", initialName, out var packName, out var author, out var version)) return;
 
-        var safeName = SanitizeFileName($"{SelectedWork?.Work.Name ?? "scene"}-{SelectedScene.Name}");
+        var safeName = SanitizeFileName(string.IsNullOrWhiteSpace(packName) ? initialName : packName);
         var dialog = new SaveFileDialog
         {
             Title = "导出单场景离线完整包（含本地壁纸素材）",
@@ -1247,7 +1329,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         try
         {
             ShowFeedback("正在打包单场景离线包…");
-            var assetCount = await Task.Run(() => WorkPackService.ExportSceneFullPack(_runtime.Library, sceneId, dialog.FileName, author, version));
+            var assetCount = await Task.Run(() => WorkPackService.ExportSceneFullPack(_runtime.Library, sceneId, dialog.FileName, author, version, packName));
             ShowFeedback($"已导出场景包（含 {assetCount} 个本地素材）");
         }
         catch (Exception ex)
@@ -1257,15 +1339,40 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         }
     }
 
-    private bool TryPromptPackMeta(out string author, out string version)
+    private string ResolveWorkPackMeta(int? workId)
+    {
+        if (workId is null) return string.Empty;
+        var pack = WorkPackService.ReadAllInstalledPacks()
+            .FirstOrDefault(p => p.AddedWorkIds.Contains(workId.Value));
+        if (pack is null) return string.Empty;
+
+        var parts = new List<string>(3);
+        var displayName = !string.IsNullOrWhiteSpace(pack.Name) ? pack.Name : pack.PackId;
+        parts.Add($"来自作品包「{displayName}」");
+        if (!string.IsNullOrWhiteSpace(pack.Author)) parts.Add(pack.Author);
+        if (!string.IsNullOrWhiteSpace(pack.Version))
+        {
+            var ver = pack.Version.Trim();
+            parts.Add(ver.StartsWith('v') || ver.StartsWith('V') ? ver : $"v{ver}");
+        }
+        return string.Join(" · ", parts);
+    }
+
+    private bool TryPromptPackMeta(string dialogTitle, string nameLabel, string initialName, out string name, out string author, out string version)
     {
         var initial = _runtime.Settings.PackAuthor;
-        if (!ConfirmWindow.TryPromptPackMeta(
+        if (!ConfirmWindow.TryPromptPackageExportMeta(
             Application.Current.MainWindow,
+            dialogTitle,
+            nameLabel,
+            initialName,
             initial,
             "1.0",
+            null,
+            out name,
             out author,
-            out version))
+            out version,
+            out _))
         {
             return false;
         }
@@ -1305,9 +1412,9 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         if (SelectedWork is null) return;
 
         var workId = SelectedWork.Work.Id;
-        if (!TryPromptPackMeta(out var author, out var version)) return;
+        if (!TryPromptPackMeta("导出作品包", "作品包名称：", SelectedWork.Work.Name, out var packName, out var author, out var version)) return;
 
-        var safeName = SanitizeFileName(SelectedWork.Work.Name);
+        var safeName = SanitizeFileName(string.IsNullOrWhiteSpace(packName) ? SelectedWork.Work.Name : packName);
         var dialog = new SaveFileDialog
         {
             Title = "导出整部作品离线完整包（含本地壁纸素材）",
@@ -1320,7 +1427,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         try
         {
             ShowFeedback("正在打包离线完整包…");
-            var assetCount = await Task.Run(() => WorkPackService.ExportFullPack(_runtime.Library, workId, dialog.FileName, author, version));
+            var assetCount = await Task.Run(() => WorkPackService.ExportFullPack(_runtime.Library, workId, dialog.FileName, author, version, packName));
             ShowFeedback($"已导出作品包（含 {assetCount} 个本地素材）");
         }
         catch (Exception ex)

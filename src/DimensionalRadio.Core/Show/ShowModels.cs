@@ -31,13 +31,16 @@ public sealed record ShowPreset(
     double BackgroundOpacity = 1.0,
     bool IsBuiltIn = true,
     StageFx StageFx = StageFx.None,
-    StageLayout Layout = StageLayout.Classic);
+    StageLayout Layout = StageLayout.Classic,
+    ShowScene? Scene = null,
+    string? Author = null,
+    string? Version = null);
 
 /// <summary>演出的可调项，页面和设置文件之间只搬这一份。</summary>
 public sealed record ShowOptions(
     string PresetId,
     bool Enabled,
-    int MonitorIndex,
+    IReadOnlyList<int> MonitorIndexes,
     ShowBackgroundSource Background,
     bool ShowCover,
     bool ShowLyrics,
@@ -55,7 +58,7 @@ public sealed record ShowOptions(
     public static ShowOptions From(RadioSettings settings) => new(
         settings.ShowPresetId,
         settings.ShowEnabled,
-        settings.ShowMonitor,
+        settings.EffectiveShowMonitors(),
         settings.ShowBackground,
         settings.ShowCover,
         settings.ShowLyrics,

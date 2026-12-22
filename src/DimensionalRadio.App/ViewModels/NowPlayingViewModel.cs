@@ -189,6 +189,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _confidenceText = string.Empty;
 
     [ObservableProperty] private string _sceneName = "无";
+    [ObservableProperty] private bool _hasCurrentWallpaperProperties;
     [ObservableProperty] private string _suggestedScene = string.Empty;
     [ObservableProperty] private string _decisionReason = string.Empty;
 
@@ -234,16 +235,19 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
 
     internal ILyricsShowPanel? CreateLyricsPanel()
     {
+        var plugin = _host.Loaded
+            .OfType<IShowPanelPlugin>()
+            .FirstOrDefault(p => string.Equals(p.Id, "lyrics-panel", StringComparison.OrdinalIgnoreCase));
+        if (plugin is null) return null;
+
         try
         {
-            return _host.Loaded
-                .OfType<IShowPanelPlugin>()
-                .FirstOrDefault(p => string.Equals(p.Id, "lyrics-panel", StringComparison.OrdinalIgnoreCase))
-                ?.CreateShowPanel() as ILyricsShowPanel;
+            return plugin.CreateShowPanel() as ILyricsShowPanel;
         }
         catch (Exception ex)
         {
-            RadioLog.Warn("[正在播放] 创建嵌入式歌词面板失败", ex);
+            if (!_host.ReportPluginException(plugin, ex, "创建内嵌歌词面板"))
+                RadioLog.Warn("[正在播放] 创建嵌入式歌词面板失败", ex);
             return null;
         }
     }
@@ -558,16 +562,22 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
     }
 
     [RelayCommand]
+    private void OpenCurrentWallpaperProperties()
+    {
+        var scene = _runtime.State.CurrentScene;
+        if (scene is null || !HasCurrentWallpaperProperties) return;
+        WallpaperPropertiesWindow.Show(Application.Current.MainWindow, _runtime, scene.ResourcePath);
+    }
+
+    [RelayCommand]
     private void OpenLibrary()
     {
         if (_runtime.State.Match.Work is { } work) LibraryRequested?.Invoke(this, work.Id);
     }
 
-    /// <summary>
-    /// 一键配壁纸：本地文件。作品和场景全在后台补齐，用户只挑一个文件。
-    /// </summary>
+    /// <summary>设置壁纸：弹出二选一通道（B 站视频源 / 壁纸中心），选完直接挂到当前这首歌上。</summary>
     [RelayCommand]
-    private async Task AssignLocalWallpaperAsync()
+    private async Task AssignWallpaperAsync()
     {
         if (_runtime.State.TrackId is null)
         {
@@ -575,35 +585,34 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
             return;
         }
 
-        var dialog = new OpenFileDialog
+        var owner = Application.Current.MainWindow;
+        var hasVideoSource = _host.VideoSources.Count > 0;
+        var choiceWindow = new VideoSourceChoiceWindow(hasVideoSource);
+        if (owner is not null) choiceWindow.Owner = owner;
+        else choiceWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+        if (choiceWindow.ShowDialog() != true) return;
+
+        if (choiceWindow.Choice == VideoSourceChoice.WallpaperCenter)
         {
-            Title = "给这首歌选一张壁纸",
-            Filter = "视频|*.mp4;*.webm;*.mkv;*.mov;*.avi|图片 / GIF|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif|网页|*.html;*.htm|所有文件|*.*"
-        };
+            var picker = new WallpaperPickerWindow(_runtime, _host);
+            if (owner is not null) picker.Owner = owner;
+            else picker.WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-        if (dialog.ShowDialog() != true) return;
-
-        var path = dialog.FileName;
-        var type = ResolveType(path);
-
-        if (type == SceneResourceType.Video && !MpvLibrary.IsAvailable())
-        {
-            ShowFeedback("视频需要 libmpv，去扩展中心安装。");
+            if (picker.ShowDialog() == true && !string.IsNullOrEmpty(picker.SelectedPath))
+            {
+                var (type, resolvedPath, _) = WallpaperSource.ResolveSelection(picker.SelectedPath);
+                if (type == SceneResourceType.Video && !MpvLibrary.IsAvailable())
+                {
+                    ShowFeedback("视频引擎缺失，请重新安装次元电台。");
+                    return;
+                }
+                await AssignAsync(resolvedPath, type);
+            }
             return;
         }
 
-        await AssignAsync(path, type);
-    }
-
-    /// <summary>一键配壁纸：从 B 站挑一条，下完直接挂到当前这首歌上。</summary>
-    [RelayCommand]
-    private async Task AssignBiliWallpaperAsync()
-    {
-        if (_runtime.State.TrackId is null)
-        {
-            ShowFeedback("先播放一首歌，再配壁纸");
-            return;
-        }
+        if (choiceWindow.Choice != VideoSourceChoice.Bili) return;
 
         var source = _host.VideoSources.FirstOrDefault();
         if (source is null)
@@ -614,13 +623,13 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
 
         if (!MpvLibrary.IsAvailable())
         {
-            ShowFeedback("视频需要 libmpv，去扩展中心安装。");
+            ShowFeedback("视频引擎缺失，请重新安装次元电台。");
             return;
         }
 
         var window = new BiliVideoPickerWindow(source, MpvLibrary.ResolvePath(), _runtime,
             nowPlayingTitle: _runtime.State.Playback.Title);
-        if (Application.Current.MainWindow is { } owner) window.Owner = owner;
+        if (owner is not null) window.Owner = owner;
 
         if (window.ShowDialog() == true && !string.IsNullOrEmpty(window.SelectedPath))
             await AssignAsync(window.SelectedPath, SceneResourceType.Video);
@@ -667,17 +676,6 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         if (dialog.ShowDialog() != true) return;
 
         ShowFeedback(await _lyricsBoard.ImportAsync(dialog.FileName));
-    }
-
-    /// <summary>按扩展名判断资源类型，选文件时已经按这三类过滤，兜底给视频。</summary>
-    private static SceneResourceType ResolveType(string path)
-    {
-        var extension = Path.GetExtension(path).ToLowerInvariant();
-
-        if (extension is ".html" or ".htm") return SceneResourceType.Web;
-        if (extension is ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif") return SceneResourceType.Image;
-
-        return SceneResourceType.Video;
     }
 
     public void Refresh()
@@ -787,6 +785,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         ConfidenceText = state.Match.Matched ? $"{state.Match.Confidence:P0}" : "—";
 
         SceneName = state.CurrentScene is null ? "未应用" : $"{state.CurrentScene.WorkName} / {state.CurrentScene.Name}";
+        HasCurrentWallpaperProperties = CheckCurrentWallpaperProperties(state.CurrentScene);
         SuggestedScene = state.SuggestedScene is null || state.SuggestedScene.Id == state.CurrentScene?.Id
             ? "—"
             : state.SuggestedScene.Name;
@@ -805,6 +804,26 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
 
         if (trackChanged || matchChanged)
             SyncSelectedWork(state.Match.Work);
+    }
+
+    private string? _lastPropertyScenePath;
+    private bool _lastPropertySceneSupported;
+
+    private bool CheckCurrentWallpaperProperties(Scene? scene)
+    {
+        if (scene is null || scene.ResourceType != SceneResourceType.Web || !File.Exists(scene.ResourcePath))
+        {
+            _lastPropertyScenePath = null;
+            _lastPropertySceneSupported = false;
+            return false;
+        }
+
+        if (string.Equals(_lastPropertyScenePath, scene.ResourcePath, StringComparison.OrdinalIgnoreCase))
+            return _lastPropertySceneSupported;
+
+        _lastPropertyScenePath = scene.ResourcePath;
+        _lastPropertySceneSupported = WeWebProject.TryLoad(scene.ResourcePath)?.HasEditableProperties == true;
+        return _lastPropertySceneSupported;
     }
 
     /// <summary>切歌或识别结果变化时同步下拉框：命中就切过去，未识别则清空，绝不残留上一首歌的作品。</summary>

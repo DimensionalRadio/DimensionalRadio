@@ -1,9 +1,11 @@
 using System.Diagnostics;
+using System.Text.Json.Nodes;
 using DimensionalRadio.Core.Context;
 using DimensionalRadio.Core.Media;
 using DimensionalRadio.Core.Media.Comments;
 using DimensionalRadio.Core.Media.Notes;
 using DimensionalRadio.Core.Media.Playback;
+using DimensionalRadio.Core.Lighting;
 using DimensionalRadio.Core.Models;
 using DimensionalRadio.Core.Storage;
 using DimensionalRadio.Core.Wallpaper;
@@ -32,6 +34,7 @@ public sealed class RadioRuntime : IDisposable
     private readonly SceneDispatcher _dispatcher;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _memoryReconcileGate = new(1, 1);
+    private readonly object _wallpaperPropertyLock = new();
     private readonly CancellationTokenSource _lifetime = new();
 
     private CancellationTokenSource? _appleMatchCts;
@@ -55,6 +58,10 @@ public sealed class RadioRuntime : IDisposable
     private int _progressTicks;
 
     private IWallpaperProvider _wallpaper;
+    private WallpaperSpectrumReader? _audioSpectrumReader;
+    private string? _wallpaperAccentHex;
+    private string? _accentScenePath;
+    private volatile bool _accentSceneInitialized;
     private LibraryTrack? _currentTrack;
     private MatchResult _match = MatchResult.Unmatched;
     private RadioState _state = RadioState.Empty;
@@ -67,10 +74,14 @@ public sealed class RadioRuntime : IDisposable
     /// <summary>前台检测到全屏应用/游戏时临时暂停壁纸。</summary>
     private bool _pausedByFullscreen;
 
+    /// <summary>已因自动节能停止并卸载了壁纸（解除后自动重载当前场景）。</summary>
+    private bool _unloadedByAutoPause;
+
     /// <summary>用户通过托盘或快捷键手动暂停壁纸。</summary>
     private bool _manualWallpaperPaused;
 
     private CancellationTokenSource? _playbackSyncCts;
+    private CancellationTokenSource? _autoUnloadCts;
 
     /// <summary>手动摆过的偏差：壁纸位置 = 音乐位置 + 这个值。</summary>
     private double _wallpaperOffset;
@@ -85,6 +96,7 @@ public sealed class RadioRuntime : IDisposable
     private int _pendingRefresh;
     private bool _monitoring;
     private bool _disposed;
+    private readonly LightingService _lighting;
 
     public RadioRuntime(LibraryStore store, SettingsStore settings)
     {
@@ -92,27 +104,145 @@ public sealed class RadioRuntime : IDisposable
         _settings = settings;
         _matcher = new WorkMatcher(store);
         _dispatcher = new SceneDispatcher(store);
+        _lighting = new LightingService();
+        ConfigureLighting(_lighting, settings.Current);
+        _lighting.SetShowActive(settings.Current.ShowEnabled);
         _wallpaper = CreateWallpaper(settings.Current);
         _monitor.IgnoreBrowserSessions = settings.Current.IgnoreBrowserSmtc;
 
         _monitor.Changed += (_, _) => RequestRefresh();
     }
 
-    /// <summary>壁纸后端固定在进程内的 libmpv，DLL 由扩展中心装到数据目录。</summary>
-    private static IWallpaperProvider CreateWallpaper(RadioSettings settings)
+    private static bool AllowWallpaperLighting(RadioSettings settings) =>
+        settings.LightingTakeoverEnabled && settings.WallpaperLightingEnabled;
+
+    private static bool HasAnyLighting(RadioSettings settings) =>
+        AllowWallpaperLighting(settings) &&
+        (settings.WallpaperLightingIcue || settings.WallpaperLightingChroma ||
+         settings.WallpaperLightingAsus || settings.WallpaperLightingMaxsun ||
+         settings.WallpaperLightingColorful || settings.WallpaperLightingJginyue ||
+         settings.WallpaperLightingKeyboard || settings.WallpaperLightingClevo || settings.WallpaperLightingWindows);
+
+    private static void ConfigureLighting(LightingService lighting, RadioSettings settings)
+    {
+        var master = settings.LightingTakeoverEnabled;
+        lighting.Configure(
+            master && settings.WallpaperLightingIcue,
+            master && settings.WallpaperLightingChroma,
+            master && settings.WallpaperLightingAsus,
+            master && settings.WallpaperLightingMaxsun,
+            master && settings.WallpaperLightingColorful,
+            master && settings.WallpaperLightingJginyue,
+            master && settings.WallpaperLightingKeyboard,
+            master && settings.WallpaperLightingClevo,
+            master && settings.WallpaperLightingWindows,
+            AllowWallpaperLighting(settings),
+            settings.BuiltinLightingMode,
+            settings.WallpaperLightingAutoOff);
+    }
+
+    /// <summary>把封面/主题强调色交给内置灯效。</summary>
+    public void SetLightingAccent(string? accentHex) => _lighting.SetAccentHex(accentHex);
+
+    /// <summary>通知灯效调度器当前是否处于锁屏状态。</summary>
+    public void SetLightingSessionLocked(bool locked) => _lighting.SetSessionLocked(locked);
+
+    /// <summary>通知灯效调度器当前是否处于休眠挂起状态。</summary>
+    public void SetLightingPowerSuspended(bool suspended) => _lighting.SetPowerSuspended(suspended);
+
+    /// <summary>壁纸总引擎固定在进程内：视频/图片走内置 libmpv，网页走 WebView2。</summary>
+    private IWallpaperProvider CreateWallpaper(RadioSettings settings)
     {
         var dll = MpvLibrary.ResolvePath();
+        var monitors = settings.EffectiveWallpaperMonitors();
+        var engine = new WallpaperEngine(dll, monitors);
+        engine.WebMediaTakenOver += () => WebMediaTakenOver?.Invoke(this, EventArgs.Empty);
+        engine.WebPropertyUpdateRequested += ApplyWebPropertyUpdate;
+        engine.WebLedFrameRequested += frame => _lighting.PushFrame(frame);
+        engine.WebCueRequested += request =>
+        {
+            if (_disposed) return;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    if (_disposed) return;
+                    var response = _lighting.HandleCue(request);
+                    if (!_disposed) engine.SendWebCueResult(response);
+                }
+                catch (Exception exception)
+                {
+                    RadioLog.Warn("处理网页灯光指令失败", exception);
+                }
+            });
+        };
+        engine.WebActivityChanged += active => _lighting.SetActive(active);
+        engine.WebLyricsSubscriptionChanged += wants => WebLyricsSubscriptionChanged?.Invoke(this, wants);
+        engine.WebPlaybackCommandRequested += cmd => _ = HandleWebPlaybackCommandAsync(cmd);
+        engine.WebPickFileRequested += req => WebPickFileRequested?.Invoke(this, req);
+        engine.WebWallpaperErrorOccurred += (stage, errorType, message, webViewVersion) =>
+            WebWallpaperErrorOccurred?.Invoke(stage, errorType, message, webViewVersion);
+        engine.SetWebLightingEnabled(HasAnyLighting(settings));
+        WebViewEnvironment.ConfigureColorManagement(settings.EnableIccColorManagement);
+        DesktopWallpaperWindow.DisableTransitions = settings.WallpaperDisableWindowsTransition;
+        engine.UpdateQuality(MpvQualityOptions.FromSettings(settings));
+        engine.UpdateAudio(settings.WallpaperAudioEnabled, settings.WallpaperVolume);
+        engine.UpdateScaleMode(settings.WallpaperScaleMode);
+        engine.UpdateVideoLoadMode(settings.WallpaperVideoLoadMode);
+        engine.UpdateSpectrumReader(_audioSpectrumReader);
+        engine.UpdateMedia(BuildWallpaperMedia(_state));
 
-        var mpv = new MpvWallpaperProvider(dll, settings.WallpaperMonitor);
-        mpv.UpdateQuality(MpvQualityOptions.FromSettings(settings));
-        mpv.UpdateAudio(settings.WallpaperAudioEnabled, settings.WallpaperVolume);
-        mpv.UpdateScaleMode(settings.WallpaperScaleMode);
-        mpv.UpdateVideoLoadMode(settings.WallpaperVideoLoadMode);
+        var mpvReady = !string.IsNullOrWhiteSpace(dll) && File.Exists(dll);
+        var webReady = WebViewEnvironment.IsRuntimeAvailable();
+        RadioLog.Info($"壁纸总引擎：显示器 {string.Join("、", monitors)}，libmpv {(mpvReady ? "就绪" : "缺失")}，WebView2 {(webReady ? "就绪" : "缺失")}");
+        return engine;
+    }
 
-        RadioLog.Info(mpv.IsAvailable
-            ? $"壁纸后端：libmpv（{dll}）"
-            : $"壁纸后端：没有找到 libmpv DLL（{dll}），扩展中心可以装");
-        return mpv;
+    /// <summary>App 把频谱读取入口（PluginHost.ReadAudioSpectrum）接给网页壁纸和内置灯效。</summary>
+    public void SetAudioSpectrumReader(WallpaperSpectrumReader? reader)
+    {
+        _audioSpectrumReader = reader;
+        if (_wallpaper is WallpaperEngine engine) engine.UpdateSpectrumReader(reader);
+        _lighting.SetSpectrumReader(reader);
+    }
+
+    private static WallpaperMediaState? BuildWallpaperMedia(RadioState state)
+    {
+        var playback = state.Playback;
+        if (!playback.HasSession)
+            return new WallpaperMediaState(false, false, string.Empty, string.Empty, string.Empty, string.Empty, 0, 0, null);
+
+        return new WallpaperMediaState(
+            true,
+            playback.IsPlaying,
+            playback.Title,
+            playback.Artist,
+            playback.Album,
+            playback.Artist,
+            playback.PositionSeconds,
+            playback.DurationSeconds,
+            playback.Artwork,
+            state.Match.Work?.Name,
+            state.Match.Kind == MatchKind.None ? null : state.Match.Kind.ToString());
+    }
+
+    private async Task HandleWebPlaybackCommandAsync(WebPlaybackCommand command)
+    {
+        if (_disposed) return;
+        try
+        {
+            switch (command.Action)
+            {
+                case "playPause": await TryPlayPauseAsync().ConfigureAwait(false); break;
+                case "next": await TryNextAsync().ConfigureAwait(false); break;
+                case "previous": await TryPreviousAsync().ConfigureAwait(false); break;
+                case "seek": await TrySeekAsync(command.Value).ConfigureAwait(false); break;
+            }
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn($"网页壁纸播控指令执行失败：{command.Action}", exception);
+        }
     }
 
     public event EventHandler<RadioState>? StateChanged;
@@ -120,17 +250,272 @@ public sealed class RadioRuntime : IDisposable
     /// <summary>设置页保存完一次才喊一次（不走 500ms 轮询的界面需要它才能立刻生效）。</summary>
     public event EventHandler<RadioSettings>? SettingsChanged;
 
+    /// <summary>当前网页壁纸的主题色变了（切场景或属性面板改了 schemecolor）。</summary>
+    public event EventHandler? WallpaperAccentChanged;
+
+    /// <summary>网页页面把属性改回了宿主，参数是规范化后的项目根目录；打开着的设置面板据此刷新。</summary>
+    public Action<string>? WallpaperPropertiesChanged;
+
+    /// <summary>网页壁纸页面接管媒体信息时触发，界面用它弹桌面提示。</summary>
+    public event EventHandler? WebMediaTakenOver;
+
+    /// <summary>网页壁纸页面订阅或取消订阅实时歌词时触发。</summary>
+    public event EventHandler<bool>? WebLyricsSubscriptionChanged;
+
+    /// <summary>网页壁纸页面请求弹出系统文件选择器时触发。</summary>
+    public event EventHandler<WebPickFileRequest>? WebPickFileRequested;
+
+    /// <summary>网页壁纸引擎运行异常时触发（stage, errorType, message, webViewVersion）。</summary>
+    public event Action<string, string, string, string>? WebWallpaperErrorOccurred;
+
+    public void SendWebPickFileResult(int requestId, WebPickedFile? file)
+    {
+        if (_wallpaper is WallpaperEngine engine) engine.SendWebPickFileResult(requestId, file);
+    }
+
+    public bool HasWebLyricsSubscriber => _wallpaper is WallpaperEngine engine && engine.HasWebLyricsSubscriber;
+
+    /// <summary>把当前实时歌词帧推给已订阅的网页壁纸。</summary>
+    public void UpdateWallpaperLyrics(WallpaperLyricsState? lyrics)
+    {
+        if (_wallpaper is WallpaperEngine engine) engine.UpdateLyrics(lyrics);
+    }
+
+    /// <summary>当前网页壁纸声明给应用主题色用的颜色，没有就是 null。</summary>
+    public string? WallpaperAccentHex => Volatile.Read(ref _wallpaperAccentHex);
+
     public RadioState State => Volatile.Read(ref _state);
     public LibraryStore Library => _store;
     public RadioSettings Settings => _settings.Current;
+
+    /// <summary>需要直接走存储层（比如统计上报的客户端 ID、落盘）时用。</summary>
+    public SettingsStore Store => _settings;
     public IWallpaperProvider Wallpaper => _wallpaper;
+
+    /// <summary>加载网页壁纸的 WE 项目定义，给属性设置面板用。</summary>
+    public WeWebProject? TryLoadWeProject(string resourcePath) => WeWebProject.TryLoad(resourcePath);
+
+    /// <summary>某个壁纸项目保存过的用户属性值；没改过返回空表。</summary>
+    public IReadOnlyDictionary<string, string> GetWallpaperPropertyOverrides(string resourcePath)
+    {
+        var project = WeWebProject.TryLoad(resourcePath);
+        return project is null
+            ? new Dictionary<string, string>()
+            : GetOverridesForProject(project) ?? new Dictionary<string, string>();
+    }
+
+    /// <summary>属性存盘和通知里用的项目键，设置面板拿它认自己的事件。</summary>
+    public string GetWallpaperPropertyStoreKey(string resourcePath)
+    {
+        var project = WeWebProject.TryLoad(resourcePath);
+        return NormalizeProjectKey(project?.RootDirectory ?? resourcePath);
+    }
+
+    public JsonObject BuildEffectiveWallpaperProperties(string resourcePath, WeWebProject project) =>
+        project.BuildEffectiveProperties(GetOverridesForProject(project));
+
+    /// <summary>保存一条属性值；当前桌面正好是这个项目时立刻推给页面并刷新主题色。</summary>
+    public void SaveWallpaperProperty(string resourcePath, string key, string rawJson)
+    {
+        var project = WeWebProject.TryLoad(resourcePath);
+        if (project is null || !project.DefaultProperties.ContainsKey(key)) return;
+
+        string storeKey;
+        lock (_wallpaperPropertyLock)
+        {
+            storeKey = NormalizeProjectKey(project.RootDirectory);
+            var settings = Settings.Clone();
+            if (!settings.WallpaperPropertyValues.TryGetValue(storeKey, out var values))
+            {
+                values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                settings.WallpaperPropertyValues[storeKey] = values;
+            }
+            values[key] = rawJson;
+            _settings.Save(settings);
+        }
+
+        ApplyPropertyChangeIfActive(project, storeKey, key);
+    }
+
+    /// <summary>
+    /// 网页页面自己改了属性（dradio.setProperty 或 WE 页面写 localStorage），
+    /// 按 project.json 定义校验后存盘；确实变了才推回页面并通知设置面板。
+    /// </summary>
+    public void ApplyWebPropertyUpdate(string resourcePath, JsonObject values)
+    {
+        var project = WeWebProject.TryLoad(resourcePath);
+        if (project is null || values.Count == 0) return;
+
+        var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in values)
+        {
+            var definition = project.Properties.FirstOrDefault(item =>
+                item.IsEditable && string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase));
+            if (definition is null) continue;
+            if (!WePropertyValueNormalizer.TryNormalize(definition, value, out var rawJson)) continue;
+            normalized[definition.Key] = rawJson;
+        }
+        if (normalized.Count == 0) return;
+
+        var storeKey = NormalizeProjectKey(project.RootDirectory);
+        lock (_wallpaperPropertyLock)
+        {
+            var settings = Settings.Clone();
+            if (!settings.WallpaperPropertyValues.TryGetValue(storeKey, out var stored))
+            {
+                stored = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                settings.WallpaperPropertyValues[storeKey] = stored;
+            }
+
+            var effective = project.BuildEffectiveProperties(stored);
+            var changed = false;
+            foreach (var (key, rawJson) in normalized)
+            {
+                var definition = project.Properties.FirstOrDefault(item =>
+                    item.IsEditable && string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase));
+                if (definition is null) continue;
+                if (!effective.TryGetPropertyValue(definition.Key, out var node) || node is not JsonObject property)
+                    continue;
+
+                var currentRaw = property["value"] is { } currentValue &&
+                                 WePropertyValueNormalizer.TryNormalize(definition, currentValue, out var normalizedCurrent)
+                    ? normalizedCurrent
+                    : null;
+                if (string.Equals(currentRaw, rawJson, StringComparison.Ordinal)) continue;
+
+                stored[definition.Key] = rawJson;
+                changed = true;
+            }
+
+            if (!changed) return;
+            _settings.Save(settings);
+        }
+
+        ApplyPropertyChangeIfActive(project, storeKey, null);
+        WallpaperPropertiesChanged?.Invoke(storeKey);
+    }
+
+    /// <summary>清掉某个壁纸项目的全部自定义值，恢复 project.json 默认值。</summary>
+    public void ResetWallpaperProperties(string resourcePath)
+    {
+        var project = WeWebProject.TryLoad(resourcePath);
+        if (project is null) return;
+
+        var storeKey = NormalizeProjectKey(project.RootDirectory);
+        lock (_wallpaperPropertyLock)
+        {
+            if (Settings.WallpaperPropertyValues.ContainsKey(storeKey))
+            {
+                var settings = Settings.Clone();
+                settings.WallpaperPropertyValues.Remove(storeKey);
+                _settings.Save(settings);
+            }
+        }
+
+        ApplyPropertyChangeIfActive(project, storeKey, null);
+    }
+
+    private static string NormalizeProjectKey(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return path.Trim();
+        }
+    }
+
+    private IReadOnlyDictionary<string, string>? GetOverridesForProject(WeWebProject project)
+    {
+        var key = NormalizeProjectKey(project.RootDirectory);
+        return Settings.WallpaperPropertyValues.TryGetValue(key, out var values) ? values : null;
+    }
+
+    private void ApplyPropertyChangeIfActive(WeWebProject project, string storeKey, string? changedKey)
+    {
+        var active = _state.CurrentScene;
+        if (active is null || active.ResourceType != SceneResourceType.Web) return;
+
+        var activeProject = WeWebProject.TryLoad(active.ResourcePath);
+        var activeKey = NormalizeProjectKey(activeProject?.RootDirectory
+            ?? (WeWebProject.IsHtml(active.ResourcePath) ? Path.GetDirectoryName(active.ResourcePath) ?? active.ResourcePath : active.ResourcePath));
+        if (!string.Equals(activeKey, storeKey, StringComparison.OrdinalIgnoreCase)) return;
+
+        var target = activeProject ?? project;
+        var effective = target.BuildEffectiveProperties(GetOverridesForProject(target));
+        if (_wallpaper is WallpaperEngine engine) engine.UpdateWebProperties(effective, changedKey);
+        UpdateWallpaperAccentForScene(active, force: true);
+    }
+
+    private void UpdateWallpaperAccentForScene(Scene? scene, bool force = false)
+    {
+        var key = scene is { ResourceType: SceneResourceType.Web } ? scene.ResourcePath : null;
+        if (!force && _accentSceneInitialized && string.Equals(_accentScenePath, key, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        _accentSceneInitialized = true;
+        _accentScenePath = key;
+
+        string? hex = null;
+        if (scene is { ResourceType: SceneResourceType.Web } && !string.IsNullOrWhiteSpace(scene.ResourcePath))
+        {
+            var project = WeWebProject.TryLoad(scene.ResourcePath);
+            if (project is not null)
+                hex = WeWebProject.ResolveSchemeColorHex(project.BuildEffectiveProperties(GetOverridesForProject(project)));
+        }
+
+        var previous = Interlocked.Exchange(ref _wallpaperAccentHex, hex);
+        if (!string.Equals(previous, hex, StringComparison.OrdinalIgnoreCase))
+            WallpaperAccentChanged?.Invoke(this, EventArgs.Empty);
+    }
     public AppleMusicOriginalResolver AppleMusicResolver => _appleMusic;
     public NetEaseComments NetEaseComments => _netEaseComments;
     public KeyWishes KeyWishes => _keyWishes;
 
     /// <summary>让壁纸后端把桌面当前画面存成一张图，首页拿去做场景预览。</summary>
+    /// <summary>将当前壁纸画面（图片直用，视频/网页等待首帧后截帧）同步到 Windows 桌面背景 / 锁屏图片。</summary>
+    private async Task SyncSystemWallpapersAsync(
+        string resourcePath,
+        SceneResourceType resourceType,
+        bool overrideDesktop,
+        bool overrideLockScreen)
+    {
+        try
+        {
+            string? imagePath = null;
+            if (resourceType == SceneResourceType.Image)
+            {
+                var ext = Path.GetExtension(resourcePath).ToLowerInvariant();
+                if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp")
+                    imagePath = resourcePath;
+            }
+
+            if (imagePath is null)
+            {
+                await Task.Delay(450);
+                var capturePath = Path.Combine(AppPaths.ThumbnailDirectory, "active-desktop-sync.png");
+                if (TryCaptureWallpaperFrame(resourcePath, capturePath) && File.Exists(capturePath))
+                    imagePath = capturePath;
+            }
+
+            if (string.IsNullOrWhiteSpace(imagePath)) return;
+
+            if (overrideDesktop)
+                WindowsWallpaperSync.ApplyDesktopWallpaper(imagePath);
+
+            if (overrideLockScreen)
+                await WindowsWallpaperSync.ApplyLockScreenAsync(imagePath);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("同步系统桌面/锁屏图片失败", exception);
+        }
+    }
+
     public bool TryCaptureWallpaperFrame(string resourcePath, string imagePath) =>
-        _wallpaper is MpvWallpaperProvider mpv && mpv.TryCaptureFrame(resourcePath, imagePath);
+        _wallpaper is WallpaperEngine engine && engine.TryCaptureFrame(resourcePath, imagePath);
     public bool IsMonitoring => _monitoring;
     public bool IsWallpaperManuallyPaused => _manualWallpaperPaused;
 
@@ -175,7 +560,7 @@ public sealed class RadioRuntime : IDisposable
     private bool EffectiveWallpaperShouldPlay(bool? playbackPlaying = null)
     {
         if (_manualWallpaperPaused) return false;
-        if (Settings.PauseOnFullscreen && _pausedByFullscreen) return false;
+        if ((Settings.WallpaperPauseMode != WallpaperPauseMode.Off || Settings.PauseOnBattery) && _pausedByFullscreen) return false;
 
         // 默认场景不跟音乐走，没人播放也得自己循环。
         if (IsDesktopScene(_state.CurrentScene)) return true;
@@ -501,17 +886,116 @@ public sealed class RadioRuntime : IDisposable
         return picked;
     }
 
+    private void CancelPendingAutoUnload()
+    {
+        var oldCts = Interlocked.Exchange(ref _autoUnloadCts, null);
+        oldCts?.Cancel();
+        oldCts?.Dispose();
+    }
+
+    private void ScheduleAutoUnload()
+    {
+        var nextCts = new CancellationTokenSource();
+        var oldCts = Interlocked.Exchange(ref _autoUnloadCts, nextCts);
+        oldCts?.Cancel();
+        oldCts?.Dispose();
+        var token = nextCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(3000, token);
+                await _gate.WaitAsync(token);
+                try
+                {
+                    if (!_pausedByFullscreen
+                        || Settings.WallpaperPauseAction != WallpaperPauseAction.StopAndFreeMemory
+                        || _unloadedByAutoPause
+                        || _state.CurrentScene is null)
+                    {
+                        return;
+                    }
+
+                    var oldSync = Interlocked.Exchange(ref _playbackSyncCts, null);
+                    oldSync?.Cancel();
+                    oldSync?.Dispose();
+
+                    await _wallpaper.CloseAsync(token);
+                    _unloadedByAutoPause = true;
+                    _syncedPlaying = null;
+                    RadioLog.Info("自动节能：壁纸已停止并释放内存");
+                }
+                finally
+                {
+                    _gate.Release();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn("自动节能卸载壁纸失败", exception);
+            }
+        });
+    }
+
+    private async Task RestoreFromAutoUnloadAsync()
+    {
+        CancelPendingAutoUnload();
+        await _gate.WaitAsync();
+        try
+        {
+            if (!_unloadedByAutoPause) return;
+            _unloadedByAutoPause = false;
+
+            if (_state.CurrentScene is { } scene && !string.IsNullOrWhiteSpace(scene.ResourcePath))
+            {
+                var (ok, error) = await SwitchWallpaperAsync(
+                    scene.Name,
+                    scene.ResourcePath,
+                    scene.ResourceType,
+                    loadOffset: !IsDesktopScene(scene));
+                if (!ok && error is not null)
+                    RadioLog.Warn($"自动节能恢复壁纸失败：{error}");
+                else
+                    SyncWallpaperPlayback(EffectiveWallpaperShouldPlay());
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     private void CheckFullscreenPause()
     {
-        var fullscreen = Settings.PauseOnFullscreen && FullscreenDetector.IsForegroundFullscreen();
-        if (fullscreen == _pausedByFullscreen) return;
+        var shouldPause = FullscreenDetector.ShouldAutoPause(Settings, out var reason);
+        if (shouldPause == _pausedByFullscreen) return;
 
-        _pausedByFullscreen = fullscreen;
-        RadioLog.Info(fullscreen
-            ? $"检测到全屏应用，自动暂停壁纸 [{FullscreenDetector.DescribeForeground()}]"
-            : $"全屏应用退出，恢复壁纸 [{FullscreenDetector.DescribeForeground()}]");
-        if (_state.CurrentScene is not null)
-            SyncWallpaperPlayback(EffectiveWallpaperShouldPlay());
+        _pausedByFullscreen = shouldPause;
+        if (shouldPause)
+        {
+            RadioLog.Info(Settings.WallpaperPauseAction == WallpaperPauseAction.StopAndFreeMemory
+                ? $"检测到自动节能条件（{reason}），先暂停壁纸并在 3 秒后释放内存"
+                : $"检测到自动暂停条件（{reason}），暂停壁纸");
+            if (_state.CurrentScene is not null)
+            {
+                SyncWallpaperPlayback(EffectiveWallpaperShouldPlay());
+                if (Settings.WallpaperPauseAction == WallpaperPauseAction.StopAndFreeMemory)
+                    ScheduleAutoUnload();
+            }
+        }
+        else
+        {
+            CancelPendingAutoUnload();
+            RadioLog.Info("自动节能条件已解除，恢复壁纸");
+            if (_unloadedByAutoPause)
+                _ = RestoreFromAutoUnloadAsync();
+            else if (_state.CurrentScene is not null)
+                SyncWallpaperPlayback(EffectiveWallpaperShouldPlay());
+        }
     }
 
     /// <summary>
@@ -520,12 +1004,15 @@ public sealed class RadioRuntime : IDisposable
     /// </summary>
     private void SyncWallpaperPlayback(bool playing)
     {
+        if (_unloadedByAutoPause) return;
         if (_syncedPlaying == playing) return;
         _syncedPlaying = playing;
 
-        _playbackSyncCts?.Cancel();
-        _playbackSyncCts = new CancellationTokenSource();
-        var token = _playbackSyncCts.Token;
+        var nextCts = new CancellationTokenSource();
+        var oldCts = Interlocked.Exchange(ref _playbackSyncCts, nextCts);
+        oldCts?.Cancel();
+        oldCts?.Dispose();
+        var token = nextCts.Token;
 
         _ = Task.Run(async () =>
         {
@@ -589,7 +1076,7 @@ public sealed class RadioRuntime : IDisposable
     private void AlignWallpaperNow(PlaybackSnapshot playback, double toleranceSeconds, string reason)
     {
         if (_state.CurrentScene is null || IsDesktopScene(_state.CurrentScene)) return;
-        if (_manualWallpaperPaused || (Settings.PauseOnFullscreen && _pausedByFullscreen)) return;
+        if (_manualWallpaperPaused || ((Settings.WallpaperPauseMode != WallpaperPauseMode.Off || Settings.PauseOnBattery) && _pausedByFullscreen)) return;
         if (!playback.IsPlaying || playback.DurationSeconds <= 0) return;
         var songDuration = WallpaperSongDuration(playback);
 
@@ -841,6 +1328,7 @@ public sealed class RadioRuntime : IDisposable
 
             var downgraded = current with { Playback = restored };
             Volatile.Write(ref _state, downgraded);
+            SyncWallpaperMedia(downgraded);
             StateChanged?.Invoke(this, downgraded);
             return;
         }
@@ -868,6 +1356,7 @@ public sealed class RadioRuntime : IDisposable
                 }
             };
             Volatile.Write(ref _state, upgraded);
+            SyncWallpaperMedia(upgraded);
             StateChanged?.Invoke(this, upgraded);
             return;
         }
@@ -916,6 +1405,7 @@ public sealed class RadioRuntime : IDisposable
             }
         };
         Volatile.Write(ref _state, nextState);
+        SyncWallpaperMedia(nextState);
         StateChanged?.Invoke(this, nextState);
     }
 
@@ -974,7 +1464,7 @@ public sealed class RadioRuntime : IDisposable
         if (scene is null) return "场景不存在";
 
         _manualWallpaperPaused = false;
-        var (success, error) = await SwitchWallpaperAsync($"{scene.WorkName} / {scene.Name}", scene.ResourcePath);
+        var (success, error) = await SwitchWallpaperAsync($"{scene.WorkName} / {scene.Name}", scene.ResourcePath, scene.ResourceType);
 
         if (!success)
         {
@@ -1012,9 +1502,7 @@ public sealed class RadioRuntime : IDisposable
     private Scene BuildDefaultScene()
     {
         var settings = Settings;
-        var title = string.IsNullOrWhiteSpace(settings.DefaultSceneTitle)
-            ? Path.GetFileNameWithoutExtension(settings.DefaultScenePath)
-            : settings.DefaultSceneTitle.Trim();
+        var title = WallpaperSource.ResolveDisplayTitle(settings.DefaultScenePath, settings.DefaultSceneTitle);
         if (string.IsNullOrWhiteSpace(title)) title = "默认场景";
 
         var type = Enum.TryParse<SceneResourceType>(settings.DefaultSceneType, true, out var parsed)
@@ -1027,14 +1515,13 @@ public sealed class RadioRuntime : IDisposable
     public static bool IsDesktopScene(Scene? scene) => scene?.Id == DesktopSceneId;
 
     /// <summary>
-    /// 把一个视频 / 图片设成默认场景。网页暂时没有渲染后端，明确拒绝而不是贴一块黑屏。
+    /// 把视频 / 图片 / 网页设成默认场景。网页走 WebView2，视频和图片走内置 libmpv。
     /// 返回 null 表示成功，否则是给界面看的错误。
     /// </summary>
     public async Task<string?> SetDefaultSceneAsync(string resourcePath, SceneResourceType type, string title)
     {
         if (string.IsNullOrWhiteSpace(resourcePath)) return "没有选择壁纸";
         if (!File.Exists(resourcePath)) return "壁纸文件不存在";
-        if (type == SceneResourceType.Web) return "网页桌面还没做，先用视频或图片";
 
         // 手动设默认场景和后台调度走同一把锁，避免刚贴上去就被下一拍切回歌曲场景。
         await _gate.WaitAsync();
@@ -1044,15 +1531,13 @@ public sealed class RadioRuntime : IDisposable
             var settings = Settings;
             settings.DefaultScenePath = resourcePath;
             settings.DefaultSceneType = type.ToString();
-            settings.DefaultSceneTitle = string.IsNullOrWhiteSpace(title)
-                ? Path.GetFileNameWithoutExtension(resourcePath)
-                : title.Trim();
+            settings.DefaultSceneTitle = WallpaperSource.ResolveDisplayTitle(resourcePath, title);
 
             _settings.Save(settings);
             SettingsChanged?.Invoke(this, settings);
 
             var scene = BuildDefaultScene();
-            var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", resourcePath, loadOffset: false);
+            var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", resourcePath, type, loadOffset: false);
             if (!success)
             {
                 Publish(_state with { WallpaperError = error, UpdatedAt = DateTimeOffset.Now });
@@ -1093,7 +1578,7 @@ public sealed class RadioRuntime : IDisposable
             if (_disposed || !HasDefaultScene) return;
 
             var scene = BuildDefaultScene();
-            var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", scene.ResourcePath, loadOffset: false);
+            var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", scene.ResourcePath, scene.ResourceType, loadOffset: false);
 
             Publish(_state with
             {
@@ -1163,7 +1648,7 @@ public sealed class RadioRuntime : IDisposable
         }
 
         var scene = BuildDefaultScene();
-        var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", scene.ResourcePath, loadOffset: false);
+        var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", scene.ResourcePath, scene.ResourceType, loadOffset: false);
         if (success) return (scene, null);
 
         // 默认场景都起不来时别把旧画面留在桌面上，直接收掉。
@@ -1177,6 +1662,8 @@ public sealed class RadioRuntime : IDisposable
         _manualOverride = false;
         _previewLastPos = -1;
         _syncedPlaying = null;
+        _unloadedByAutoPause = false;
+        CancelPendingAutoUnload();
         await _wallpaper.CloseAsync();
 
         Publish(_state with
@@ -1225,19 +1712,32 @@ public sealed class RadioRuntime : IDisposable
     /// 手动「应用到桌面」和自动调度两条路都走这里，区别只在于拿到结果之后各自怎么更新状态。
     /// </summary>
     private async Task<(bool Success, string? Error)> SwitchWallpaperAsync(string sceneTitle, string resourcePath,
-        bool loadOffset = true)
+        SceneResourceType resourceType, bool loadOffset = true)
     {
         var stopwatch = Stopwatch.StartNew();
 
         try
         {
-            await _wallpaper.SetSceneAsync(resourcePath);
+            if (_wallpaper is WallpaperEngine engine)
+            {
+                var project = resourceType == SceneResourceType.Web ? WeWebProject.TryLoad(resourcePath) : null;
+                engine.UpdateWebProperties(project is null
+                    ? null
+                    : project.BuildEffectiveProperties(GetOverridesForProject(project)));
+            }
+
+            await _wallpaper.SetSceneAsync(resourcePath, resourceType);
             _lastSwitchAt = DateTimeOffset.Now;
+
+            _unloadedByAutoPause = false;
+            CancelPendingAutoUnload();
+            if (_pausedByFullscreen && Settings.WallpaperPauseAction == WallpaperPauseAction.StopAndFreeMemory)
+                ScheduleAutoUnload();
 
             // 新场景是新开的 mpv，上一次同步过的播放状态不作数，逼它下一拍重新发一次。
             _syncedPlaying = null;
 
-            if (loadOffset)
+            if (loadOffset && resourceType != SceneResourceType.Web)
             {
                 LoadWallpaperOffset(resourcePath);
             }
@@ -1251,6 +1751,16 @@ public sealed class RadioRuntime : IDisposable
 
             // 资源用上了：记下摆上桌面的时刻，下载目录清理靠它判"三天没播放"。
             _store.TouchResourcePlayed(resourcePath);
+
+            var currentSettings = _settings.Current;
+            if (currentSettings.WallpaperOverrideDesktop || currentSettings.WallpaperOverrideLockScreen)
+            {
+                _ = SyncSystemWallpapersAsync(
+                    resourcePath,
+                    resourceType,
+                    currentSettings.WallpaperOverrideDesktop,
+                    currentSettings.WallpaperOverrideLockScreen);
+            }
             return (true, null);
         }
         catch (WallpaperException exception)
@@ -1293,6 +1803,8 @@ public sealed class RadioRuntime : IDisposable
     /// <summary>关掉当前壁纸场景，桌面恢复成系统壁纸。切歌后新歌没匹配到场景时收尾。</summary>
     private async Task CloseWallpaperAsync()
     {
+        _unloadedByAutoPause = false;
+        CancelPendingAutoUnload();
         try
         {
             await _wallpaper.CloseAsync();
@@ -1413,7 +1925,7 @@ public sealed class RadioRuntime : IDisposable
     public void UpdateSettings(RadioSettings settings)
     {
         var old = _settings.Current;
-        var backendChanged = settings.WallpaperMonitor != old.WallpaperMonitor;
+        var backendChanged = !settings.EffectiveWallpaperMonitors().SequenceEqual(old.EffectiveWallpaperMonitors());
 
         var qualityChanged =
             settings.EnableVsr != old.EnableVsr ||
@@ -1422,15 +1934,39 @@ public sealed class RadioRuntime : IDisposable
             settings.EnableFsr != old.EnableFsr ||
             settings.EnableAnime4K != old.EnableAnime4K ||
             settings.EnableNis != old.EnableNis ||
-            settings.EnableDeband != old.EnableDeband;
+            settings.EnableDeband != old.EnableDeband ||
+            settings.EnableIccColorManagement != old.EnableIccColorManagement;
         var audioChanged =
             settings.WallpaperAudioEnabled != old.WallpaperAudioEnabled ||
             Math.Abs(settings.WallpaperVolume - old.WallpaperVolume) > 0.01;
         var scaleModeChanged = settings.WallpaperScaleMode != old.WallpaperScaleMode;
         var videoLoadModeChanged = settings.WallpaperVideoLoadMode != old.WallpaperVideoLoadMode;
         var browserFilterChanged = settings.IgnoreBrowserSmtc != old.IgnoreBrowserSmtc;
+        var lightingChanged =
+            settings.LightingTakeoverEnabled != old.LightingTakeoverEnabled ||
+            settings.WallpaperLightingEnabled != old.WallpaperLightingEnabled ||
+            settings.BuiltinLightingMode != old.BuiltinLightingMode ||
+            settings.ShowEnabled != old.ShowEnabled ||
+            settings.WallpaperLightingIcue != old.WallpaperLightingIcue ||
+            settings.WallpaperLightingChroma != old.WallpaperLightingChroma ||
+            settings.WallpaperLightingAsus != old.WallpaperLightingAsus ||
+            settings.WallpaperLightingMaxsun != old.WallpaperLightingMaxsun ||
+            settings.WallpaperLightingColorful != old.WallpaperLightingColorful ||
+            settings.WallpaperLightingJginyue != old.WallpaperLightingJginyue ||
+            settings.WallpaperLightingKeyboard != old.WallpaperLightingKeyboard ||
+            settings.WallpaperLightingClevo != old.WallpaperLightingClevo ||
+            settings.WallpaperLightingWindows != old.WallpaperLightingWindows ||
+            settings.WallpaperLightingAutoOff != old.WallpaperLightingAutoOff;
 
         _settings.Save(settings);
+
+        if (lightingChanged)
+        {
+            ConfigureLighting(_lighting, settings);
+            _lighting.SetShowActive(settings.ShowEnabled);
+            if (_wallpaper is WallpaperEngine lightingEngine)
+                lightingEngine.SetWebLightingEnabled(HasAnyLighting(settings));
+        }
 
         if (browserFilterChanged)
         {
@@ -1447,32 +1983,34 @@ public sealed class RadioRuntime : IDisposable
             // 调度那边「已经在用这个场景」的短路才不会成立，下一拍会重新贴上去。
             _state = _state with { CurrentScene = null };
         }
-        else if (_wallpaper is MpvWallpaperProvider mpv)
+        else if (_wallpaper is WallpaperEngine engine)
         {
             if (audioChanged)
             {
-                mpv.UpdateAudio(settings.WallpaperAudioEnabled, settings.WallpaperVolume);
+                engine.UpdateAudio(settings.WallpaperAudioEnabled, settings.WallpaperVolume);
                 RadioLog.Info($"壁纸声音：{(settings.WallpaperAudioEnabled ? $"开，音量 {settings.WallpaperVolume:0}" : "关")}");
             }
 
             if (scaleModeChanged)
             {
-                mpv.UpdateScaleMode(settings.WallpaperScaleMode);
+                engine.UpdateScaleMode(settings.WallpaperScaleMode);
                 RadioLog.Info($"壁纸填充方式：{settings.WallpaperScaleMode}");
             }
 
             if (qualityChanged)
             {
-                mpv.UpdateQuality(MpvQualityOptions.FromSettings(settings));
+                WebViewEnvironment.ConfigureColorManagement(settings.EnableIccColorManagement);
+                engine.UpdateQuality(MpvQualityOptions.FromSettings(settings));
             }
+            DesktopWallpaperWindow.DisableTransitions = settings.WallpaperDisableWindowsTransition;
 
             if (videoLoadModeChanged)
             {
-                mpv.UpdateVideoLoadMode(settings.WallpaperVideoLoadMode);
+                engine.UpdateVideoLoadMode(settings.WallpaperVideoLoadMode);
                 RadioLog.Info($"视频壁纸加载方式：{settings.WallpaperVideoLoadMode}");
             }
 
-            if (qualityChanged || videoLoadModeChanged)
+            if ((qualityChanged || videoLoadModeChanged) && _state.CurrentScene is not { ResourceType: SceneResourceType.Web })
             {
                 if (_state.CurrentScene is { } activeScene)
                 {
@@ -1487,11 +2025,27 @@ public sealed class RadioRuntime : IDisposable
             }
         }
 
-        if (!settings.PauseOnFullscreen && _pausedByFullscreen)
+        if (settings.WallpaperPauseMode == WallpaperPauseMode.Off && !settings.PauseOnBattery && _pausedByFullscreen)
         {
             _pausedByFullscreen = false;
-            if (_state.CurrentScene is not null)
+            CancelPendingAutoUnload();
+            if (_unloadedByAutoPause)
+                _ = RestoreFromAutoUnloadAsync();
+            else if (_state.CurrentScene is not null)
                 SyncWallpaperPlayback(EffectiveWallpaperShouldPlay());
+        }
+        else if (_pausedByFullscreen)
+        {
+            if (settings.WallpaperPauseAction == WallpaperPauseAction.Pause)
+            {
+                CancelPendingAutoUnload();
+                if (_unloadedByAutoPause)
+                    _ = RestoreFromAutoUnloadAsync();
+            }
+            else if (!_unloadedByAutoPause && _state.CurrentScene is not null)
+            {
+                ScheduleAutoUnload();
+            }
         }
 
         Publish(_state with { UpdatedAt = DateTimeOffset.Now });
@@ -1694,7 +2248,7 @@ public sealed class RadioRuntime : IDisposable
             else if (decision.ShouldSwitch && decision.Target is not null && !_manualOverride)
             {
                 var (success, error) = await SwitchWallpaperAsync(
-                    $"{decision.Target.WorkName} / {decision.Target.Name}", decision.Target.ResourcePath);
+                    $"{decision.Target.WorkName} / {decision.Target.Name}", decision.Target.ResourcePath, decision.Target.ResourceType);
 
                 if (success) currentScene = decision.Target;
                 else wallpaperError = $"{decision.Target.Name}：{error}";
@@ -1903,7 +2457,7 @@ public sealed class RadioRuntime : IDisposable
                 else if (decision.ShouldSwitch && decision.Target is not null && !_manualOverride)
                 {
                     var (success, error) = await SwitchWallpaperAsync(
-                        $"{decision.Target.WorkName} / {decision.Target.Name}", decision.Target.ResourcePath);
+                        $"{decision.Target.WorkName} / {decision.Target.Name}", decision.Target.ResourcePath, decision.Target.ResourceType);
                     if (success) currentScene = decision.Target;
                     else wallpaperError = $"{decision.Target.Name}：{error}";
                 }
@@ -1936,11 +2490,28 @@ public sealed class RadioRuntime : IDisposable
         }
     }
 
+    private void SyncWallpaperMedia(RadioState state)
+    {
+        if (_wallpaper is WallpaperEngine engine) engine.UpdateMedia(BuildWallpaperMedia(state));
+    }
+
     private void Publish(RadioState state)
     {
         Volatile.Write(ref _state, state);
+        _lighting.SetShowActive(_settings.Current.ShowEnabled);
+        UpdateWallpaperAccentForScene(state.CurrentScene);
+        SyncWallpaperMedia(state);
         StateChanged?.Invoke(this, state);
     }
+
+    public string GetLightingStatusSummary() => _lighting.GetStatusSummary();
+
+    public string BuildLightingTroubleshootMarkdown() => _lighting.BuildTroubleshootingMarkdown();
+
+    public void TriggerLightingTestFlash() => _lighting.TriggerTestFlash();
+
+    public IReadOnlyList<int> GetWallpaperProcessIds() =>
+        _wallpaper is WallpaperEngine engine ? engine.GetExternalProcessIds() : [];
 
     public void Dispose()
     {
@@ -1954,10 +2525,16 @@ public sealed class RadioRuntime : IDisposable
         _qqDurations.Dispose();
 
         (_wallpaper as IDisposable)?.Dispose();
+        _lighting.Dispose();
 
         foreach (var supplement in _supplements) (supplement as IDisposable)?.Dispose();
 
         _lifetime.Dispose();
+        CancelPendingAutoUnload();
+        var oldSyncCts = Interlocked.Exchange(ref _playbackSyncCts, null);
+        oldSyncCts?.Cancel();
+        oldSyncCts?.Dispose();
+        _memoryReconcileGate.Dispose();
         _gate.Dispose();
     }
 }

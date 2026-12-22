@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -10,6 +11,8 @@ using CommunityToolkit.Mvvm.Input;
 using DimensionalRadio.App.Themes;
 using DimensionalRadio.App.Views;
 using DimensionalRadio.Core;
+using DimensionalRadio.Core.Diagnostics;
+using DimensionalRadio.Core.Lighting;
 using DimensionalRadio.Core.Plugins;
 using DimensionalRadio.Core.Storage;
 using DimensionalRadio.Core.Themes;
@@ -56,8 +59,18 @@ public sealed record WallpaperVideoLoadModeOption(WallpaperVideoLoadMode Value, 
     public override string ToString() => Label;
 }
 
-/// <summary>通知页多选显示器的单条勾选项。</summary>
-public partial class ToastMonitorOption(int index, string label, bool isSelected, Action? onChanged = null) : ObservableObject
+public sealed record WallpaperPauseModeOption(WallpaperPauseMode Value, string Label)
+{
+    public override string ToString() => Label;
+}
+
+public sealed record BuiltinLightingModeOption(BuiltinLightingMode Value, string Label)
+{
+    public override string ToString() => Label;
+}
+
+/// <summary>设置页多选显示器的单条勾选项（通知、壁纸共用）。</summary>
+public partial class MonitorOption(int index, string label, bool isSelected, Action? onChanged = null) : ObservableObject
 {
     public int Index { get; } = index;
     public string Label { get; } = label;
@@ -81,7 +94,7 @@ public sealed record SettingsSearchEntry(
     public bool HasSubtitle => !string.IsNullOrWhiteSpace(Subtitle);
 }
 
-/// <summary>一套配色或样式包卡片。Package 不为空表示这是装进来的样式包。</summary>
+/// <summary>一套配色、已安装样式包/主题包、在线未安装包，或末尾导入占位卡。</summary>
 public sealed partial class ColorSchemeOption : ObservableObject
 {
     public ColorSchemeOption(
@@ -92,7 +105,10 @@ public sealed partial class ColorSchemeOption : ObservableObject
         Brush accent,
         Brush text,
         ThemePackage? package = null,
-        ImageSource? backgroundPreview = null)
+        ImageSource? backgroundPreview = null,
+        ThemeCatalogEntry? onlineEntry = null,
+        bool updateAvailable = false,
+        bool installing = false)
     {
         Id = id;
         Label = label;
@@ -102,6 +118,9 @@ public sealed partial class ColorSchemeOption : ObservableObject
         Text = text;
         Package = package;
         BackgroundPreview = backgroundPreview;
+        OnlineEntry = onlineEntry;
+        _updateAvailable = updateAvailable;
+        _installing = installing;
     }
 
     public string Id { get; }
@@ -111,6 +130,7 @@ public sealed partial class ColorSchemeOption : ObservableObject
     public Brush Accent { get; }
     public Brush Text { get; }
     public ThemePackage? Package { get; }
+    public ThemeCatalogEntry? OnlineEntry { get; }
     public ImageSource? BackgroundPreview { get; }
 
     public bool IsImportTile { get; }
@@ -119,9 +139,49 @@ public sealed partial class ColorSchemeOption : ObservableObject
     public bool HasPreview => BackgroundPreview is not null;
     public bool HasBackground => Package?.BackgroundPath is not null;
     public bool HasCustomIcons => Package is { Icons.Count: > 0 };
-    public string Subtitle => Package is null ? string.Empty : $"{Package.Author} · v{Package.Version}";
+
+    public bool IsInstalled => IsNormalTile && (Package is not null || OnlineEntry is null);
+    public bool IsOnlineOnly => OnlineEntry is not null && Package is null;
+    public bool CanUninstall => Package is not null;
+    public bool ShowOnlineBadge => IsOnlineOnly;
+    public string OnlineBadgeText => OnlineEntry?.IsRichTheme == true ? "在线主题包" : "在线样式包";
+    public bool ShowPackageKindBadge => Package is not null && !UpdateAvailable;
+    public string PackageKindBadgeText => Package?.IsRichTheme == true ? "主题包" : "样式包";
+    public bool ShowCheckBadge => IsSelected && !UpdateAvailable && !IsOnlineOnly;
+
+    public string OnlineActionText => Installing ? "安装中…" : "安装";
+
+    public string Subtitle
+    {
+        get
+        {
+            if (Installing) return "正在安装…";
+            if (UpdateAvailable && OnlineEntry is not null)
+                return $"{(Package?.Author ?? OnlineEntry.Author)} · 有更新 v{OnlineEntry.Version}";
+            if (IsOnlineOnly && OnlineEntry is not null)
+                return $"{OnlineEntry.Author} · v{OnlineEntry.Version}";
+            return Package is null ? string.Empty : $"{Package.Author} · v{Package.Version}";
+        }
+    }
 
     [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] private bool _updateAvailable;
+    [ObservableProperty] private bool _installing;
+
+    partial void OnIsSelectedChanged(bool value) => OnPropertyChanged(nameof(ShowCheckBadge));
+
+    partial void OnUpdateAvailableChanged(bool value)
+    {
+        OnPropertyChanged(nameof(Subtitle));
+        OnPropertyChanged(nameof(ShowPackageKindBadge));
+        OnPropertyChanged(nameof(ShowCheckBadge));
+    }
+
+    partial void OnInstallingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(Subtitle));
+        OnPropertyChanged(nameof(OnlineActionText));
+    }
 
     /// <summary>外观页样式包网格末尾的「+ 导入本地样式包」占位卡。</summary>
     public static ColorSchemeOption CreateImportTile() => new(isImportTile: true);
@@ -198,19 +258,21 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     private bool _suppress;
 
     private readonly PluginHost _host;
+    private readonly DownloadCenter _downloads;
     private readonly Dictionary<string, string> _pluginValues = new(StringComparer.OrdinalIgnoreCase);
 
-    public SettingsViewModel(RadioRuntime runtime, PluginHost host)
+    public SettingsViewModel(RadioRuntime runtime, PluginHost host, DownloadCenter downloads)
     {
         _runtime = runtime;
         _host = host;
+        _downloads = downloads;
         _saveTimer.Tick += (_, _) =>
         {
             _saveTimer.Stop();
             Persist();
         };
 
-        // 扩展中心装了或卸了样式包，这里的下拉要立刻跟上。
+        // 样式包装卸后同步刷新已装配色卡片和在线样式包状态。
         _host.Changed += OnPluginHostChanged;
 
         // 插件自己写了设置（频谱上点锁定、右键开关背景框），把控件同步成实际状态。
@@ -223,6 +285,14 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     private void OnAppThemeChanged() =>
         Application.Current?.Dispatcher.BeginInvoke(NotifyCoverAccentStatusChanged);
 
+    public void Detach()
+    {
+        _saveTimer.Stop();
+        _host.Changed -= OnPluginHostChanged;
+        _host.SettingChanged -= OnExternalPluginSettingChanged;
+        App.ThemeChanged -= OnAppThemeChanged;
+    }
+
     public string DataFolder => AppPaths.Root;
     public string LogFolder => AppPaths.LogDirectory;
     public string DatabasePath => AppPaths.DatabasePath;
@@ -234,12 +304,30 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private bool _enableRtxHdr;
     [ObservableProperty] private bool _enableNis;
     [ObservableProperty] private bool _enableDeband;
+    [ObservableProperty] private bool _enableIccColorManagement;
 
     public bool SupportsNvidiaVsr => GpuCapabilities.Current.SupportsNvidiaVsr;
     public bool SupportsNvidiaRtxHdr => GpuCapabilities.Current.SupportsNvidiaRtxHdr;
     public bool SupportsIntelVsr => GpuCapabilities.Current.SupportsIntelVsr;
-    [ObservableProperty] private int _wallpaperMonitor;
-    [ObservableProperty] private WallpaperScaleModeOption _selectedWallpaperScaleMode = new(WallpaperScaleMode.Fill, "填充");
+    [ObservableProperty] private ObservableCollection<MonitorOption> _wallpaperMonitorOptions = [];
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWallpaperScaleFill))]
+    [NotifyPropertyChangedFor(nameof(IsWallpaperScaleFit))]
+    [NotifyPropertyChangedFor(nameof(IsWallpaperScaleStretch))]
+    [NotifyPropertyChangedFor(nameof(IsWallpaperScaleCenter))]
+    private WallpaperScaleModeOption _selectedWallpaperScaleMode = new(WallpaperScaleMode.Fill, "填充");
+
+    public bool IsWallpaperScaleFill => SelectedWallpaperScaleMode?.Value == WallpaperScaleMode.Fill;
+    public bool IsWallpaperScaleFit => SelectedWallpaperScaleMode?.Value == WallpaperScaleMode.Fit;
+    public bool IsWallpaperScaleStretch => SelectedWallpaperScaleMode?.Value == WallpaperScaleMode.Stretch;
+    public bool IsWallpaperScaleCenter => SelectedWallpaperScaleMode?.Value == WallpaperScaleMode.Center;
+
+    [RelayCommand]
+    private void SelectWallpaperScaleMode(WallpaperScaleMode value)
+    {
+        if (WallpaperScaleModes.FirstOrDefault(m => m.Value == value) is { } match)
+            SelectedWallpaperScaleMode = match;
+    }
 
     public IReadOnlyList<WallpaperScaleModeOption> WallpaperScaleModes { get; } =
     [
@@ -249,7 +337,52 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         new(WallpaperScaleMode.Center, "居中")
     ];
 
-    [ObservableProperty] private WallpaperVideoLoadModeOption _selectedWallpaperVideoLoadMode = new(WallpaperVideoLoadMode.MemoryCache, "按需缓存（最多 128 MiB）");
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWallpaperVideoLoadMemory))]
+    [NotifyPropertyChangedFor(nameof(IsWallpaperVideoLoadDisk))]
+    private WallpaperVideoLoadModeOption _selectedWallpaperVideoLoadMode = new(WallpaperVideoLoadMode.MemoryCache, "按需缓存（最多 128 MiB）");
+
+    public bool IsWallpaperVideoLoadMemory => SelectedWallpaperVideoLoadMode?.Value == WallpaperVideoLoadMode.MemoryCache;
+    public bool IsWallpaperVideoLoadDisk => SelectedWallpaperVideoLoadMode?.Value == WallpaperVideoLoadMode.Disk;
+
+    [RelayCommand]
+    private void SelectWallpaperVideoLoadMode(WallpaperVideoLoadMode value)
+    {
+        if (WallpaperVideoLoadModes.FirstOrDefault(m => m.Value == value) is { } match)
+            SelectedWallpaperVideoLoadMode = match;
+    }
+    [ObservableProperty] private bool _wallpaperDisableWindowsTransition;
+    [ObservableProperty] private bool _wallpaperOverrideDesktop;
+    [ObservableProperty] private bool _wallpaperOverrideLockScreen;
+
+    public sealed record CloseBehaviorOption(WindowCloseBehavior Value, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    public IReadOnlyList<CloseBehaviorOption> CloseBehaviorOptions { get; } =
+    [
+        new(WindowCloseBehavior.Ask, "每次询问"),
+        new(WindowCloseBehavior.MinimizeToTray, "收进托盘"),
+        new(WindowCloseBehavior.Exit, "直接退出")
+    ];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCloseBehaviorAsk))]
+    [NotifyPropertyChangedFor(nameof(IsCloseBehaviorMinimizeToTray))]
+    [NotifyPropertyChangedFor(nameof(IsCloseBehaviorExit))]
+    private CloseBehaviorOption _selectedCloseBehavior = new(WindowCloseBehavior.Ask, "每次询问");
+
+    public bool IsCloseBehaviorAsk => SelectedCloseBehavior?.Value == WindowCloseBehavior.Ask;
+    public bool IsCloseBehaviorMinimizeToTray => SelectedCloseBehavior?.Value == WindowCloseBehavior.MinimizeToTray;
+    public bool IsCloseBehaviorExit => SelectedCloseBehavior?.Value == WindowCloseBehavior.Exit;
+
+    [RelayCommand]
+    private void SelectCloseBehavior(WindowCloseBehavior value)
+    {
+        if (CloseBehaviorOptions.FirstOrDefault(m => m.Value == value) is { } match)
+            SelectedCloseBehavior = match;
+    }
 
     public IReadOnlyList<WallpaperVideoLoadModeOption> WallpaperVideoLoadModes { get; } =
     [
@@ -270,8 +403,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
     /// <summary>接在这台机器上的显示器，0 是主屏。插拔显示器后 Refresh 会重建。</summary>
     [ObservableProperty] private IReadOnlyList<MonitorBounds> _wallpaperMonitors = Monitors.All();
-
-    public bool HasMultipleMonitors => WallpaperMonitors.Count > 1;
 
     /// <summary>下载目录。空着就用数据目录下的 videos，界面上照实显示。</summary>
     [ObservableProperty] private string _downloadDirectory = string.Empty;
@@ -314,8 +445,92 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
     private bool _resetTaskbarOffsetPending;
 
-    /// <summary>检测到前台全屏应用或游戏时自动暂停壁纸。</summary>
-    [ObservableProperty] private bool _pauseOnFullscreen = true;
+    /// <summary>触发自动节能条件（全屏/最大化/失焦）。</summary>
+    public IReadOnlyList<WallpaperPauseModeOption> WallpaperPauseModes { get; } =
+    [
+        new(WallpaperPauseMode.Off, "关闭"),
+        new(WallpaperPauseMode.Fullscreen, "全屏应用时"),
+        new(WallpaperPauseMode.Maximized, "最大化或全屏时"),
+        new(WallpaperPauseMode.FocusLost, "其他应用获焦点时")
+    ];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAutoPauseRule))]
+    private WallpaperPauseModeOption? _selectedWallpaperPauseMode;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAutoPauseRule))]
+    private bool _pauseOnBattery;
+
+    public bool HasAutoPauseRule =>
+        PauseOnBattery || (SelectedWallpaperPauseMode?.Value ?? WallpaperPauseMode.Off) != WallpaperPauseMode.Off;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWallpaperPauseActionPause))]
+    [NotifyPropertyChangedFor(nameof(IsWallpaperPauseActionStop))]
+    private WallpaperPauseAction _wallpaperPauseAction = WallpaperPauseAction.Pause;
+
+    public bool IsWallpaperPauseActionPause => WallpaperPauseAction == WallpaperPauseAction.Pause;
+    public bool IsWallpaperPauseActionStop => WallpaperPauseAction == WallpaperPauseAction.StopAndFreeMemory;
+
+    [RelayCommand]
+    private void SelectWallpaperPauseAction(WallpaperPauseAction value) => WallpaperPauseAction = value;
+    [ObservableProperty] private string _lightingStatusText = "点击刷新查看当前设备状态";
+
+    /// <summary>总开关：允许次元电台接管 RGB 设备。</summary>
+    [ObservableProperty] private bool _lightingTakeoverEnabled = true;
+
+    /// <summary>允许壁纸把灯效帧交给已启用的 RGB 提供方。</summary>
+    [ObservableProperty] private bool _wallpaperLightingEnabled = true;
+
+    /// <summary>没有壁纸灯效帧或开着演出时，次元电台自己按封面主色和音量驱动灯效。</summary>
+    [ObservableProperty] private BuiltinLightingModeOption _selectedBuiltinLightingMode =
+        new(BuiltinLightingMode.AccentPulse, "封面律动");
+
+    public IReadOnlyList<BuiltinLightingModeOption> BuiltinLightingModes { get; } =
+    [
+        new(BuiltinLightingMode.Off, "关闭"),
+        new(BuiltinLightingMode.AccentPulse, "封面律动"),
+        new(BuiltinLightingMode.AccentFlow, "封面流光"),
+        new(BuiltinLightingMode.AccentSpectrum, "封面频谱"),
+        new(BuiltinLightingMode.RainbowFlow, "彩虹流光")
+    ];
+
+    public IReadOnlyList<string> ColorfulSupportedModels => ColorfulLightingBackend.SupportedModels;
+
+    public string ColorfulSupportSummary =>
+        $"仅支持 {ColorfulSupportedModels.Count} 款型号，悬停查看；需退出 iGame Center";
+
+    public IReadOnlyList<string> KeyboardSupportedModels => KeyboardLightingBackend.SupportedModels;
+
+    public string KeyboardSupportSummary =>
+        $"内置 {KeyboardSupportedModels.Count} 款型号，悬停查看";
+
+    /// <summary>RGB 提供方：Corsair iCUE。</summary>
+    [ObservableProperty] private bool _wallpaperLightingIcue = true;
+
+    /// <summary>RGB 提供方：Razer Chroma。</summary>
+    [ObservableProperty] private bool _wallpaperLightingChroma = true;
+
+    /// <summary>RGB 提供方：ASUS Aura。</summary>
+    [ObservableProperty] private bool _wallpaperLightingAsus = true;
+
+    /// <summary>RGB 提供方：Maxsun Sync。</summary>
+    [ObservableProperty] private bool _wallpaperLightingMaxsun = true;
+
+    /// <summary>RGB 提供方：七彩虹主板。</summary>
+    [ObservableProperty] private bool _wallpaperLightingColorful = true;
+
+    /// <summary>RGB 提供方：精粤主板。</summary>
+    [ObservableProperty] private bool _wallpaperLightingJginyue = true;
+
+    /// <summary>RGB 提供方：机械键盘。</summary>
+    [ObservableProperty] private bool _wallpaperLightingKeyboard = true;
+    [ObservableProperty] private bool _wallpaperLightingClevo = true;
+    [ObservableProperty] private bool _wallpaperLightingAutoOff = true;
+
+    /// <summary>RGB 提供方：Windows 动态光效（HID LampArray）。</summary>
+    [ObservableProperty] private bool _wallpaperLightingWindows = true;
 
     /// <summary>壁纸自带的声音要不要放出来。</summary>
     [ObservableProperty] private bool _wallpaperAudioEnabled;
@@ -360,8 +575,36 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private bool _trackToastEnabled = true;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TrackToastDurationLabel))]
+    [NotifyPropertyChangedFor(nameof(IsTrackToastDisplayOnChange))]
+    [NotifyPropertyChangedFor(nameof(IsTrackToastDisplayPersistent))]
     private ToastDisplayModeOption _selectedTrackToastDisplayMode = new(ToastDisplayMode.OnTrackChange, "仅在切歌时显示");
-    [ObservableProperty] private TrackToastClickActionOption _selectedTrackToastClickAction = new(TrackToastClickAction.OpenNowPlaying, "打开次元电台");
+
+    public bool IsTrackToastDisplayOnChange => SelectedTrackToastDisplayMode?.Value == ToastDisplayMode.OnTrackChange;
+    public bool IsTrackToastDisplayPersistent => SelectedTrackToastDisplayMode?.Value == ToastDisplayMode.PersistentLyrics;
+
+    [RelayCommand]
+    private void SelectTrackToastDisplayMode(ToastDisplayMode value)
+    {
+        if (TrackToastDisplayModes.FirstOrDefault(m => m.Value == value) is { } match)
+            SelectedTrackToastDisplayMode = match;
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTrackToastClickNowPlaying))]
+    [NotifyPropertyChangedFor(nameof(IsTrackToastClickPlayer))]
+    [NotifyPropertyChangedFor(nameof(IsTrackToastClickNothing))]
+    private TrackToastClickActionOption _selectedTrackToastClickAction = new(TrackToastClickAction.OpenNowPlaying, "打开次元电台");
+
+    public bool IsTrackToastClickNowPlaying => SelectedTrackToastClickAction?.Value == TrackToastClickAction.OpenNowPlaying;
+    public bool IsTrackToastClickPlayer => SelectedTrackToastClickAction?.Value == TrackToastClickAction.OpenPlayer;
+    public bool IsTrackToastClickNothing => SelectedTrackToastClickAction?.Value == TrackToastClickAction.DoNothing;
+
+    [RelayCommand]
+    private void SelectTrackToastClickAction(TrackToastClickAction value)
+    {
+        if (TrackToastClickActions.FirstOrDefault(m => m.Value == value) is { } match)
+            SelectedTrackToastClickAction = match;
+    }
     [ObservableProperty] private double _trackToastDurationSeconds = 4.0;
     [ObservableProperty] private TrackToastPosition _trackToastPosition = TrackToastPosition.TopCenter;
 
@@ -378,12 +621,43 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [NotifyPropertyChangedFor(nameof(ToastEditingPosition))]
     [NotifyPropertyChangedFor(nameof(ToastEditingTargetLabel))]
     [NotifyPropertyChangedFor(nameof(IsToastHijackedByDesktopLyrics))]
-    private ToastMonitorOption? _toastEditingMonitor;
+    private MonitorOption? _toastEditingMonitor;
 
-    [ObservableProperty] private TrackToastHoverModeOption _selectedTrackToastHoverMode = new(TrackToastHoverMode.ShowControls, "展开播控按钮");
-    [ObservableProperty] private TrackToastSeekStyleOption _selectedTrackToastSeekStyle = new(TrackToastSeekStyle.Bar, "普通进度条");
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTrackToastHoverControls))]
+    [NotifyPropertyChangedFor(nameof(IsTrackToastHoverFullPanel))]
+    [NotifyPropertyChangedFor(nameof(IsTrackToastHoverInfo))]
+    [NotifyPropertyChangedFor(nameof(IsTrackToastHoverPauseOnly))]
+    private TrackToastHoverModeOption _selectedTrackToastHoverMode = new(TrackToastHoverMode.ShowControls, "展开播控按钮");
+
+    public bool IsTrackToastHoverControls => SelectedTrackToastHoverMode?.Value == TrackToastHoverMode.ShowControls;
+    public bool IsTrackToastHoverFullPanel => SelectedTrackToastHoverMode?.Value == TrackToastHoverMode.ShowFullPanel;
+    public bool IsTrackToastHoverInfo => SelectedTrackToastHoverMode?.Value == TrackToastHoverMode.ShowInfo;
+    public bool IsTrackToastHoverPauseOnly => SelectedTrackToastHoverMode?.Value == TrackToastHoverMode.PauseOnly;
+
+    [RelayCommand]
+    private void SelectTrackToastHoverMode(TrackToastHoverMode value)
+    {
+        if (TrackToastHoverModes.FirstOrDefault(m => m.Value == value) is { } match)
+            SelectedTrackToastHoverMode = match;
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTrackToastSeekBar))]
+    [NotifyPropertyChangedFor(nameof(IsTrackToastSeekWave))]
+    private TrackToastSeekStyleOption _selectedTrackToastSeekStyle = new(TrackToastSeekStyle.Bar, "普通进度条");
+
+    public bool IsTrackToastSeekBar => SelectedTrackToastSeekStyle?.Value == TrackToastSeekStyle.Bar;
+    public bool IsTrackToastSeekWave => SelectedTrackToastSeekStyle?.Value == TrackToastSeekStyle.Wave;
+
+    [RelayCommand]
+    private void SelectTrackToastSeekStyle(TrackToastSeekStyle value)
+    {
+        if (TrackToastSeekStyles.FirstOrDefault(m => m.Value == value) is { } match)
+            SelectedTrackToastSeekStyle = match;
+    }
     [ObservableProperty] private bool _trackToastShowInFullscreen;
-    [ObservableProperty] private ObservableCollection<ToastMonitorOption> _toastMonitors = [];
+    [ObservableProperty] private ObservableCollection<MonitorOption> _toastMonitors = [];
     [ObservableProperty] private bool _ignoreBrowserSmtc = true;
     [ObservableProperty] private bool _telemetryEnabled = true;
 
@@ -495,7 +769,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
     /// <summary>在显示器列表里点一块屏 = 位置预览切到那块屏去编。</summary>
     [RelayCommand]
-    private void SelectToastEditingMonitor(ToastMonitorOption option)
+    private void SelectToastEditingMonitor(MonitorOption option)
     {
         foreach (var item in ToastMonitors) item.IsEditing = ReferenceEquals(item, option);
         ToastEditingMonitor = option;
@@ -563,7 +837,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _loadedPluginCountText = "0 个插件";
 
     /// <summary>
-    /// <summary>开发者选项：跳过插件来源校验。开启要过两道高危确认，
+    /// 开发者选项：跳过插件来源校验。开启要过两道高危确认，
     /// 改完立即重载插件；关掉不用确认，直接恢复严格校验。
     /// </summary>
     public bool AllowUnverifiedPlugins
@@ -580,7 +854,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
                     ?? Application.Current.MainWindow;
 
                 var warned = Views.ConfirmWindow.Show(owner, "不校验插件来源",
-                    "此为高危选择：开启后插件目录里的任何 DLL 都会被直接加载，不再校验来源和 MD5。\n请仅导入您信任的DLL，否则可能有安全风险。",
+                    "此为高危选择：开启后插件目录里的任何 DLL 都会被直接加载，不再校验来源和文件哈希。\n请仅导入您信任的DLL，否则可能有安全风险。",
                     "仍然开启");
                 if (!warned)
                 {
@@ -754,7 +1028,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
             }
             catch (Exception exception)
             {
-                RadioLog.Warn("桌面面板重摆失败", exception);
+                _host.ReportPluginException(panel, exception, "重置面板");
             }
         }
     }
@@ -841,20 +1115,190 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     }
 
     [RelayCommand]
-    private void SelectColorScheme(ColorSchemeOption? option)
+    private async Task SelectColorSchemeAsync(ColorSchemeOption? option)
     {
-        if (option is null || string.Equals(ColorScheme, option.Id, StringComparison.OrdinalIgnoreCase)) return;
+        if (option is null || option.IsImportTile) return;
+        if (option.IsOnlineOnly)
+        {
+            await InstallOrUpdateOnlineThemeAsync(option);
+            return;
+        }
+        if (string.Equals(ColorScheme, option.Id, StringComparison.OrdinalIgnoreCase)) return;
         ColorScheme = option.Id;
     }
 
-    public event EventHandler? OpenThemeStoreRequested;
+    [RelayCommand]
+    private async Task UpdateThemePackageAsync(ColorSchemeOption? option)
+    {
+        if (option is not { OnlineEntry: not null, UpdateAvailable: true }) return;
+        await InstallOrUpdateOnlineThemeAsync(option);
+    }
 
     [RelayCommand]
-    private void OpenThemeStore() => OpenThemeStoreRequested?.Invoke(this, EventArgs.Empty);
+    private void UninstallThemePackage(ColorSchemeOption? option)
+    {
+        if (option?.Package is not { } pkg) return;
+        if (!_busyThemeIds.Add(pkg.Id)) return;
+
+        try
+        {
+            var entry = option.OnlineEntry?.ToPluginEntry()
+                        ?? new PluginEntry(pkg.Id, pkg.Name, string.Empty, pkg.Author, pkg.Version, "theme", string.Empty);
+            var clean = _host.Uninstall(entry);
+            if (!clean)
+            {
+                ConfirmWindow.Alert(Application.Current.MainWindow, $"「{pkg.Name}」卸载",
+                    "卸载将在重启程序后生效。");
+            }
+            else
+            {
+                AppearanceNotice = $"已卸载「{pkg.Name}」";
+            }
+        }
+        finally
+        {
+            _busyThemeIds.Remove(pkg.Id);
+        }
+    }
+
+    private IReadOnlyList<ThemeCatalogEntry> _onlineThemes = [];
+    private readonly HashSet<string> _busyThemeIds = new(StringComparer.OrdinalIgnoreCase);
+    private PluginMirror? _loadedThemesMirror;
+
+    [ObservableProperty] private bool _isLoadingOnlineThemes;
+    [ObservableProperty] private string _onlineThemesStatus = string.Empty;
+
+    public bool HasOnlineThemesStatus => !string.IsNullOrWhiteSpace(OnlineThemesStatus);
+
+    partial void OnOnlineThemesStatusChanged(string value) =>
+        OnPropertyChanged(nameof(HasOnlineThemesStatus));
+
+    private void EnsureOnlineThemesLoaded()
+    {
+        var mirror = _runtime.Settings.PluginMirror;
+        if (_loadedThemesMirror == mirror && _onlineThemes.Count > 0) return;
+
+        _loadedThemesMirror = mirror;
+        _ = LoadOnlineThemesAsync(mirror);
+    }
+
+    [RelayCommand]
+    private async Task ReloadOnlineThemesAsync()
+    {
+        _loadedThemesMirror = _runtime.Settings.PluginMirror;
+        await LoadOnlineThemesAsync(_runtime.Settings.PluginMirror);
+    }
+
+    private async Task LoadOnlineThemesAsync(PluginMirror mirror)
+    {
+        if (IsLoadingOnlineThemes) return;
+
+        IsLoadingOnlineThemes = true;
+        OnlineThemesStatus = "正在同步在线样式包…";
+
+        try
+        {
+            _onlineThemes = await new ThemeCatalog(mirror).FetchAsync();
+            ReloadColorSchemes();
+
+            OnlineThemesStatus = _onlineThemes.Count > 0
+                ? $"在线 {_onlineThemes.Count} 个"
+                : string.Empty;
+        }
+        catch (ThemePackageException exception)
+        {
+            OnlineThemesStatus = $"在线同步失败（{exception.Message}）";
+            RadioLog.Warn($"读取在线样式包失败：{exception.Message}");
+        }
+        finally
+        {
+            IsLoadingOnlineThemes = false;
+        }
+    }
+
+    private async Task InstallOrUpdateOnlineThemeAsync(ColorSchemeOption option)
+    {
+        var themeEntry = option.OnlineEntry;
+        if (themeEntry is null || option.Installing || !_busyThemeIds.Add(themeEntry.Id)) return;
+
+        var entry = themeEntry.ToPluginEntry();
+        if (!entry.CanDownload)
+        {
+            _busyThemeIds.Remove(themeEntry.Id);
+            if (!string.IsNullOrWhiteSpace(entry.Homepage)) Shell.OpenUrl(entry.Homepage);
+            return;
+        }
+
+        if (option.IsOnlineOnly && entry.HasLegalNotice)
+        {
+            var sections = new List<string>();
+            if (!string.IsNullOrWhiteSpace(entry.TermsOfUse))
+                sections.Add($"## 使用协议\n\n{entry.TermsOfUse.Trim()}");
+            if (!string.IsNullOrWhiteSpace(entry.PrivacyPolicy))
+                sections.Add($"## 隐私政策\n\n{entry.PrivacyPolicy.Trim()}");
+
+            var content = $"# 安装「{entry.Name}」前请阅读以下条款\n\n" + string.Join("\n\n---\n\n", sections);
+            var agreed = TextContentWindow.ShowConsent(
+                Application.Current.MainWindow,
+                $"「{entry.Name}」使用协议与隐私政策",
+                content,
+                "同意并安装");
+            if (!agreed)
+            {
+                _busyThemeIds.Remove(themeEntry.Id);
+                return;
+            }
+        }
+
+        option.Installing = true;
+        var task = _downloads.Begin($"{(option.UpdateAvailable ? "更新" : "安装")}样式包「{entry.Name}」");
+        try
+        {
+            var progress = new Progress<double>(value =>
+            {
+                if (!task.IsFinished && !task.Token.IsCancellationRequested) task.Progress = value;
+            });
+            await _host.InstallAsync(entry, progress, task.Token);
+            _downloads.Finish(task, "完成");
+
+            ReloadColorSchemes();
+            ColorScheme = $"theme:{entry.Id}";
+            AppearanceNotice = option.UpdateAvailable
+                ? $"已更新并应用「{entry.Name}」"
+                : $"已安装并应用「{entry.Name}」";
+        }
+        catch (OperationCanceledException) when (task.Token.IsCancellationRequested)
+        {
+            _downloads.Finish(task, "已取消", cancelled: true);
+        }
+        catch (PluginInstallException exception)
+        {
+            RadioLog.Warn($"样式包安装失败：{entry.Name} — {exception.Message}");
+            _downloads.Finish(task, "失败", failed: true);
+            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{entry.Name}」没有装成", exception.Message);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _downloads.Finish(task, "失败", failed: true);
+            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{entry.Name}」没有装成",
+                "文件被占用，退出程序后再试。");
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn($"样式包安装失败：{entry.Name}", exception);
+            _downloads.Finish(task, "失败", failed: true);
+        }
+        finally
+        {
+            _busyThemeIds.Remove(themeEntry.Id);
+            option.Installing = false;
+            ReloadColorSchemes();
+        }
+    }
 
     [RelayCommand]
     private void OpenThemeGuide() =>
-        Shell.OpenUrl("https://github.com/Gorden-86/DimensionalRadio-Plugins/blob/main/themes/README.md");
+        Shell.OpenUrl("https://github.com/Gorden-86/DimensionalRadio-Themes/blob/main/README.md");
 
     [RelayCommand]
     private void ImportLocalThemePackage()
@@ -948,9 +1392,10 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _thresholdText = "70%";
     [ObservableProperty] private bool _canStartMonitoring;
 
-    // 设置页顶部分区导航：常规 / 壁纸 / 外观 / 通知 / 插件 / 快捷键 / 空间 / 关于
+    // 设置页顶部分区导航：常规 / 壁纸 / 灯光 / 外观 / 通知 / 插件 / 快捷键 / 空间 / 关于
     [ObservableProperty] private bool _showGeneralTab = true;
     [ObservableProperty] private bool _showWallpaperTab;
+    [ObservableProperty] private bool _showLightingTab;
     [ObservableProperty] private bool _showAppearanceTab;
     [ObservableProperty] private bool _showNotificationTab;
     [ObservableProperty] private bool _showPluginsTab;
@@ -976,6 +1421,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     {
         ShowGeneralTab = true;
         ShowWallpaperTab = false;
+        ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
         ShowPluginsTab = false;
@@ -989,6 +1435,21 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     {
         ShowGeneralTab = false;
         ShowWallpaperTab = true;
+        ShowLightingTab = false;
+        ShowAppearanceTab = false;
+        ShowNotificationTab = false;
+        ShowPluginsTab = false;
+        ShowHotkeysTab = false;
+        ShowStorageTab = false;
+        ShowAboutTab = false;
+    }
+
+    [RelayCommand]
+    private void SelectLighting()
+    {
+        ShowGeneralTab = false;
+        ShowWallpaperTab = false;
+        ShowLightingTab = true;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
         ShowPluginsTab = false;
@@ -1032,6 +1493,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         EnableRtxHdr = quality.EnableRtxHdr;
         EnableNis = quality.EnableNis;
         EnableDeband = quality.EnableDeband;
+        EnableIccColorManagement = quality.EnableIccColorManagement;
         _suppress = false;
         ScheduleSave();
     }
@@ -1041,12 +1503,14 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     {
         ShowGeneralTab = false;
         ShowWallpaperTab = false;
+        ShowLightingTab = false;
         ShowAppearanceTab = true;
         ShowNotificationTab = false;
         ShowPluginsTab = false;
         ShowHotkeysTab = false;
         ShowStorageTab = false;
         ShowAboutTab = false;
+        EnsureOnlineThemesLoaded();
     }
 
     [RelayCommand]
@@ -1054,6 +1518,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     {
         ShowGeneralTab = false;
         ShowWallpaperTab = false;
+        ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = true;
         ShowPluginsTab = false;
@@ -1067,6 +1532,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     {
         ShowGeneralTab = false;
         ShowWallpaperTab = false;
+        ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
         ShowPluginsTab = true;
@@ -1080,6 +1546,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     {
         ShowGeneralTab = false;
         ShowWallpaperTab = false;
+        ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
         ShowPluginsTab = false;
@@ -1093,6 +1560,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     {
         ShowGeneralTab = false;
         ShowWallpaperTab = false;
+        ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
         ShowPluginsTab = false;
@@ -1107,6 +1575,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     {
         ShowGeneralTab = false;
         ShowWallpaperTab = false;
+        ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
         ShowPluginsTab = false;
@@ -1299,9 +1768,17 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.EnableRtxHdr = EnableRtxHdr;
         settings.EnableNis = EnableNis;
         settings.EnableDeband = EnableDeband;
-        settings.WallpaperMonitor = WallpaperMonitor;
+        settings.EnableIccColorManagement = EnableIccColorManagement;
+        var wallpaperMonitors = WallpaperMonitorOptions.Where(m => m.IsSelected).Select(m => m.Index).Order().ToList();
+        if (wallpaperMonitors.Count == 0) wallpaperMonitors.Add(0);
+        settings.WallpaperMonitors = wallpaperMonitors;
+        settings.WallpaperMonitor = wallpaperMonitors[0];
         settings.WallpaperScaleMode = SelectedWallpaperScaleMode?.Value ?? WallpaperScaleMode.Fill;
         settings.WallpaperVideoLoadMode = SelectedWallpaperVideoLoadMode?.Value ?? WallpaperVideoLoadMode.MemoryCache;
+        settings.WallpaperDisableWindowsTransition = WallpaperDisableWindowsTransition;
+        settings.WallpaperOverrideDesktop = WallpaperOverrideDesktop;
+        settings.WallpaperOverrideLockScreen = WallpaperOverrideLockScreen;
+        settings.CloseBehavior = SelectedCloseBehavior?.Value ?? WindowCloseBehavior.Ask;
         settings.AutoSwitchEnabled = AutoSwitch;
         settings.ConfidenceThreshold = Math.Clamp(Threshold, 0.5, 1.0);
         settings.CooldownSeconds = Cooldown;
@@ -1334,7 +1811,24 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
             settings.TaskbarControllerOffsetX = 0;
             _resetTaskbarOffsetPending = false;
         }
-        settings.PauseOnFullscreen = PauseOnFullscreen;
+        var pauseMode = SelectedWallpaperPauseMode?.Value ?? WallpaperPauseMode.Fullscreen;
+        settings.WallpaperPauseMode = pauseMode;
+        settings.PauseOnFullscreen = pauseMode != WallpaperPauseMode.Off;
+        settings.PauseOnBattery = PauseOnBattery;
+        settings.WallpaperPauseAction = WallpaperPauseAction;
+        settings.LightingTakeoverEnabled = LightingTakeoverEnabled;
+        settings.WallpaperLightingEnabled = WallpaperLightingEnabled;
+        settings.BuiltinLightingMode = SelectedBuiltinLightingMode?.Value ?? BuiltinLightingMode.AccentPulse;
+        settings.WallpaperLightingIcue = WallpaperLightingIcue;
+        settings.WallpaperLightingChroma = WallpaperLightingChroma;
+        settings.WallpaperLightingAsus = WallpaperLightingAsus;
+        settings.WallpaperLightingMaxsun = WallpaperLightingMaxsun;
+        settings.WallpaperLightingColorful = WallpaperLightingColorful;
+        settings.WallpaperLightingJginyue = WallpaperLightingJginyue;
+        settings.WallpaperLightingKeyboard = WallpaperLightingKeyboard;
+        settings.WallpaperLightingClevo = WallpaperLightingClevo;
+        settings.WallpaperLightingAutoOff = WallpaperLightingAutoOff;
+        settings.WallpaperLightingWindows = WallpaperLightingWindows;
         settings.WallpaperAudioEnabled = WallpaperAudioEnabled;
         settings.WallpaperVolume = Math.Clamp(WallpaperVolume, 0, 100);
         settings.TrackToastEnabled = TrackToastEnabled;
@@ -1375,33 +1869,28 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         DownloadDirectory = dialog.FolderName;
     }
 
-    /// <summary>选一个视频或图片当桌面默认场景；网页没有渲染后端，这里不放进来。</summary>
+    /// <summary>选一个视频、图片或网页当桌面默认场景。</summary>
     [RelayCommand]
     private async Task BrowseDefaultSceneAsync()
     {
         var dialog = new OpenFileDialog
         {
             Title = "选择桌面默认场景",
-            Filter = "视频|*.mp4;*.webm;*.mkv;*.mov;*.avi;*.wmv|图片|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif|所有文件|*.*"
+            Filter = WallpaperSource.BuildDialogFilter()
         };
 
         if (dialog.ShowDialog() != true) return;
 
-        var type = Path.GetExtension(dialog.FileName).ToLowerInvariant() switch
-        {
-            ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif" => DimensionalRadio.Core.Models.SceneResourceType.Image,
-            _ => DimensionalRadio.Core.Models.SceneResourceType.Video
-        };
-
-        var title = Path.GetFileNameWithoutExtension(dialog.FileName);
-        var error = await _runtime.SetDefaultSceneAsync(dialog.FileName, type, title);
+        var (type, resolvedPath, projectTitle) = WallpaperSource.ResolveSelection(dialog.FileName);
+        var title = string.IsNullOrWhiteSpace(projectTitle) ? Path.GetFileNameWithoutExtension(resolvedPath) : projectTitle;
+        var error = await _runtime.SetDefaultSceneAsync(resolvedPath, type, title);
         if (error is not null)
         {
             DefaultSceneNotice = error;
             return;
         }
 
-        DefaultScenePath = dialog.FileName;
+        DefaultScenePath = resolvedPath;
         DefaultSceneTitle = title;
         DefaultSceneNotice = $"已设为「{title}」";
     }
@@ -1428,6 +1917,67 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [RelayCommand]
     private void OpenLogFolder() => OpenInExplorer(AppPaths.LogDirectory);
 
+    [ObservableProperty] private bool _exportingDiagnostics;
+    partial void OnExportingDiagnosticsChanged(bool value) => ExportDiagnosticsCommand.NotifyCanExecuteChanged();
+    private bool CanExportDiagnostics() => !ExportingDiagnostics;
+
+    /// <summary>一键把日志、最近崩溃转储、插件清单和当前状态打成 zip，方便用户直接发回来排查。</summary>
+    [RelayCommand(CanExecute = nameof(CanExportDiagnostics))]
+    private async Task ExportDiagnosticsAsync()
+    {
+        ExportingDiagnostics = true;
+        try
+        {
+            var path = await Task.Run(() => DiagnosticsExporter.Export(ResolveVersion(), BuildDiagnosticsSummary()));
+            RadioLog.Info($"已导出诊断包：{path}");
+            ShowCornerToast("诊断包已导出");
+            OpenInExplorer(Path.GetDirectoryName(path)!);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("导出诊断包失败", exception);
+            ShowCornerToast("诊断包导出失败");
+        }
+        finally
+        {
+            ExportingDiagnostics = false;
+        }
+    }
+
+    private List<string> BuildDiagnosticsSummary()
+    {
+        var lines = new List<string> { "== 显示器 ==" };
+        foreach (var monitor in Monitors.All())
+            lines.Add($"  {monitor.Index}: {monitor.Label}");
+
+        lines.Add("== 设置摘要 ==");
+        var settings = _runtime.Settings;
+        lines.Add($"  仓库线路：{settings.PluginMirror}");
+        lines.Add($"  壁纸显示器：{string.Join(",", settings.EffectiveWallpaperMonitors())}");
+        lines.Add($"  演出启用：{settings.ShowEnabled} / 显示器：{string.Join(",", settings.EffectiveShowMonitors())}");
+        lines.Add($"  统计开关：{settings.TelemetryEnabled} / 不校验插件来源：{settings.AllowUnverifiedPlugins}");
+
+        lines.Add("== 插件 ==");
+        lines.Add($"  安全模式：{_host.SafeMode}");
+        lines.Add($"  已加载（{_host.Loaded.Count}）：");
+        foreach (var plugin in _host.Loaded)
+        {
+            var flags = new List<string> { _host.IsPluginEnabled(plugin.Id) ? "启用" : "停用" };
+            if (_host.IsPluginAutoDisabled(plugin.Id)) flags.Add("重复崩溃自动停用");
+            lines.Add($"  {plugin.Id} | {plugin.Name} | v{plugin.Version} | {string.Join(" / ", flags)}");
+        }
+
+        lines.Add($"  核验失败（{_host.Rejected.Count}）：");
+        foreach (var rejected in _host.Rejected)
+            lines.Add($"  {rejected.FileName} | {rejected.Reason}");
+
+        lines.Add($"  安全策略停用（{_host.SecurityBlocked.Count}）：");
+        foreach (var blocked in _host.SecurityBlocked)
+            lines.Add($"  {blocked.Id} | v{blocked.Version} | {blocked.Reason}");
+
+        return lines;
+    }
+
     public void Refresh()
     {
         _suppress = true;
@@ -1441,15 +1991,25 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         EnableRtxHdr = settings.EnableRtxHdr;
         EnableNis = settings.EnableNis;
         EnableDeband = settings.EnableDeband;
+        EnableIccColorManagement = settings.EnableIccColorManagement;
 
-        // 显示器可能拔了或者插了新的，重建列表；存的编号对不上就退回主屏。
+        // 显示器可能拔了或者插了新的，重建列表；勾的屏不在了就去掉，一块不剩退回主屏。
         WallpaperMonitors = Monitors.All();
-        WallpaperMonitor = settings.WallpaperMonitor;
-        if (WallpaperMonitors.All(monitor => monitor.Index != WallpaperMonitor)) WallpaperMonitor = 0;
+        var configuredWallpaperMonitors = settings.EffectiveWallpaperMonitors().ToHashSet();
+        WallpaperMonitorOptions = new ObservableCollection<MonitorOption>(
+            WallpaperMonitors.Select(m => new MonitorOption(
+                m.Index, m.Label, configuredWallpaperMonitors.Contains(m.Index), OnWallpaperMonitorToggled)));
+        if (WallpaperMonitorOptions.Count > 0 && WallpaperMonitorOptions.All(m => !m.IsSelected))
+            WallpaperMonitorOptions[0].IsSelected = true;
         SelectedWallpaperScaleMode = WallpaperScaleModes.FirstOrDefault(m => m.Value == settings.WallpaperScaleMode)
             ?? WallpaperScaleModes[0];
         SelectedWallpaperVideoLoadMode = WallpaperVideoLoadModes.FirstOrDefault(m => m.Value == settings.WallpaperVideoLoadMode)
             ?? WallpaperVideoLoadModes[0];
+        WallpaperDisableWindowsTransition = settings.WallpaperDisableWindowsTransition;
+        WallpaperOverrideDesktop = settings.WallpaperOverrideDesktop;
+        WallpaperOverrideLockScreen = settings.WallpaperOverrideLockScreen;
+        SelectedCloseBehavior = CloseBehaviorOptions.FirstOrDefault(m => m.Value == settings.CloseBehavior)
+            ?? CloseBehaviorOptions[0];
 
         AutoSwitch = settings.AutoSwitchEnabled;
         Threshold = settings.ConfidenceThreshold;
@@ -1480,7 +2040,25 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         TaskbarControllerCoverClickAction = settings.TaskbarControllerCoverClickAction == TrackToastClickAction.OpenPlayer
             ? TrackToastClickAction.OpenPlayer
             : TrackToastClickAction.OpenNowPlaying;
-        PauseOnFullscreen = settings.PauseOnFullscreen;
+        SelectedWallpaperPauseMode = WallpaperPauseModes.FirstOrDefault(m => m.Value == settings.WallpaperPauseMode)
+            ?? WallpaperPauseModes[1];
+        PauseOnBattery = settings.PauseOnBattery;
+        WallpaperPauseAction = settings.WallpaperPauseAction;
+        RefreshLightingStatus();
+        LightingTakeoverEnabled = settings.LightingTakeoverEnabled;
+        WallpaperLightingEnabled = settings.WallpaperLightingEnabled;
+        SelectedBuiltinLightingMode = BuiltinLightingModes.FirstOrDefault(m => m.Value == settings.BuiltinLightingMode)
+            ?? BuiltinLightingModes[1];
+        WallpaperLightingIcue = settings.WallpaperLightingIcue;
+        WallpaperLightingChroma = settings.WallpaperLightingChroma;
+        WallpaperLightingAsus = settings.WallpaperLightingAsus;
+        WallpaperLightingMaxsun = settings.WallpaperLightingMaxsun;
+        WallpaperLightingColorful = settings.WallpaperLightingColorful;
+        WallpaperLightingJginyue = settings.WallpaperLightingJginyue;
+        WallpaperLightingKeyboard = settings.WallpaperLightingKeyboard;
+        WallpaperLightingClevo = settings.WallpaperLightingClevo;
+        WallpaperLightingAutoOff = settings.WallpaperLightingAutoOff;
+        WallpaperLightingWindows = settings.WallpaperLightingWindows;
         WallpaperAudioEnabled = settings.WallpaperAudioEnabled;
         WallpaperVolume = Math.Clamp(settings.WallpaperVolume, 0, 100);
         DefaultScenePath = settings.DefaultScenePath;
@@ -1505,8 +2083,8 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         var configuredMonitors = settings.TrackToastMonitors.Count > 0
             ? settings.TrackToastMonitors.ToHashSet()
             : [0];
-        ToastMonitors = new ObservableCollection<ToastMonitorOption>(
-            WallpaperMonitors.Select(m => new ToastMonitorOption(
+        ToastMonitors = new ObservableCollection<MonitorOption>(
+            WallpaperMonitors.Select(m => new MonitorOption(
                 m.Index, m.Label, configuredMonitors.Contains(m.Index), OnToastMonitorToggled)));
 
         // 列表是重建的，编辑目标按编号重新落到新对象上，别让位置预览指向已经扔掉的选项
@@ -1815,6 +2393,8 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
                     foreach (var item in section.Settings.Where(item => item.Setting.Key != "enabled"))
                         item.SetControlEnabled(on);
 
+            // 用户手动重新打开，就把自动停用标记和崩溃计数清掉。
+            if (on) _host.ClearAutoDisabled(pluginId);
             _host.NotifyPluginsStateChanged();
         }
 
@@ -1827,7 +2407,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
             }
             catch (Exception exception)
             {
-                RadioLog.Warn($"桌面面板 {panel.Name} 应用设置失败", exception);
+                _host.ReportPluginException(panel, exception, "应用设置");
             }
         }
     }
@@ -1848,7 +2428,14 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
             foreach (var group in PluginGroups.Where(group => group.Id == pluginId))
             {
                 if (group.EnabledGate is { } gate && gate.Setting.Key == key)
-                    gate.Flag = value is "1" or "true" or "True";
+                {
+                    var on = value is "1" or "true" or "True";
+                    gate.Flag = on;
+                    if (key == "enabled")
+                        foreach (var section in group.Sections)
+                            foreach (var item in section.Settings.Where(item => item.Setting.Key != "enabled"))
+                                item.SetControlEnabled(on);
+                }
 
                 foreach (var section in group.Sections)
                     foreach (var item in section.Settings.Where(item => item.Setting.Key == key))
@@ -1945,11 +2532,18 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     }
 
     partial void OnEnableDebandChanged(bool value) => ScheduleSave();
-    partial void OnWallpaperMonitorChanged(int value) => ScheduleSave();
+
+    partial void OnEnableIccColorManagementChanged(bool value)
+    {
+        WpfColorManagement.Enabled = value;
+        ScheduleSave();
+    }
     partial void OnSelectedWallpaperScaleModeChanged(WallpaperScaleModeOption value) => ScheduleSave();
     partial void OnSelectedWallpaperVideoLoadModeChanged(WallpaperVideoLoadModeOption value) => ScheduleSave();
-    partial void OnWallpaperMonitorsChanged(IReadOnlyList<MonitorBounds> value) =>
-        OnPropertyChanged(nameof(HasMultipleMonitors));
+    partial void OnWallpaperDisableWindowsTransitionChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperOverrideDesktopChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperOverrideLockScreenChanged(bool value) => ScheduleSave();
+    partial void OnSelectedCloseBehaviorChanged(CloseBehaviorOption value) => ScheduleSave();
     partial void OnDownloadDirectoryChanged(string value) => ScheduleSave();
     partial void OnCleanUnusedVideosChanged(bool value) => ScheduleSave();
 
@@ -2101,7 +2695,7 @@ partial void OnTrackToastPerMonitorPositionChanged(bool value)
     ScheduleSave();
 }
 
-partial void OnToastEditingMonitorChanged(ToastMonitorOption? value) => RaiseToastEditingChanged();
+partial void OnToastEditingMonitorChanged(MonitorOption? value) => RaiseToastEditingChanged();
 
 partial void OnDesktopLyricsChanged(bool value)
 {
@@ -2123,9 +2717,104 @@ private void OnToastMonitorToggled()
     }
     ScheduleSave();
 }
+
+    private void OnWallpaperMonitorToggled()
+    {
+        if (_suppress) return;
+        // 至少保留一块显示器被选中，若全部取消则自动勾选主屏。
+        if (WallpaperMonitorOptions.All(m => !m.IsSelected) && WallpaperMonitorOptions.Count > 0)
+        {
+            WallpaperMonitorOptions[0].IsSelected = true;
+            return;
+        }
+        ScheduleSave();
+    }
     partial void OnIgnoreBrowserSmtcChanged(bool value) => ScheduleSave();
     partial void OnTelemetryEnabledChanged(bool value) => ScheduleSave();
-    partial void OnPauseOnFullscreenChanged(bool value) => ScheduleSave();
+    partial void OnSelectedWallpaperPauseModeChanged(WallpaperPauseModeOption? value) => ScheduleSave();
+    partial void OnPauseOnBatteryChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperPauseActionChanged(WallpaperPauseAction value) => ScheduleSave();
+
+    [RelayCommand]
+    private void RefreshLightingStatus() =>
+        LightingStatusText = _runtime.GetLightingStatusSummary();
+
+    [RelayCommand]
+    private void TestLighting()
+    {
+        _runtime.TriggerLightingTestFlash();
+        RefreshLightingStatus();
+    }
+
+    [RelayCommand]
+    private void ExportBackup()
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "备份配置",
+            Filter = $"次元电台备份包 (*{ConfigBackupService.FileExtension})|*{ConfigBackupService.FileExtension}",
+            DefaultExt = ConfigBackupService.FileExtension,
+            FileName = $"dimensional-radio-backup-{DateTime.Now:yyyyMMdd}.drbackup"
+        };
+        if (dialog.ShowDialog() != true) return;
+
+        try
+        {
+            var version = typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+            ConfigBackupService.ExportBackup(dialog.FileName, _runtime.Settings, version);
+            MessageBox.Show("配置备份已导出（已自动剔除敏感凭证）。", "次元电台",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("导出配置备份失败", exception);
+            MessageBox.Show($"备份失败：{exception.Message}", "次元电台",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    [RelayCommand]
+    private void ImportBackup()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "恢复配置",
+            Filter = $"次元电台备份包 (*{ConfigBackupService.FileExtension})|*{ConfigBackupService.FileExtension}"
+        };
+        if (dialog.ShowDialog() != true) return;
+
+        var confirm = MessageBox.Show(
+            "恢复将覆盖当前设置、曲库与演出图片，完成后需重启应用。是否继续？",
+            "次元电台",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        try
+        {
+            var meta = ConfigBackupService.ImportBackup(dialog.FileName);
+            MessageBox.Show($"已恢复备份（{meta.CreatedAt:yyyy-MM-dd HH:mm}），请重启次元电台。", "次元电台",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("恢复配置备份失败", exception);
+            MessageBox.Show($"恢复失败：{exception.Message}", "次元电台",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+    partial void OnLightingTakeoverEnabledChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperLightingEnabledChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperLightingIcueChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperLightingChromaChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperLightingAsusChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperLightingMaxsunChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperLightingColorfulChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperLightingJginyueChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperLightingKeyboardChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperLightingClevoChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperLightingAutoOffChanged(bool value) => ScheduleSave();
+    partial void OnWallpaperLightingWindowsChanged(bool value) => ScheduleSave();
     partial void OnWallpaperAudioEnabledChanged(bool value) => ScheduleSave();
     partial void OnWallpaperVolumeChanged(double value) => ScheduleSave();
     partial void OnAutoSwitchChanged(bool value) => ScheduleSave();
@@ -2175,49 +2864,81 @@ private void OnToastMonitorToggled()
             option.IsSelected = string.Equals(option.Id, activeId, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>内置那几套 + 装进来的样式包。样式包的 id 加 theme: 前缀，避免和内置撞名。</summary>
+    /// <summary>内置配色 + 已装样式包/主题包 + 未安装的在线样式包/主题包（统一合并在外观页）。</summary>
     private void ReloadColorSchemes()
     {
         var store = new ThemePackageStore();
         var installed = store.LoadAll();
-        RadioLog.Info($"配色：内置 {BuiltInSchemes.Length} 套，样式包 {installed.Count} 个（目录 {store.Root}）");
+        var onlineById = _onlineThemes.ToDictionary(e => e.Id, StringComparer.OrdinalIgnoreCase);
+        var installedIds = installed.Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var allPackages = installed.Select(package => new ColorSchemeOption(
-            $"theme:{package.Id}",
-            package.Name,
-            BrushFrom(package, "BgBrush", "#101116"),
-            BrushFrom(package, "PanelBrush", "#191B23"),
-            BrushFrom(package, "AccentBrush", "#8B9CF6"),
-            BrushFrom(package, "TextBrush", "#F1F1F5"),
-            package,
-            LoadThemePreview(package.EffectivePreviewPath))).ToArray();
+        RadioLog.Info($"配色：内置 {BuiltInSchemes.Length} 套，已装样式包 {installed.Count} 个，在线 {_onlineThemes.Count} 个（目录 {store.Root}）");
 
-        // 纯配色样式包（不含背景图与自定义图标）自动归入「配色方案」区，带图/图标的归入「样式包」大卡区。
+        var allPackages = installed.Select(package =>
+        {
+            onlineById.TryGetValue(package.Id, out var online);
+            var updateAvailable = online is not null && _host.LocalState(online.ToPluginEntry()).UpdateAvailable;
+            return new ColorSchemeOption(
+                $"theme:{package.Id}",
+                package.Name,
+                BrushFrom(package, "BgBrush", "#101116"),
+                BrushFrom(package, "PanelBrush", "#191B23"),
+                BrushFrom(package, "AccentBrush", "#8B9CF6"),
+                BrushFrom(package, "TextBrush", "#F1F1F5"),
+                package,
+                LoadThemePreview(package.EffectivePreviewPath),
+                online,
+                updateAvailable,
+                _busyThemeIds.Contains(package.Id));
+        }).ToArray();
+
+        var onlineOnly = _onlineThemes
+            .Where(entry => !installedIds.Contains(entry.Id))
+            .Select(entry => new ColorSchemeOption(
+                $"theme:{entry.Id}",
+                entry.Name,
+                BrushFromDict(entry.Colors, "BgBrush", "#101116"),
+                BrushFromDict(entry.Colors, "PanelBrush", "#191B23"),
+                BrushFromDict(entry.Colors, "AccentBrush", "#8B9CF6"),
+                BrushFromDict(entry.Colors, "TextBrush", "#F1F1F5"),
+                package: null,
+                backgroundPreview: null,
+                onlineEntry: entry,
+                updateAvailable: false,
+                installing: _busyThemeIds.Contains(entry.Id)))
+            .ToArray();
+
+        // 纯配色样式包（不含背景图与自定义图标）已安装后归入上方「配色方案」区；
+        // 完整主题包与未安装的在线样式包统一合并进下方「样式包」网格，并打标签区分。
         BuiltInColorSchemes = [.. BuiltInSchemes, .. allPackages.Where(o => !o.Package!.IsRichTheme)];
-        ThemePackages = allPackages.Where(o => o.Package!.IsRichTheme).ToArray();
+        ThemePackages = [.. allPackages.Where(o => o.Package!.IsRichTheme), .. onlineOnly];
         ColorSchemes = [.. BuiltInSchemes, .. allPackages];
         SyncSelectedColorScheme(ColorScheme);
     }
 
-    private static ImageSource? LoadThemePreview(string? path)
+    private static Brush BrushFromDict(IReadOnlyDictionary<string, string>? colors, string key, string fallbackHex)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
-        try
+        if (colors is not null && colors.TryGetValue(key, out var value))
         {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.UriSource = new Uri(path, UriKind.Absolute);
-            bmp.DecodePixelWidth = 360;
-            bmp.EndInit();
-            bmp.Freeze();
-            return bmp;
+            try
+            {
+                if (ColorConverter.ConvertFromString(value) is Color color)
+                    return new SolidColorBrush(color);
+            }
+            catch
+            {
+                // 忽略异常色值，走默认兜底色。
+            }
         }
-        catch
-        {
-            return null;
-        }
+        return new SolidColorBrush((Color)ColorConverter.ConvertFromString(fallbackHex));
     }
+
+    private static ImageSource? LoadThemePreview(string? path) =>
+        App.LoadSafeThemeBitmap(
+            path,
+            maxDecodeSide: 360,
+            ThemePackageStore.MaxBackgroundDimension,
+            ThemePackageStore.MaxBackgroundBytes);
 
     /// <summary>样式包装卸之后刷新列表；当前选中那套要是被卸了，退回默认。</summary>
     private void OnPluginHostChanged() =>
@@ -2345,7 +3066,7 @@ private void OnToastMonitorToggled()
             return true;
         }
 
-        // 1. 内置常规 / 壁纸 / 外观 / 通知 / 快捷键 / 空间 / 关于全量索引
+        // 1. 内置常规 / 壁纸 / 灯光 / 外观 / 通知 / 快捷键 / 空间 / 关于全量索引
         var builtins = new SettingsSearchEntry[]
         {
             // 常规 · 系统
@@ -2374,7 +3095,7 @@ private void OnToastMonitorToggled()
             // 壁纸 · 壁纸播放
             new("匹配时自动切换壁纸", "壁纸 · 壁纸播放", "播放已识别作品的歌曲时自动切换对应动态壁纸", "自动 切换 壁纸 跟播 场景", SelectWallpaper),
             new("切换冷却", "壁纸 · 壁纸播放", "连续切歌时限制壁纸切换的最短间隔秒数", "冷却 间隔 秒数 切歌 防抖", SelectWallpaper),
-            new("壁纸显示器", "壁纸 · 壁纸播放", "选择动态壁纸播放所在的目标显示器", "显示器 屏幕 多屏 副屏 主屏 monitor", SelectWallpaper),
+            new("壁纸显示器", "壁纸 · 壁纸播放", "勾选动态壁纸要铺的显示器，可多选", "显示器 屏幕 多屏 副屏 主屏 monitor", SelectWallpaper),
             new("填充方式", "壁纸 · 壁纸播放", "调整视频壁纸的填充、适应、拉伸或居中显示方式", "填充 适应 拉伸 居中 裁剪 比例 scale", SelectWallpaper),
             new("视频加载方式", "壁纸 · 壁纸播放", "内存缓存随播放按需增长、最多占用 128 MiB，或直接读磁盘", "加载 方式 按需 内存 缓存 磁盘 预读 占用 video cache disk", SelectWallpaper),
             new("全屏应用时自动暂停壁纸", "壁纸 · 壁纸播放", "检测到前台全屏游戏或全屏视频时自动暂停壁纸", "全屏 暂停 游戏 省电 gpu", SelectWallpaper),
@@ -2390,6 +3111,12 @@ private void OnToastMonitorToggled()
             new("NIS 锐化", "壁纸 · 画质增强", "NVIDIA Image Scaling 画面锐化增强", "nis 锐化 清晰", SelectWallpaper),
             new("画面去色带", "壁纸 · 画质增强", "平滑暗部与渐变色块断层", "去色带 deband 断层 暗部 平滑", SelectWallpaper),
             new("画质对比", "壁纸 · 画质增强", "用本地视频实时拉杆对比原画与增强效果", "vsr fsr anime4k hdr 对比 拉杆 预览", () => { SelectWallpaper(); _ = OpenQualityCompareAsync(); }),
+
+            // 灯光
+            new("允许次元电台接管 RGB 设备", "灯光 · 接管权限", "次元电台接管 RGB 设备总开关", "灯光 rgb icue chroma asus aura 华硕 maxsun 铭瑄 colorful 七彩虹 jginyue 精粤 windows 动态光效 接管 权限", SelectLighting),
+            new("允许壁纸接管 RGB 设备", "灯光 · 接管权限", "允许网页壁纸向已启用的 RGB 提供方推送灯效", "灯效 壁纸 接管 rgb led", SelectLighting),
+            new("内置灯效", "灯光 · 接管权限", "次元电台自己的灯效：按封面主色和音量律动，演出时优先", "内置 灯效 封面 强调色 律动 流光 频谱 彩虹 音乐", SelectLighting),
+            new("RGB 提供方", "灯光 · RGB 提供方", "选择 Corsair iCUE、Razer Chroma、ASUS Aura、Maxsun Sync、七彩虹、精粤、机械键盘或 Windows 动态光效设备", "icue corsair chroma razer asus aura 华硕 maxsun 铭瑄 colorful 七彩虹 jginyue 精粤 keyboard 键盘 aula 狼蛛 迈从 黑爵 signalrgb windows 动态光效 hid lamp rgb", SelectLighting),
 
             // 外观
             new("强调色跟随音乐封面主色", "外观 · 动态配色", "程序强调色随当前播放歌曲封面主色自动变化", "封面 颜色 主题 强调色 动态 跟随", SelectAppearance),
@@ -2624,6 +3351,70 @@ private void OnToastMonitorToggled()
     [RelayCommand]
     private void OpenGitHub() => Shell.OpenUrl("https://github.com/Gorden-86/DimensionalRadio");
 
+    /// <summary>打开纯本地听歌足迹与分享卡片窗口。</summary>
+    [RelayCommand]
+    private void OpenListeningStats()
+    {
+        var window = new ListeningStatsWindow(_runtime.Library);
+        if (Application.Current.MainWindow is { } owner) window.Owner = owner;
+        else window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        window.ShowDialog();
+    }
+
+    /// <summary>灯光疑难解答：实时检测 Windows 动态光效开关、冲突软件与当前设备状态。</summary>
+    [RelayCommand]
+    private void OpenLightingTroubleshoot()
+    {
+        var window = new Views.TextContentWindow("灯光疑难解答", _runtime.BuildLightingTroubleshootMarkdown());
+        if (Application.Current.MainWindow is { } owner) window.Owner = owner;
+        window.ShowDialog();
+    }
+
+    /// <summary>灯没亮：带着版本、系统版本和已启用的提供方去 GitHub 开 Issue。</summary>
+    [RelayCommand]
+    private void ReportLightingIssue()
+    {
+        var providers = new List<string>();
+        if (WallpaperLightingIcue) providers.Add("iCUE");
+        if (WallpaperLightingChroma) providers.Add("Chroma");
+        if (WallpaperLightingAsus) providers.Add("ASUS Aura");
+        if (WallpaperLightingMaxsun) providers.Add("Maxsun Sync");
+        if (WallpaperLightingColorful) providers.Add("七彩虹");
+        if (WallpaperLightingJginyue) providers.Add("精粤");
+        if (WallpaperLightingKeyboard) providers.Add("机械键盘");
+        if (WallpaperLightingClevo) providers.Add("蓝天/同方键盘");
+        if (WallpaperLightingWindows) providers.Add("Windows 动态光效");
+        var enabled = providers.Count > 0 ? string.Join("、", providers) : "（无）";
+        var includeHid = ConfirmWindow.Show(
+            Application.Current.MainWindow,
+            "检测外设硬件信息",
+            "是否由次元电台自动检测当前连接的键盘与外设 HID 硬件信息（VID/PID、接口与报告长度）并附带到本次反馈中？",
+            confirmText: "检测并附带",
+            cancelText: "跳过",
+            primaryConfirm: true);
+
+        var hidSection = string.Empty;
+        if (includeHid)
+        {
+            var report = LightingService.BuildHidDiagnosticReport();
+            try { Clipboard.SetText(report); } catch { }
+
+            const int maxUrlReportLen = 1600;
+            if (report.Length > maxUrlReportLen)
+            {
+                report = report[..maxUrlReportLen] + "\n...（完整 HID 报告已复制到剪贴板，可直接粘贴）";
+            }
+            hidSection = $"\n\n### HID 硬件信息\n```\n{report}\n```";
+        }
+
+        var title = Uri.EscapeDataString("灯光问题：RGB 设备没亮");
+        var description = Uri.EscapeDataString(
+            $"已启用的 RGB 提供方：{enabled}\n接管总开关：{(LightingTakeoverEnabled ? "开" : "关")}，壁纸接管：{(WallpaperLightingEnabled ? "开" : "关")}，内置灯效：{SelectedBuiltinLightingMode?.Label ?? "关闭"}\n灯没亮的具体表现：\n{hidSection}");
+        var version = Uri.EscapeDataString(AppVersion);
+        var os = Uri.EscapeDataString(RuntimeInformation.OSDescription);
+        Shell.OpenUrl($"https://github.com/Gorden-86/DimensionalRadio/issues/new?template=bug_report.yml&title={title}&app-version={version}&os-version={os}&description={description}");
+    }
+
     /// <summary>赞助我们弹窗。</summary>
     [RelayCommand]
     private void OpenSponsor()
@@ -2673,44 +3464,53 @@ private void OnToastMonitorToggled()
         }
     }
 
+    private bool _isLoadingPrivacy;
+
     [RelayCommand]
-    private void OpenPrivacy()
+    private async Task OpenPrivacyAsync()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "PRIVACY.md");
-        if (!File.Exists(path))
+        if (_isLoadingPrivacy) return;
+        _isLoadingPrivacy = true;
+        ShowCornerToast("正在获取隐私政策…");
+
+        try
         {
-            ConfirmWindow.Alert(Application.Current.MainWindow, "打开失败", "没有找到 PRIVACY.md。");
-            return;
-        }
+            var remote = await AppUpdateChecker.FetchPrivacyMarkdownAsync(AppVersion, _runtime.Settings.PluginMirror);
+            var content = (!string.IsNullOrWhiteSpace(remote)
+                ? remote
+                : AppUpdateChecker.LoadBestLocalPrivacyMarkdown()).TrimEnd();
 
-        var content = File.ReadAllText(path).TrimEnd();
+            // 只拼接当前已加载且主动声明了隐私政策的插件；没装的插件绝不出现在主程序隐私政策里。
+            var pluginPolicies = _host.PluginLegalNotices
+                .Where(entry => !string.IsNullOrWhiteSpace(entry.PrivacyPolicy))
+                .ToArray();
 
-        // 只拼接当前已加载且主动声明了隐私政策的插件；没装的插件绝不出现在主程序隐私政策里。
-        var pluginPolicies = _host.PluginLegalNotices
-            .Where(entry => !string.IsNullOrWhiteSpace(entry.PrivacyPolicy))
-            .ToArray();
-
-        if (pluginPolicies.Length > 0)
-        {
-            var sb = new System.Text.StringBuilder(content);
-            sb.Append("\n\n---\n\n## 已安装插件的隐私政策\n");
-
-            foreach (var entry in pluginPolicies)
+            if (pluginPolicies.Length > 0)
             {
-                var meta = string.IsNullOrWhiteSpace(entry.Author)
-                    ? $"v{entry.Version}"
-                    : $"v{entry.Version} · {entry.Author}";
-                sb.Append($"\n### {entry.Name}（{meta}）\n\n");
-                sb.Append(entry.PrivacyPolicy);
-                sb.Append('\n');
+                var sb = new System.Text.StringBuilder(content);
+                sb.Append("\n\n---\n\n## 已安装插件的隐私政策\n");
+
+                foreach (var entry in pluginPolicies)
+                {
+                    var meta = string.IsNullOrWhiteSpace(entry.Author)
+                        ? $"v{entry.Version}"
+                        : $"v{entry.Version} · {entry.Author}";
+                    sb.Append($"\n### {entry.Name}（{meta}）\n\n");
+                    sb.Append(entry.PrivacyPolicy);
+                    sb.Append('\n');
+                }
+
+                content = sb.ToString();
             }
 
-            content = sb.ToString();
+            var window = new Views.TextContentWindow("隐私政策", content);
+            if (Application.Current.MainWindow is { } owner) window.Owner = owner;
+            window.ShowDialog();
         }
-
-        var window = new Views.TextContentWindow("隐私政策", content);
-        if (Application.Current.MainWindow is { } owner) window.Owner = owner;
-        window.ShowDialog();
+        finally
+        {
+            _isLoadingPrivacy = false;
+        }
     }
 
     /// <summary>读程序目录里的文本文件弹窗展示，读不到给出提示，不再扔给系统默认打开方式。</summary>

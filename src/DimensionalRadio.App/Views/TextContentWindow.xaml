@@ -34,7 +34,14 @@
         </Grid>
 
         <FlowDocumentScrollViewer x:Name="Viewer" Grid.Row="1" Margin="24,0,24,16"
-                                  VerticalScrollBarVisibility="Auto" />
+                                  VerticalScrollBarVisibility="Auto">
+            <FlowDocumentScrollViewer.ContextMenu>
+                <ContextMenu>
+                    <MenuItem Header="复制" Command="ApplicationCommands.Copy" />
+                    <MenuItem Header="全选" Command="ApplicationCommands.SelectAll" />
+                </ContextMenu>
+            </FlowDocumentScrollViewer.ContextMenu>
+        </FlowDocumentScrollViewer>
 
         <Border x:Name="ConsentBar" Grid.Row="2" Visibility="Collapsed"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0"

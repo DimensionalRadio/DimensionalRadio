@@ -364,6 +364,10 @@
                                                                         <Setter Property="Fill" Value="#EF4444" />
                                                                         <Setter Property="Opacity" Value="1" />
                                                                     </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsRejected}" Value="True">
+                                                                        <Setter Property="Fill" Value="#EF4444" />
+                                                                        <Setter Property="Opacity" Value="1" />
+                                                                    </DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </Ellipse.Style>
@@ -380,6 +384,10 @@
                                                                         <Setter Property="FontWeight" Value="SemiBold" />
                                                                     </DataTrigger>
                                                                     <DataTrigger Binding="{Binding IsMandatoryUpdate}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#F87171" />
+                                                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsRejected}" Value="True">
                                                                         <Setter Property="Foreground" Value="#F87171" />
                                                                         <Setter Property="FontWeight" Value="SemiBold" />
                                                                     </DataTrigger>
@@ -426,6 +434,12 @@
                                                                 <Setter Property="FontWeight" Value="SemiBold" />
                                                             </DataTrigger>
                                                             <DataTrigger Binding="{Binding IsMandatoryUpdate}" Value="True">
+                                                                <Setter Property="Background" Value="#EF4444" />
+                                                                <Setter Property="Foreground" Value="White" />
+                                                                <Setter Property="BorderBrush" Value="Transparent" />
+                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsRejected}" Value="True">
                                                                 <Setter Property="Background" Value="#EF4444" />
                                                                 <Setter Property="Foreground" Value="White" />
                                                                 <Setter Property="BorderBrush" Value="Transparent" />
@@ -577,13 +591,29 @@
                                             </Grid.ColumnDefinitions>
 
                                             <StackPanel>
-                                                <TextBlock Text="{Binding FileName}" FontSize="{StaticResource Fs12}" FontWeight="SemiBold" />
-                                                <TextBlock Text="{Binding Reason}" FontSize="{StaticResource Fs11}" TextWrapping="Wrap"
+                                                <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs12}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Message}" FontSize="{StaticResource Fs11}" TextWrapping="Wrap"
                                                            Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0" />
                                             </StackPanel>
 
+                                            <Button Grid.Column="1" Content="尝试重新安装" Style="{StaticResource GhostButton}"
+                                                    Padding="10,5" FontSize="{StaticResource Fs11_5}" VerticalAlignment="Center" Margin="12,0,0,0"
+                                                    Visibility="{Binding CanReinstall, Converter={StaticResource BoolToVisibility}}"
+                                                    IsEnabled="{Binding CanAct}"
+                                                    Command="{Binding DataContext.ReinstallRejectedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" />
                                             <TextBlock Grid.Column="1" Text="禁止载入" FontSize="{StaticResource Fs11}" VerticalAlignment="Center"
-                                                       Foreground="{DynamicResource DangerBrush}" Margin="12,0,0,0" />
+                                                       Foreground="{DynamicResource DangerBrush}" Margin="12,0,0,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding CanReinstall}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>

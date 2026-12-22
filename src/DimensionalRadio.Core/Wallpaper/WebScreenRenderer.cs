@@ -1,0 +1,986 @@
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DimensionalRadio.Core.Lighting;
+using Microsoft.Web.WebView2.Core;
+
+namespace DimensionalRadio.Core.Wallpaper;
+
+/// <summary>
+/// 单块显示器上的网页壁纸渲染器：WorkerW 桌面上挂一个 WebView2 控制器。
+/// 本地网页走虚拟域名托管，不暴露 file://；所有页面注入次元电台自己的 window.dradio 桥，
+/// WE 项目再额外注入兼容垫片。
+/// </summary>
+internal sealed class WebScreenRenderer : IDisposable
+{
+    private const string VirtualHost = "dradio.local";
+    private const string OriginPrefix = "https://dradio.local/";
+    private const int WmMouseMove = 0x0200;
+    private const int WmLeftButtonDown = 0x0201;
+    private const int WmLeftButtonUp = 0x0202;
+    private const int WmMouseLeave = 0x02A3;
+
+    private readonly int _monitorIndex;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    private DesktopWallpaperWindow? _window;
+    private CoreWebView2Controller? _controller; // 只在壁纸线程碰
+    private CoreWebView2? _core;                 // 同上
+    private MonitorBounds? _bounds;
+    private IntPtr _viewHwnd;                    // WebView2 真正收鼠标的子窗口，只在壁纸线程碰
+    private bool _leftButtonDown;                // 同上
+    private volatile bool _interactive;
+    private volatile string? _currentPath;
+    private volatile bool _playing = true;
+    private volatile bool _audioRequested;
+    private volatile bool _wantsStatus;
+    private volatile bool _wantsProperties;
+    private volatile bool _wantsThumbnail;
+    private volatile bool _wantsPlayback;
+    private volatile bool _wantsTimeline;
+    private volatile bool _wantsLyrics;
+    private volatile bool _lightingEnabled;
+    private volatile bool _audioEnabled;
+    private double _audioVolume = 70;
+    private bool _disposed;
+
+    public WebScreenRenderer(int monitorIndex)
+    {
+        _monitorIndex = monitorIndex;
+    }
+
+    public bool IsAvailable => WebViewEnvironment.IsRuntimeAvailable();
+
+    public bool ContainsPoint(int x, int y)
+    {
+        if (!_interactive) return false;
+        var bounds = _bounds;
+        return bounds is not null &&
+               x >= bounds.Left && x < bounds.Left + bounds.Width &&
+               y >= bounds.Top && y < bounds.Top + bounds.Height;
+    }
+
+    public void ForwardMouse(DesktopMouseAction action, int screenX, int screenY)
+    {
+        if (!_interactive) return;
+        var window = _window;
+        if (window is null) return;
+
+        window.Post(() => ForwardMouseOnThread(action, screenX, screenY));
+    }
+
+    public void ForwardMouseLeave()
+    {
+        var window = _window;
+        if (window is null) return;
+
+        window.Post(() => ForwardMouseOnThread(DesktopMouseAction.Leave, 0, 0));
+    }
+
+    public bool WantsAudio => _audioRequested;
+
+    public bool WantsMedia(string kind) => kind switch
+    {
+        "status" => _wantsStatus,
+        "properties" => _wantsProperties,
+        "thumbnail" => _wantsThumbnail,
+        "playback" => _wantsPlayback,
+        "timeline" => _wantsTimeline,
+        "lyrics" => _wantsLyrics,
+        _ => false
+    };
+
+    /// <summary>页面刚注册音频或媒体回调，把对应的通道名报给后端补发当前状态。</summary>
+    public event Action<string>? ListenerActivated;
+
+    /// <summary>页面通过 dradio.setProperty / setProperties 回写属性值。</summary>
+    public event Action<JsonObject>? PropertyUpdateRequested;
+
+    /// <summary>页面通过 wpPlugins.led 推上来的一帧灯效。</summary>
+    public event Action<WebLedFrame>? LedFrameRequested;
+
+    /// <summary>页面通过 window.cue 调上来的 iCUE 查询或写灯请求。</summary>
+    public event Action<WebCueRequest>? CueRequested;
+
+    /// <summary>页面通过 dradio.playback 发起的播控指令。</summary>
+    public event Action<WebPlaybackCommand>? PlaybackCommandRequested;
+
+    /// <summary>页面通过 dradio.pickFile 发起的系统文件选择请求。</summary>
+    public event Action<WebPickFileRequest>? PickFileRequested;
+
+    /// <summary>网页壁纸引擎运行异常（stage, errorType, message, webViewVersion）。</summary>
+    public event Action<string, string, string, string>? EngineErrorOccurred;
+
+    private string _webViewVersion = string.Empty;
+
+    public async Task SetSceneAsync(string resourcePath, JsonObject? effectiveProperties = null, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_disposed) throw new WallpaperException("壁纸后端已经释放了");
+            if (!IsAvailable) throw new WallpaperException("缺少 WebView2 Runtime，请安装 Microsoft Edge WebView2 后重试");
+            if (string.IsNullOrWhiteSpace(resourcePath)) throw new WallpaperException("这个场景还没有指定壁纸文件");
+
+            var fullPath = Path.GetFullPath(resourcePath);
+            if (!File.Exists(fullPath)) throw new WallpaperException($"壁纸文件不存在：{resourcePath}");
+
+            var project = WeWebProject.TryLoad(fullPath);
+            string rootDirectory;
+            string entryRelativePath;
+            if (project is not null)
+            {
+                rootDirectory = project.RootDirectory;
+                entryRelativePath = project.EntryRelativePath;
+            }
+            else if (WeWebProject.IsHtml(fullPath))
+            {
+                rootDirectory = Path.GetDirectoryName(fullPath) ?? throw new WallpaperException("网页文件路径无效");
+                entryRelativePath = Path.GetFileName(fullPath);
+            }
+            else
+            {
+                throw new WallpaperException("网页壁纸需要一个 HTML 文件或网页项目");
+            }
+
+            _interactive = false;
+            var window = EnsureWindow();
+            window.Show(false);
+            var playing = _playing;
+
+            await window.RunAsync(async () =>
+            {
+                CloseControllerOnThread();
+
+                var controller = await CreateControllerAsync(window.Handle);
+                var core = controller.CoreWebView2;
+
+                _controller = controller;
+                _core = core;
+                BrowserProcessId = unchecked((int)core.BrowserProcessId);
+                ResetListenerFlags();
+                try
+                {
+                    ConfigureCore(core);
+
+                    core.NewWindowRequested += OnNewWindowRequested;
+                    core.DownloadStarting += OnDownloadStarting;
+                    core.PermissionRequested += OnPermissionRequested;
+                    core.NavigationStarting += OnNavigationStarting;
+                    core.WebMessageReceived += OnWebMessageReceived;
+                    core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+                    core.WebResourceRequested += OnWebResourceRequested;
+                    core.ProcessFailed += OnProcessFailed;
+                    try { _webViewVersion = core.Environment.BrowserVersionString ?? string.Empty; } catch { }
+
+                    _singleFileEntry = project is null
+                        ? $"{OriginPrefix}{entryRelativePath.Replace('\\', '/')}"
+                        : null;
+                    Directory.CreateDirectory(AppPaths.WebAssetDirectory);
+                    core.SetVirtualHostNameToFolderMapping(VirtualHost, rootDirectory, CoreWebView2HostResourceAccessKind.DenyCors);
+                    core.SetVirtualHostNameToFolderMapping(WebAssetStore.AssetsHost, AppPaths.WebAssetDirectory, CoreWebView2HostResourceAccessKind.Allow);
+
+                    var initialProperties = project is not null
+                        ? effectiveProperties ?? project.DefaultProperties
+                        : new JsonObject();
+                    await core.AddScriptToExecuteOnDocumentCreatedAsync(DradioBridgeScript.Build(initialProperties, _lightingEnabled, project));
+                    if (project is not null)
+                        await core.AddScriptToExecuteOnDocumentCreatedAsync(WeShimScript.Build(project, effectiveProperties, !playing, _lightingEnabled));
+
+                    var navigation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    CoreWebView2WebErrorStatus navError = CoreWebView2WebErrorStatus.Unknown;
+                    void OnCompleted(object? _, CoreWebView2NavigationCompletedEventArgs args)
+                    {
+                        if (!args.IsSuccess) navError = args.WebErrorStatus;
+                        navigation.TrySetResult(args.IsSuccess);
+                    }
+                    core.NavigationCompleted += OnCompleted;
+
+                    try
+                    {
+                        core.Navigate(BuildEntryUrl(entryRelativePath));
+                        if (await Task.WhenAny(navigation.Task, Task.Delay(TimeSpan.FromSeconds(15))) != navigation.Task)
+                        {
+                            EngineErrorOccurred?.Invoke("navigation", "Timeout", "网页壁纸加载超时", _webViewVersion);
+                            throw new WallpaperException("网页壁纸加载超时");
+                        }
+                        if (!await navigation.Task)
+                        {
+                            EngineErrorOccurred?.Invoke("navigation", navError.ToString(), $"Navigation failed: {navError}", _webViewVersion);
+                            throw new WallpaperException("网页壁纸加载失败，检查入口文件和项目资源是否完整");
+                        }
+                    }
+                    finally
+                    {
+                        core.NavigationCompleted -= OnCompleted;
+                    }
+
+                    var monitor = Monitors.Of(_monitorIndex);
+                    try
+                    {
+                        controller.BoundsMode = CoreWebView2BoundsMode.UseRawPixels;
+                        controller.Bounds = new Rectangle(0, 0, monitor.Width, monitor.Height);
+                    }
+                    catch (Exception exception)
+                    {
+                        RadioLog.Warn("WebView2 控制器尺寸设置失败，使用默认随窗口大小", exception);
+                    }
+
+                    controller.IsVisible = true;
+                    window.Show(true);
+
+                    _bounds = monitor;
+                    _viewHwnd = FindRenderWidgetHwnd(window.Handle);
+                    _interactive = true;
+
+                    if (!playing)
+                    {
+                        core.PostWebMessageAsJson("{\"kind\":\"paused\",\"paused\":true}");
+                        _ = core.ExecuteScriptAsync(BuildPauseScript(true));
+                    }
+
+                    ApplyAudioOnThread();
+
+                    return true;
+                }
+                catch
+                {
+                    CloseControllerOnThread();
+                    window.Show(false);
+                    throw;
+                }
+            }, 25000);
+
+            _currentPath = fullPath;
+            RadioLog.Info(project is not null
+                ? $"WebView2：已切到 Wallpaper Engine 网页项目 {project.Title}（{rootDirectory}）"
+                : $"WebView2：已切到网页 {fullPath}");
+        }
+        catch (WallpaperException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            EngineErrorOccurred?.Invoke("init", exception.GetType().Name, exception.Message, _webViewVersion);
+            throw new WallpaperException($"网页壁纸启动失败：{exception.Message}");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>把属性变更消息送到页面；属性面板改完值实时生效，不重新加载网页。</summary>
+    public void PushWebProperties(string payloadJson) => PushWebMessage(payloadJson);
+
+    /// <summary>无条件发给页面的宿主消息；页面自己按消息内容分流。</summary>
+    public void PushWebMessage(string payloadJson)
+    {
+        if (_disposed) return;
+        var window = _window;
+        if (window is null) return;
+
+        window.Post(() =>
+        {
+            if (_disposed || _core is null) return;
+            try
+            {
+                _core.PostWebMessageAsJson(payloadJson);
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn("网页壁纸消息发送失败", exception);
+            }
+        });
+    }
+
+    /// <summary>灯效开关变化时通知已打开的页面，补发或停用 WE LED 插件的 onPluginLoaded。</summary>
+    public void SetLightingEnabled(bool enabled)
+    {
+        if (_disposed) return;
+        _lightingEnabled = enabled;
+        var window = _window;
+        if (window is null) return;
+
+        var flag = enabled ? "true" : "false";
+        window.Post(() =>
+        {
+            if (_disposed || _core is null) return;
+            try
+            {
+                _ = _core.ExecuteScriptAsync(
+                    $"window.__dradioSetLighting && window.__dradioSetLighting({flag}); window.__dradioWeSetPlugins && window.__dradioWeSetPlugins({flag});");
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn("网页壁纸灯效插件状态推送失败", exception);
+            }
+        });
+    }
+
+    public async Task SetPlayingAsync(bool playing, CancellationToken cancellationToken = default)
+    {
+        _playing = playing;
+        if (_disposed) return;
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_window is null || _disposed) return;
+            try
+            {
+                await _window.RunAsync(() =>
+                {
+                    if (_core is null) return Task.CompletedTask;
+                    _core.PostWebMessageAsJson(playing ? "{\"kind\":\"paused\",\"paused\":false}" : "{\"kind\":\"paused\",\"paused\":true}");
+                    return _core.ExecuteScriptAsync(BuildPauseScript(!playing));
+                }, 5000);
+            }
+            catch (Exception exception) when (exception is WallpaperException or InvalidOperationException)
+            {
+                RadioLog.Warn("网页壁纸暂停状态没切过来", exception);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task CloseAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            _interactive = false;
+            _window?.Show(false);
+            if (_window is not null)
+            {
+                try
+                {
+                    await _window.RunAsync(() =>
+                    {
+                        CloseControllerOnThread();
+                        return Task.CompletedTask;
+                    }, 4000);
+                }
+                catch (WallpaperException exception)
+                {
+                    RadioLog.Warn("关闭网页壁纸超时", exception);
+                }
+            }
+            _currentPath = null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>给页面推一条宿主消息；只发给注册过对应回调的页面。</summary>
+    public void PushMessage(string json, string channel)
+    {
+        var window = _window;
+        if (window is null || _disposed) return;
+
+        window.Post(() =>
+        {
+            if (_core is null) return;
+            var wanted = channel switch
+            {
+                "audio" => _audioRequested,
+                "status" => _wantsStatus,
+                "properties" => _wantsProperties,
+                "thumbnail" => _wantsThumbnail,
+                "playback" => _wantsPlayback,
+                "timeline" => _wantsTimeline,
+                "lyrics" => _wantsLyrics,
+                _ => false
+            };
+            if (!wanted) return;
+
+            try
+            {
+                _core.PostWebMessageAsJson(json);
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn("网页壁纸消息发送失败", exception);
+            }
+        });
+    }
+
+    public void UpdateAudio(bool enabled, double volume)
+    {
+        _audioEnabled = enabled;
+        _audioVolume = Math.Clamp(volume, 0, 100);
+        var window = _window;
+        if (window is null || _disposed) return;
+        window.Post(ApplyAudioOnThread);
+    }
+
+    private void ApplyAudioOnThread()
+    {
+        var core = _core;
+        if (core is null) return;
+        try
+        {
+            var muted = !_audioEnabled || _audioVolume <= 0;
+            core.IsMuted = muted;
+            var level = Math.Clamp(_audioVolume / 100.0, 0, 1)
+                .ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            _ = core.ExecuteScriptAsync(
+                $"(() => {{ window.__dradioAudioVolume = {level}; document.querySelectorAll('video,audio').forEach((el) => {{ el.volume = {level}; }}); }})();");
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("更新网页壁纸音量失败", exception);
+        }
+    }
+
+    /// <summary>直接给页面回传一条宿主响应消息（如文件选择结果），不依赖订阅通道。</summary>
+    public void PushRawMessage(string json)
+    {
+        var window = _window;
+        if (window is null || _disposed) return;
+
+        window.Post(() =>
+        {
+            if (_core is null) return;
+            try { _core.PostWebMessageAsJson(json); }
+            catch (Exception exception) { RadioLog.Warn("网页壁纸响应消息发送失败", exception); }
+        });
+    }
+
+    /// <summary>把当前网页画面截成 JPEG，首页拿去做场景预览；只有正显示这个页面时才截。</summary>
+    public bool TryCapture(string resourcePath, string imagePath)
+    {
+        if (_disposed) return false;
+        if (!_gate.Wait(0)) return false;
+
+        try
+        {
+            var window = _window;
+            if (window is null) return false;
+
+            string fullPath;
+            try { fullPath = Path.GetFullPath(resourcePath); }
+            catch { return false; }
+            if (!string.Equals(_currentPath, fullPath, StringComparison.OrdinalIgnoreCase)) return false;
+
+            return window.RunAsync(async () =>
+            {
+                if (_disposed || _core is null) return false;
+
+                var tempPath = imagePath + ".tmp";
+                try
+                {
+                    var directory = Path.GetDirectoryName(imagePath);
+                    if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+                    await using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                        await _core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, stream);
+
+                    File.Move(tempPath, imagePath, overwrite: true);
+                    return true;
+                }
+                catch (Exception exception)
+                {
+                    RadioLog.Warn("网页壁纸截图失败", exception);
+                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                    return false;
+                }
+            }, 6000).GetAwaiter().GetResult();
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("网页壁纸截图超时", exception);
+            return false;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private DesktopWallpaperWindow EnsureWindow()
+    {
+        if (_window is { IsAlive: true }) return _window;
+
+        _window?.Destroy();
+        var window = new DesktopWallpaperWindow();
+        if (!window.Create(_monitorIndex))
+        {
+            window.Destroy();
+            throw new WallpaperException("创建桌面壁纸窗口失败");
+        }
+
+        _window = window;
+        return window;
+    }
+
+    private void ForwardMouseOnThread(DesktopMouseAction action, int screenX, int screenY)
+    {
+        if (_disposed || _controller is null) return;
+
+        var target = _viewHwnd;
+        if (target == IntPtr.Zero || !IsWindow(target))
+        {
+            target = FindRenderWidgetHwnd(_window?.Handle ?? IntPtr.Zero);
+            _viewHwnd = target;
+            if (target == IntPtr.Zero) return;
+        }
+
+        if (action == DesktopMouseAction.Leave)
+        {
+            if (_leftButtonDown) return;
+            PostMessage(target, WmMouseLeave, IntPtr.Zero, IntPtr.Zero);
+            return;
+        }
+
+        var point = new NativePoint { X = screenX, Y = screenY };
+        if (!ScreenToClient(target, ref point)) return;
+        var lParam = (IntPtr)(((point.Y & 0xFFFF) << 16) | (point.X & 0xFFFF));
+
+        switch (action)
+        {
+            case DesktopMouseAction.Move:
+                PostMessage(target, WmMouseMove, _leftButtonDown ? (IntPtr)1 : IntPtr.Zero, lParam);
+                break;
+            case DesktopMouseAction.LeftDown:
+                _leftButtonDown = true;
+                PostMessage(target, WmLeftButtonDown, (IntPtr)1, lParam);
+                break;
+            case DesktopMouseAction.LeftUp:
+                if (!_leftButtonDown) return;
+                _leftButtonDown = false;
+                PostMessage(target, WmLeftButtonUp, IntPtr.Zero, lParam);
+                break;
+        }
+    }
+
+    private static IntPtr FindRenderWidgetHwnd(IntPtr parent)
+    {
+        if (parent == IntPtr.Zero) return IntPtr.Zero;
+
+        var found = IntPtr.Zero;
+        EnumChildWindows(parent, (hwnd, _) =>
+        {
+            var buffer = new char[64];
+            var length = GetClassName(hwnd, buffer, buffer.Length);
+            if (length == 0 || new string(buffer, 0, length) != "Chrome_RenderWidgetHostHWND") return true;
+            found = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetClassNameW")]
+    private static extern int GetClassName(IntPtr hwnd, char[] buffer, int maxCount);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(IntPtr hwnd, ref NativePoint point);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    private static async Task<CoreWebView2Controller> CreateControllerAsync(IntPtr hwnd)
+    {
+        var environment = await WebViewEnvironment.GetAsync();
+        return await environment.CreateCoreWebView2ControllerAsync(hwnd);
+    }
+
+    private static void ConfigureCore(CoreWebView2 core)
+    {
+        var settings = core.Settings;
+        settings.AreDefaultContextMenusEnabled = false;
+        settings.AreDevToolsEnabled = false;
+        settings.IsStatusBarEnabled = false;
+        settings.AreDefaultScriptDialogsEnabled = false;
+        settings.IsZoomControlEnabled = false;
+        settings.IsBuiltInErrorPageEnabled = false;
+        settings.IsScriptEnabled = true;
+        settings.AreBrowserAcceleratorKeysEnabled = false;
+        settings.IsGeneralAutofillEnabled = false;
+        settings.IsPasswordAutosaveEnabled = false;
+        settings.IsPinchZoomEnabled = false;
+        settings.IsSwipeNavigationEnabled = false;
+        // 自己的 dradio 桥和 WE 兼容垫片都靠 web message 跟宿主通信，普通网页也要开。
+        settings.IsWebMessageEnabled = true;
+    }
+
+    private static string BuildEntryUrl(string relativePath)
+    {
+        var segments = relativePath.Replace('\\', '/')
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(Uri.EscapeDataString);
+        return OriginPrefix + string.Join('/', segments);
+    }
+
+    private static string BuildPauseScript(bool paused)
+    {
+        var flag = paused ? "true" : "false";
+        return $$"""
+            (() => {
+                const paused = {{flag}};
+                const animated = window.__dradioPausedAnimations || (window.__dradioPausedAnimations = new WeakSet());
+                document.querySelectorAll('video,audio').forEach((element) => {
+                    if (paused) {
+                        if (!element.paused) {
+                            element.dataset.dradioWasPlaying = '1';
+                            element.pause();
+                        }
+                    } else if (element.dataset.dradioWasPlaying) {
+                        delete element.dataset.dradioWasPlaying;
+                        const played = element.play();
+                        if (played && typeof played.catch === 'function') played.catch(() => {});
+                    }
+                });
+                try {
+                    for (const animation of document.getAnimations()) {
+                        if (paused) {
+                            if (animation.playState === 'running') {
+                                animated.add(animation);
+                                animation.pause();
+                            }
+                        } else if (animated.has(animation)) {
+                            animated.delete(animation);
+                            animation.play();
+                        }
+                    }
+                } catch (_) {}
+            })();
+            """;
+    }
+
+    private static bool IsLocalSource(string? uri) =>
+        !string.IsNullOrEmpty(uri) &&
+        (uri.Equals("https://dradio.local", StringComparison.OrdinalIgnoreCase) ||
+         uri.StartsWith(OriginPrefix, StringComparison.OrdinalIgnoreCase) ||
+         uri.StartsWith(WebAssetStore.AssetsOriginPrefix, StringComparison.OrdinalIgnoreCase));
+
+    private string? _singleFileEntry;
+
+    private void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs args)
+    {
+        var uri = args.Request?.Uri;
+        if (string.IsNullOrEmpty(uri)) return;
+
+        // 允许同源本地文件以及 data:/blob: 内联资源，拦截外部网络外联。
+        var isInline = uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+                       uri.StartsWith("blob:", StringComparison.OrdinalIgnoreCase);
+        if (isInline) return;
+
+        if (!IsLocalSource(uri))
+        {
+            var env = _core?.Environment;
+            if (env is not null)
+                args.Response = env.CreateWebResourceResponse(null, 403, "Forbidden", string.Empty);
+            return;
+        }
+
+        // 单文件 HTML（非项目目录）只允许读取入口文件本身及用户授权的 web-assets 媒体目录。
+        if (_singleFileEntry is not null && !uri.StartsWith(WebAssetStore.AssetsOriginPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var queryIndex = uri.IndexOfAny(['?', '#']);
+            var baseUri = queryIndex >= 0 ? uri[..queryIndex] : uri;
+            if (!string.Equals(baseUri, _singleFileEntry, StringComparison.OrdinalIgnoreCase))
+            {
+                var env = _core?.Environment;
+                if (env is not null)
+                    args.Response = env.CreateWebResourceResponse(null, 403, "Forbidden", string.Empty);
+            }
+        }
+    }
+
+    private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
+    {
+        if (!IsLocalSource(args.Uri))
+        {
+            args.Cancel = true;
+            RadioLog.Warn($"网页壁纸试图跳转到外部地址，已拦截：{args.Uri}");
+        }
+    }
+
+    private static void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs args) => args.Handled = true;
+
+    private static void OnDownloadStarting(object? sender, CoreWebView2DownloadStartingEventArgs args) => args.Cancel = true;
+
+    private static void OnPermissionRequested(object? sender, CoreWebView2PermissionRequestedEventArgs args) =>
+        args.State = CoreWebView2PermissionState.Deny;
+
+    private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        if (!IsLocalSource(args.Source)) return;
+
+        try
+        {
+            using var document = JsonDocument.Parse(args.WebMessageAsJson);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return;
+            if (!root.TryGetProperty("type", out var typeElement)) return;
+
+            var messageType = typeElement.GetString();
+            if (messageType is "dradio.we.led" or "dradio.bridge.setLighting")
+            {
+                HandleLedMessage(root);
+                return;
+            }
+
+            if (messageType == "dradio.we.cue")
+            {
+                HandleCueMessage(root);
+                return;
+            }
+
+            if (messageType == "dradio.bridge.setProperties")
+            {
+                if (!root.TryGetProperty("values", out var valuesElement) || valuesElement.ValueKind != JsonValueKind.Object)
+                    return;
+
+                var values = new JsonObject();
+                foreach (var property in valuesElement.EnumerateObject())
+                {
+                    if (values.Count >= 64) break;
+                    var raw = property.Value.GetRawText();
+                    if (raw.Length > 4096) continue;
+                    values[property.Name] = JsonNode.Parse(raw);
+                }
+                if (values.Count > 0) PropertyUpdateRequested?.Invoke(values);
+                return;
+            }
+
+            if (messageType == "dradio.bridge.pageError")
+            {
+                var kind = root.TryGetProperty("kind", out var kindEl) ? (kindEl.GetString() ?? "error") : "error";
+                var msg = root.TryGetProperty("message", out var msgEl) ? (msgEl.GetString() ?? string.Empty) : string.Empty;
+                EngineErrorOccurred?.Invoke("js_error", kind, msg, _webViewVersion);
+                return;
+            }
+
+            if (messageType == "dradio.bridge.pickFile")
+            {
+                if (!root.TryGetProperty("requestId", out var reqIdEl) || !reqIdEl.TryGetInt32(out var requestId)) return;
+                var accept = root.TryGetProperty("accept", out var acceptEl) ? acceptEl.GetString() : "media";
+                accept = accept is "image" or "video" ? accept : "media";
+                PickFileRequested?.Invoke(new WebPickFileRequest(requestId, accept));
+                return;
+            }
+
+            if (messageType == "dradio.bridge.playback")
+            {
+                var action = root.TryGetProperty("action", out var actionEl) ? actionEl.GetString() : null;
+                if (action is "playPause" or "next" or "previous")
+                {
+                    PlaybackCommandRequested?.Invoke(new WebPlaybackCommand(action));
+                }
+                else if (action == "seek"
+                    && root.TryGetProperty("seconds", out var secEl)
+                    && secEl.TryGetDouble(out var seconds)
+                    && double.IsFinite(seconds)
+                    && seconds >= 0)
+                {
+                    PlaybackCommandRequested?.Invoke(new WebPlaybackCommand("seek", seconds));
+                }
+                return;
+            }
+
+            var isAudio = messageType is "dradio.we.audio" or "dradio.bridge.audio";
+            var isMedia = messageType is "dradio.we.media" or "dradio.bridge.media";
+            if (!isAudio && !isMedia) return;
+
+            var active = root.TryGetProperty("active", out var activeElement) && activeElement.ValueKind == JsonValueKind.True;
+            if (isAudio)
+            {
+                _audioRequested = active;
+                if (active) ListenerActivated?.Invoke("audio");
+            }
+            else
+            {
+                var kind = root.TryGetProperty("kind", out var kindElement) ? kindElement.GetString() : null;
+                switch (kind)
+                {
+                    case "status": _wantsStatus = active; break;
+                    case "properties": _wantsProperties = active; break;
+                    case "thumbnail": _wantsThumbnail = active; break;
+                    case "playback": _wantsPlayback = active; break;
+                    case "timeline": _wantsTimeline = active; break;
+                    case "lyrics": _wantsLyrics = active; break;
+                    default: return;
+                }
+
+                if (active) ListenerActivated?.Invoke(kind);
+            }
+        }
+        catch (JsonException)
+        {
+            // 页面伪造/损坏的消息直接忽略。
+        }
+    }
+
+    private void HandleLedMessage(JsonElement root)
+    {
+        if (!_lightingEnabled) return;
+        if (!root.TryGetProperty("op", out var opElement)) return;
+        var op = opElement.GetString();
+        if (op == "color")
+        {
+            var color = new LedColor(ReadByte(root, "r"), ReadByte(root, "g"), ReadByte(root, "b"));
+            LedFrameRequested?.Invoke(WebLedFrame.FromColor(color));
+            return;
+        }
+
+        if (op != "image") return;
+        if (!root.TryGetProperty("data", out var dataElement) || dataElement.ValueKind != JsonValueKind.String) return;
+        var base64 = dataElement.GetString();
+        if (string.IsNullOrEmpty(base64) || base64.Length > 400000) return;
+
+        var width = ReadInt(root, "width");
+        var height = ReadInt(root, "height");
+        if (width <= 0 || height <= 0 || width > 200 || height > 200) return;
+
+        try
+        {
+            var bytes = Convert.FromBase64String(base64);
+            if (bytes.Length != width * height * 3) return;
+            var frame = WebLedFrame.FromImage(bytes, width, height);
+            if (frame is not null) LedFrameRequested?.Invoke(frame);
+        }
+        catch (FormatException)
+        {
+            // 坏掉的图片数据直接忽略。
+        }
+    }
+
+    private void HandleCueMessage(JsonElement root)
+    {
+        if (!_lightingEnabled) return;
+        if (!root.TryGetProperty("requestId", out var idElement) || !idElement.TryGetInt32(out var requestId)) return;
+        if (!root.TryGetProperty("op", out var opElement)) return;
+        var op = opElement.GetString();
+        if (string.IsNullOrWhiteSpace(op)) return;
+
+        JsonObject? args = null;
+        if (root.TryGetProperty("args", out var argsElement) && argsElement.ValueKind == JsonValueKind.Object)
+        {
+            var raw = argsElement.GetRawText();
+            if (raw.Length > 600000) return;
+            try { args = JsonNode.Parse(raw) as JsonObject; } catch (JsonException) { }
+        }
+
+        CueRequested?.Invoke(new WebCueRequest(requestId, op, args ?? []));
+    }
+
+    private static int ReadInt(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var element)) return 0;
+        if (element.TryGetInt32(out var value)) return value;
+        if (element.TryGetDouble(out var number) && double.IsFinite(number))
+            return (int)Math.Clamp(Math.Round(number), int.MinValue, int.MaxValue);
+        return 0;
+    }
+
+    private static byte ReadByte(JsonElement root, string name) =>
+        (byte)Math.Clamp(ReadInt(root, name), 0, 255);
+
+    private void ResetListenerFlags()
+    {
+        _audioRequested = false;
+        _wantsStatus = false;
+        _wantsProperties = false;
+        _wantsThumbnail = false;
+        _wantsPlayback = false;
+        _wantsTimeline = false;
+        _wantsLyrics = false;
+    }
+
+    public int BrowserProcessId { get; private set; }
+
+    private void CloseControllerOnThread()
+    {
+        _interactive = false;
+        _viewHwnd = IntPtr.Zero;
+        _leftButtonDown = false;
+        BrowserProcessId = 0;
+
+        var controller = _controller;
+        var core = _core;
+        _controller = null;
+        _core = null;
+        _singleFileEntry = null;
+        ResetListenerFlags();
+        if (core is not null)
+        {
+            try
+            {
+                core.NewWindowRequested -= OnNewWindowRequested;
+                core.DownloadStarting -= OnDownloadStarting;
+                core.PermissionRequested -= OnPermissionRequested;
+                core.NavigationStarting -= OnNavigationStarting;
+                core.WebMessageReceived -= OnWebMessageReceived;
+                core.WebResourceRequested -= OnWebResourceRequested;
+                core.ProcessFailed -= OnProcessFailed;
+            }
+            catch
+            {
+                // 控制器可能已失效。
+            }
+        }
+        if (controller is null) return;
+
+        try
+        {
+            controller.Close();
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("关闭 WebView2 控制器时出错", exception);
+        }
+    }
+
+    private void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs args)
+    {
+        RadioLog.Warn($"WebView2 进程异常：{args.ProcessFailedKind} ({args.Reason})");
+        EngineErrorOccurred?.Invoke("process_failed", args.ProcessFailedKind.ToString(), args.Reason.ToString(), _webViewVersion);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        try
+        {
+            if (_window is not null)
+                _window.RunAsync(() =>
+                {
+                    CloseControllerOnThread();
+                    return Task.CompletedTask;
+                }, 2500).Wait(TimeSpan.FromSeconds(3));
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("释放网页壁纸控制器超时", exception);
+        }
+
+        _window?.Destroy();
+        _window = null;
+        _gate.Dispose();
+    }
+}

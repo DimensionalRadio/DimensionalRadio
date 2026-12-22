@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using DimensionalRadio.Core.Plugins;
+using DimensionalRadio.Core.Storage;
 
 namespace DimensionalRadio.Core;
 
@@ -216,6 +219,117 @@ public static class AppUpdateChecker
         return null;
     }
 
+    private static readonly Regex PrivacyVersionRegex = new(
+        @"最近更新[：:]\s*(\d{4}-\d{2}-\d{2})",
+        RegexOptions.Compiled);
+
+    /// <summary>远端隐私政策本地缓存路径（与随包 PRIVACY.md 取日期较新的一份）。</summary>
+    public static string PrivacyCachePath => Path.Combine(AppPaths.Root, "PRIVACY.cache.md");
+
+    /// <summary>从隐私政策正文提取「最近更新：YYYY-MM-DD」作为版本号；非法或超出明天（防伪造未来日期）时回退随包常量。</summary>
+    public static string ExtractPrivacyPolicyVersion(string? markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown))
+            return RadioSettings.CurrentPrivacyPolicyVersion;
+
+        var match = PrivacyVersionRegex.Match(markdown);
+        if (!match.Success)
+            return RadioSettings.CurrentPrivacyPolicyVersion;
+
+        var raw = match.Groups[1].Value;
+        if (!DateOnly.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+            return RadioSettings.CurrentPrivacyPolicyVersion;
+
+        var maxAllowed = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1));
+        return parsed <= maxAllowed ? raw : RadioSettings.CurrentPrivacyPolicyVersion;
+    }
+
+    /// <summary>比较随包 PRIVACY.md 与本地缓存 PRIVACY.cache.md，返回日期较新的一份正文。</summary>
+    public static string LoadBestLocalPrivacyMarkdown()
+    {
+        var bundledPath = Path.Combine(AppContext.BaseDirectory, "PRIVACY.md");
+        var bundled = File.Exists(bundledPath) ? File.ReadAllText(bundledPath) : null;
+        var cached = File.Exists(PrivacyCachePath) ? File.ReadAllText(PrivacyCachePath) : null;
+
+        if (!string.IsNullOrWhiteSpace(bundled) && !string.IsNullOrWhiteSpace(cached))
+        {
+            var bundledVer = ExtractPrivacyPolicyVersion(bundled);
+            var cachedVer = ExtractPrivacyPolicyVersion(cached);
+            return string.CompareOrdinal(cachedVer, bundledVer) > 0 ? cached : bundled;
+        }
+
+        if (!string.IsNullOrWhiteSpace(cached)) return cached;
+        if (!string.IsNullOrWhiteSpace(bundled)) return bundled;
+        return "# 隐私政策\n\n次元电台是一款本地运行的桌面程序，没有账号体系。";
+    }
+
+    /// <summary>按当前仓库线路拉取主仓最新 PRIVACY.md 并原子更新本地缓存；失败返回 null。</summary>
+    public static async Task<string?> FetchPrivacyMarkdownAsync(
+        string currentVersion,
+        PluginMirror mirror,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(6));
+
+            var rawUrl = PluginCatalog.BuildRawUrl(mirror, Repo, "main", "PRIVACY.md");
+            using var req = new HttpRequestMessage(HttpMethod.Get, rawUrl);
+            req.Headers.UserAgent.Add(new ProductInfoHeaderValue("DimensionalRadio", NormalizeVersionText(currentVersion)));
+            using var resp = await Http.SendAsync(req, timeoutCts.Token);
+            if (!resp.IsSuccessStatusCode) return null;
+
+            var md = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
+            if (string.IsNullOrWhiteSpace(md) || !md.Contains("# 隐私政策", StringComparison.Ordinal))
+                return null;
+
+            Directory.CreateDirectory(AppPaths.Root);
+            var tempPath = PrivacyCachePath + ".tmp";
+            File.WriteAllText(tempPath, md);
+            File.Move(tempPath, PrivacyCachePath, overwrite: true);
+            return md;
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("拉取远端 PRIVACY.md 失败，回退本地文件", exception);
+            return null;
+        }
+    }
+
+    private static async Task<string?> TryFetchOptionalTextAsync(
+        string rawUrl,
+        PluginMirror mirror,
+        CancellationToken cancellationToken)
+    {
+        var candidates = mirror switch
+        {
+            PluginMirror.GitHub => new[] { rawUrl },
+            _ => new[] { $"https://gh-proxy.com/{rawUrl}", rawUrl }
+        };
+
+        foreach (var url in candidates)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.UserAgent.ParseAdd("DimensionalRadio/1.0");
+                using var resp = await Http.SendAsync(req, cancellationToken);
+                if (!resp.IsSuccessStatusCode) continue;
+                return await resp.Content.ReadAsStringAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+            }
+        }
+        return null;
+    }
+
+
     /// <summary>
     /// 按「仓库线路」内置流式下载新版安装包到本地 updates 目录，实时汇报进度，
     /// 落盘前自动校验 SHA-256（优先使用 Release 原生 digest，缺失时自动拉取 SHA256SUMS.txt）。
@@ -344,6 +458,13 @@ public static class AppUpdateChecker
                 if (!resp.IsSuccessStatusCode) continue;
 
                 var text = await resp.Content.ReadAsStringAsync(cancellationToken);
+                // 若该 Release 附带了 SHA256SUMS.txt.sig，必须通过维护者公钥验签后才采信。
+                var sigText = await TryFetchOptionalTextAsync(checksumUrl + ".sig", mirror, cancellationToken);
+                if (!string.IsNullOrWhiteSpace(sigText) && !PluginManifestSignature.Verify(text, sigText))
+                {
+                    RadioLog.Warn("SHA256SUMS.txt 签名校验失败，忽略该来源");
+                    continue;
+                }
                 var parsed = ParseSha256FromChecksumFile(text, targetFileName);
                 if (parsed is not null) return parsed;
             }
@@ -358,6 +479,7 @@ public static class AppUpdateChecker
 
         return null;
     }
+
 
     public static string? ExtractSha256FromDigest(string? digest)
     {
@@ -386,6 +508,7 @@ public static class AppUpdateChecker
         }
         return null;
     }
+
 
     private static string? NormalizeSha256(string? raw)
     {
@@ -485,14 +608,16 @@ public static class AppUpdateChecker
     {
         // 强制更新策略不能走 jsDelivr / jsdMirror / Bili33 这类可能缓存数小时的镜像：
         // 用户明明该被拦下，却因为读到旧策略继续用旧版，正是这套机制最需要避免的漏网。
-        var json = await PluginCatalog.FetchUncachedRawAsync(
-            Repo,
-            "main",
-            "update-policy.json",
-            $"DimensionalRadio/{NormalizeVersionText(currentVersion)}",
-            cancellationToken);
-
+        var userAgent = $"DimensionalRadio/{NormalizeVersionText(currentVersion)}";
+        var json = await PluginCatalog.FetchUncachedRawAsync(Repo, "main", "update-policy.json", userAgent, cancellationToken);
         if (string.IsNullOrWhiteSpace(json)) return null;
+
+        var signature = await PluginCatalog.FetchUncachedRawAsync(Repo, "main", "update-policy.json.sig", userAgent, cancellationToken);
+        if (string.IsNullOrWhiteSpace(signature) || !PluginManifestSignature.Verify(json, signature))
+        {
+            RadioLog.Warn("update-policy.json 签名缺失或校验失败，本次忽略该策略");
+            return null;
+        }
 
         try
         {

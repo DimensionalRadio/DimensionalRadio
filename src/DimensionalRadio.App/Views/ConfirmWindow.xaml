@@ -23,6 +23,12 @@
                 <TextBlock x:Name="SecondaryInputLabel" Style="{StaticResource Caption}" Margin="0,0,0,6" />
                 <TextBox x:Name="SecondaryInputBox" Style="{StaticResource InputBox}" />
             </StackPanel>
+            <StackPanel x:Name="ThirdInputPanel" Margin="0,12,0,0" Visibility="Collapsed">
+                <TextBlock x:Name="ThirdInputLabel" Style="{StaticResource Caption}" Margin="0,0,0,6" />
+                <TextBox x:Name="ThirdInputBox" Style="{StaticResource InputBox}" />
+            </StackPanel>
+            <CheckBox x:Name="OptionalCheckBox" Margin="0,14,0,0" Visibility="Collapsed"
+                      Foreground="{DynamicResource TextBrush}" FontSize="{StaticResource Fs13}" />
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
                 <Button x:Name="CancelButton" Content="取消" Style="{StaticResource GhostButton}" Click="CancelClicked" />

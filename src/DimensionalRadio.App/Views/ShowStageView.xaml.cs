@@ -165,6 +165,7 @@ public partial class ShowStageView : UserControl
             _source.PropertyChanged -= OnSourcePropertyChanged;
             _source = null;
         }
+        CustomScene.Source = null;
     }
 
     private void Bind()
@@ -175,6 +176,9 @@ public partial class ShowStageView : UserControl
         _source = DataContext as INotifyPropertyChanged;
         if (_source is not null)
             _source.PropertyChanged += OnSourcePropertyChanged;
+
+        // 自定义版式渲染器也要接同一份数据源，否则桌面舞台拿不到封面、歌名和歌词，只画出空壳。
+        CustomScene.Source = _source;
 
         ScheduleMarquees();
         UpdateBackdrop();
@@ -232,6 +236,9 @@ public partial class ShowStageView : UserControl
             SyncStagePulse();
         }
 
+        if (e.PropertyName == "Scene" && CurrentLayout == StageLayout.Custom)
+            UpdatePresetLayout();
+
         if (e.PropertyName == "Title")
             AnimateTrackChange();
 
@@ -273,6 +280,19 @@ public partial class ShowStageView : UserControl
         StageSnapshot snapshot => snapshot.IsVinyl,
         _ => false
     };
+
+    private ShowScene? CurrentScene => _source switch
+    {
+        ShowViewModel viewModel => viewModel.Scene,
+        StageSnapshot snapshot => snapshot.Scene,
+        _ => null
+    };
+
+    private void UpdateCustomScene()
+    {
+        CustomScene.Scene = CurrentScene;
+        CustomScene.UseSampleText = false;
+    }
 
     private string CurrentTitle => _source switch
     {
@@ -377,8 +397,18 @@ public partial class ShowStageView : UserControl
         PopContent.Visibility = !vinyl && layout == StageLayout.Pop ? Visibility.Visible : Visibility.Collapsed;
         VinylContent.Visibility = vinyl ? Visibility.Visible : Visibility.Collapsed;
 
-        // 天气层五个版式都开着：雪、雨、烟花、曲目彩蛋该出就出，叠加在套装特效上
-        ShowEffectsLayer.Visibility = Visibility.Visible;
+        var custom = !vinyl && layout == StageLayout.Custom && CurrentScene is not null;
+        CustomContent.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+        if (custom) UpdateCustomScene();
+        else CustomScene.Scene = null;
+
+        // 天气和曲目彩蛋是内置套装自带的，自定义版式不掺这些东西，免得和用户摆的元素打架。
+        var fxVisibility = custom ? Visibility.Collapsed : Visibility.Visible;
+        ShowEffectsLayer.Visibility = fxVisibility;
+        SongEmblemFxLayer.Visibility = fxVisibility;
+        ClockFxLayer.Visibility = fxVisibility;
+        TreasureFxLayer.Visibility = fxVisibility;
+        RewriteFxLayer.Visibility = fxVisibility;
 
         // 唱片嵌歌词和频谱，警戒线只嵌频谱，别的版式把插件面板收掉
         var wantsPanels = vinyl || layout == StageLayout.Crime;

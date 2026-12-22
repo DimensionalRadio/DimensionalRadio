@@ -396,20 +396,21 @@
                                 <TextBlock Text="壁纸与歌词" Style="{StaticResource SectionTitle}" />
                                 <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
                                     <Button Style="{StaticResource PrimaryButton}" Padding="16,9" Margin="0,0,10,10"
-                                            Command="{Binding AssignLocalWallpaperCommand}">
+                                            Command="{Binding AssignWallpaperCommand}">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE8B9;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
                                                        VerticalAlignment="Center" Margin="0,0,7,0" />
-                                            <TextBlock Text="本地壁纸" VerticalAlignment="Center" />
+                                            <TextBlock Text="设置壁纸" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
                                     <Button Style="{StaticResource GhostButton}" Padding="16,9" Margin="0,0,10,10"
-                                            Command="{Binding AssignBiliWallpaperCommand}">
+                                            Command="{Binding OpenCurrentWallpaperPropertiesCommand}"
+                                            Visibility="{Binding HasCurrentWallpaperProperties, Converter={StaticResource BoolToVisibility}}">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
+                                            <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}"
                                                        VerticalAlignment="Center" Margin="0,0,7,0"
                                                        Foreground="{DynamicResource AccentBrush}" />
-                                            <TextBlock Text="从视频源选片" VerticalAlignment="Center" />
+                                            <TextBlock Text="壁纸设置" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
                                     <Button Style="{StaticResource GhostButton}" Padding="16,9" Margin="0,0,10,10"

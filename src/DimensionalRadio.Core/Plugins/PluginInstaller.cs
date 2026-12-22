@@ -9,8 +9,8 @@ public sealed class PluginInstallException(string message) : Exception(message);
 /// <summary>
 /// 插件包下载。
 ///
-/// 清单里必须带 MD5，没有就不下 —— 宁可装不上，也不能装一个没核对过的包。
-/// 下载完先算 MD5 再落盘，对不上直接丢弃，不覆盖任何已有文件。
+/// 清单里必须带 SHA-256，没有就不下 —— 宁可装不上，也不能装一个没核对过的包。
+/// 下载完先算 SHA-256 再落盘，对不上直接丢弃，不覆盖任何已有文件。
 /// </summary>
 public sealed class PluginInstaller
 {
@@ -18,20 +18,20 @@ public sealed class PluginInstaller
     private static readonly HttpClient Http = CreateClient();
 
     /// <summary>
-    /// 下载安装包，边下边算 MD5，校验过了把 zip 留在临时目录并返回路径。
+    /// 下载安装包，边下边算 SHA-256，校验过了把 zip 留在临时目录并返回路径。
     /// 用完由调用方删。样式包要自己走解压流程，所以单独留这一步。
     /// </summary>
     public async Task<string> DownloadArchiveAsync(PluginEntry entry,
         IProgress<double>? progress = null, CancellationToken cancellationToken = default)
     {
         if (!entry.CanDownload) throw new PluginInstallException("这个插件没有提供安装包");
-        if (string.IsNullOrWhiteSpace(entry.Md5)) throw new PluginInstallException("清单里没有安装包的 MD5，拒绝安装");
+        if (string.IsNullOrWhiteSpace(entry.Sha256)) throw new PluginInstallException("清单里没有安装包的 SHA-256，拒绝安装");
 
         var archivePath = Path.Combine(Path.GetTempPath(), $"{SanitizeId(entry.Id)}-{Guid.NewGuid():N}.zip");
 
         try
         {
-            // 边下边算 MD5、边报进度，别等整包读进内存 —— 几十 MB 的包要有可见进度。
+            // 边下边算 SHA-256、边报进度，别等整包读进内存 —— 几十 MB 的包要有可见进度。
             string actual;
             try
             {
@@ -45,7 +45,7 @@ public sealed class PluginInstaller
                 await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
                 await using var file = File.Create(archivePath);
 
-                using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 var buffer = new byte[81920];
                 long total = 0;
                 int read;
@@ -55,14 +55,14 @@ public sealed class PluginInstaller
                     total += read;
                     if (total > MaxBytes) throw new PluginInstallException($"安装包超过 {MaxBytes / 1024 / 1024} MB，拒绝下载");
 
-                    md5.AppendData(buffer, 0, read);
+                    hash.AppendData(buffer, 0, read);
                     await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
 
                     if (response.Content.Headers.ContentLength is > 0)
                         progress?.Report((double)total / response.Content.Headers.ContentLength.Value * 0.9);
                 }
 
-                actual = Convert.ToHexString(md5.GetHashAndReset()).ToLowerInvariant();
+                actual = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
             }
             catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -73,7 +73,7 @@ public sealed class PluginInstaller
                 throw new PluginInstallException($"连不上下载地址：{exception.Message}");
             }
 
-            if (!string.Equals(actual, entry.Md5.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(actual, entry.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
                 throw new PluginInstallException("核验错误，请重新下载");
 
             return archivePath;
@@ -87,13 +87,13 @@ public sealed class PluginInstaller
     }
 
     /// <summary>
-    /// 安装插件：下载包 → 校验 MD5 → 解压到指定目录。
+    /// 安装插件：下载包 → 校验 SHA-256 → 解压到指定目录。
     /// 包是 zip，里面是插件 DLL、依赖和 deps.json。
     ///
-    /// 先整包解到临时目录、逐项对清单核 MD5，全过了才往插件目录搬，
+    /// 先整包解到临时目录、逐项对清单核 SHA-256，全过了才往插件目录搬，
     /// 并且内容已经一致的文件直接跳过。原因是插件目录里有一批跟别的插件共享、
     /// 程序运行中就被锁住的依赖（Microsoft.Windows.SDK.NET 这种），
-    /// 硬覆盖会在中途抛 IO 异常，留下半新半旧的目录，下次启动 MD5 对不上直接被拒。
+    /// 硬覆盖会在中途抛 IO 异常，留下半新半旧的目录，下次启动 SHA-256 对不上直接被拒。
     /// </summary>
     public async Task InstallAsync(PluginEntry entry, string targetDirectory,
         IProgress<double>? progress = null, CancellationToken cancellationToken = default)
@@ -119,6 +119,8 @@ public sealed class PluginInstaller
             {
                 using var archive = ZipFile.OpenRead(archivePath);
 
+                long totalExtracted = 0;
+
                 foreach (var item in archive.Entries)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -129,12 +131,20 @@ public sealed class PluginInstaller
                         !AppPaths.IsInside(stageRoot, staged))
                         throw new PluginInstallException($"安装包里有越界路径：{item.FullName}");
 
+                    // 先查白名单与解压上限，再落盘，避免夹带文件或炸弹包写满磁盘。
+                    var expected = ExpectedSha256(entry, item.FullName);
+                    if (expected is null && !IsDepsJson(entry, item.FullName))
+                        throw new PluginInstallException($"安装包里有未登记的文件「{item.FullName}」，拒绝安装");
+
+                    totalExtracted += Math.Max(0, item.Length);
+                    if (totalExtracted > 256L * 1024 * 1024)
+                        throw new PluginInstallException("安装包解压后体积异常，拒绝安装");
+
                     Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
                     item.ExtractToFile(staged, overwrite: true);
 
-                    var sourceMd5 = Md5OfFile(staged);
-                    var expected = ExpectedMd5(entry, item.FullName);
-                    if (expected is not null && !string.Equals(expected, sourceMd5, StringComparison.OrdinalIgnoreCase))
+                    var sourceHash = Sha256OfFile(staged);
+                    if (expected is not null && !string.Equals(expected, sourceHash, StringComparison.OrdinalIgnoreCase))
                         throw new PluginInstallException($"「{item.FullName}」和清单登记的对不上，这个包不能装");
 
                     var target = Path.GetFullPath(Path.Combine(targetDirectory, item.FullName));
@@ -142,7 +152,7 @@ public sealed class PluginInstaller
                         !AppPaths.IsInside(root, target))
                         throw new PluginInstallException($"安装包里有越界路径：{item.FullName}");
 
-                    plan.Add((staged, target, File.Exists(target) && Md5OfFile(target) == sourceMd5));
+                    plan.Add((staged, target, File.Exists(target) && Sha256OfFile(target) == sourceHash));
                 }
             }
             catch (InvalidDataException exception)
@@ -171,7 +181,7 @@ public sealed class PluginInstaller
                     }
                     catch (Exception exception) when (attempt < 4 && exception is IOException or UnauthorizedAccessException)
                     {
-                        Thread.Sleep(200);
+                        await Task.Delay(200, cancellationToken);
                     }
                     catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                     {
@@ -211,14 +221,21 @@ public sealed class PluginInstaller
     {
         var allDeleted = true;
 
+        var root = Path.GetFullPath(targetDirectory);
+
         foreach (var file in FilesOf(entry))
         {
-            allDeleted &= DeleteFile(Path.Combine(targetDirectory, file));
+            var fullPath = Path.GetFullPath(Path.Combine(root, file));
+            if (!AppPaths.IsInside(root, fullPath)) continue;
+            allDeleted &= DeleteFile(fullPath);
         }
 
-        var depsJson = Path.Combine(targetDirectory,
-            (entry.File ?? string.Empty).Replace(".dll", ".deps.json", StringComparison.OrdinalIgnoreCase));
-        allDeleted &= DeleteFile(depsJson);
+        if (!string.IsNullOrWhiteSpace(entry.File))
+        {
+            var depsJson = Path.GetFullPath(Path.Combine(root,
+                entry.File.Replace(".dll", ".deps.json", StringComparison.OrdinalIgnoreCase)));
+            if (AppPaths.IsInside(root, depsJson)) allDeleted &= DeleteFile(depsJson);
+        }
 
         return allDeleted;
     }
@@ -327,26 +344,32 @@ public sealed class PluginInstaller
         }
     }
 
-    /// <summary>清单里登记了 MD5 的文件才有期望值；deps.json 这种不登记，返回 null 表示不用核。</summary>
-    private static string? ExpectedMd5(PluginEntry entry, string name)
+    /// <summary>清单里登记了 SHA-256 的文件才有期望值；deps.json 这种不登记，返回 null 表示不用核。</summary>
+    private static string? ExpectedSha256(PluginEntry entry, string name)
     {
         if (string.Equals(entry.File, name, StringComparison.OrdinalIgnoreCase))
-            return entry.FileMd5?.Trim();
+            return entry.FileSha256?.Trim();
 
         if (entry.Deps is null) return null;
 
         foreach (var dep in entry.Deps)
         {
-            if (string.Equals(dep.File, name, StringComparison.OrdinalIgnoreCase)) return dep.Md5.Trim();
+            if (string.Equals(dep.File, name, StringComparison.OrdinalIgnoreCase)) return dep.Sha256?.Trim();
         }
 
         return null;
     }
 
-    private static string Md5OfFile(string path)
+    /// <summary>跟着插件本体走的 deps.json：清单不登记它，但包里允许出现。</summary>
+    private static bool IsDepsJson(PluginEntry entry, string name) =>
+        !string.IsNullOrEmpty(entry.File) &&
+        string.Equals(name, entry.File.Replace(".dll", ".deps.json", StringComparison.OrdinalIgnoreCase),
+            StringComparison.OrdinalIgnoreCase);
+
+    private static string Sha256OfFile(string path)
     {
         using var stream = File.OpenRead(path);
-        return Convert.ToHexString(MD5.HashData(stream)).ToLowerInvariant();
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 
     private static bool DeleteFile(string path)

@@ -60,10 +60,18 @@ jobs:
       - name: Run unit tests
         run: dotnet test tests/DimensionalRadio.Core.Tests/DimensionalRadio.Core.Tests.csproj -c Release -m:1 -nodeReuse:false
 
+      - name: Fetch bundled libmpv
+        shell: pwsh
+        run: ./scripts/fetch-mpv.ps1 -Tag dradio-0.42.0-2
+
+      - name: Fetch iCUE SDK client
+        shell: pwsh
+        run: ./scripts/fetch-icue-sdk.ps1
+
       - name: Publish Release binaries
         shell: pwsh
         run: |
-          dotnet publish src/DimensionalRadio.App/DimensionalRadio.App.csproj -c Release -o dist/publish -p:AppVersion=${{ env.APP_VERSION }} -m:1 -nodeReuse:false
+          dotnet publish src/DimensionalRadio.App/DimensionalRadio.App.csproj -c Release -r win-x64 --self-contained false -o dist/publish -p:AppVersion=${{ env.APP_VERSION }} -m:1 -nodeReuse:false
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist/publish -Recurse -Filter *.pdb | Remove-Item -Force -ErrorAction SilentlyContinue
           # 强校验插件契约 DLL 版本未被主程序版本号覆盖
@@ -95,6 +103,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Generate SHA-256 checksums
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         shell: pwsh
         run: |
           $exe = "dist/DimensionalRadio-Setup-v$($env:APP_VERSION).exe"
@@ -105,6 +115,15 @@ jobs:
           )
           $lines | Set-Content -Path "dist/SHA256SUMS.txt" -Encoding UTF8
           Get-Content "dist/SHA256SUMS.txt"
+          if (-not [string]::IsNullOrWhiteSpace($env:RELEASE_SIGNING_KEY)) {
+            $keyFile = "dist/release-signing-key.pem"
+            [IO.File]::WriteAllText($keyFile, $env:RELEASE_SIGNING_KEY)
+            try {
+              & ./scripts/sign-plugins.ps1 -File "dist/SHA256SUMS.txt" -KeyPath $keyFile
+            } finally {
+              Remove-Item $keyFile -Force -ErrorAction SilentlyContinue
+            }
+          }
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
@@ -114,6 +133,7 @@ jobs:
             dist/DimensionalRadio-Setup-v${{ env.APP_VERSION }}.exe
             dist/DimensionalRadio-v${{ env.APP_VERSION }}-win-x64.zip
             dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.sig
 
       - name: Publish or update GitHub Release
         if: github.event_name == 'push' || inputs.publish_release
@@ -126,6 +146,8 @@ jobs:
           $exe = "dist/DimensionalRadio-Setup-v$ver.exe"
           $zip = "dist/DimensionalRadio-v$ver-win-x64.zip"
           $sums = "dist/SHA256SUMS.txt"
+          $assets = @($exe, $zip, $sums)
+          if (Test-Path "$sums.sig") { $assets += "$sums.sig" }
 
           $notesFile = $null
           if (Test-Path "CHANGELOG.md") {
@@ -143,15 +165,15 @@ jobs:
           gh release view $tag --repo ${{ github.repository }} 2>$null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag already exists, uploading/updating assets..."
-            gh release upload $tag $exe $zip $sums --repo ${{ github.repository }} --clobber
+            gh release upload $tag @assets --repo ${{ github.repository }} --clobber
             if ($notesFile) {
               gh release edit $tag --repo ${{ github.repository }} --notes-file $notesFile
             }
           } else {
             Write-Host "Creating Release $tag..."
             if ($notesFile) {
-              gh release create $tag $exe $zip $sums --repo ${{ github.repository }} --title "次元电台 Dimensional Radio $tag" --notes-file $notesFile
+              gh release create $tag @assets --repo ${{ github.repository }} --title "次元电台 Dimensional Radio $tag" --notes-file $notesFile
             } else {
-              gh release create $tag $exe $zip $sums --repo ${{ github.repository }} --title "次元电台 Dimensional Radio $tag" --generate-notes
+              gh release create $tag @assets --repo ${{ github.repository }} --title "次元电台 Dimensional Radio $tag" --generate-notes
             }
           }

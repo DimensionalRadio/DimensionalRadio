@@ -5,8 +5,7 @@ namespace DimensionalRadio.Core.Wallpaper;
 /// <summary>
 /// libmpv client API 的最小封装。
 ///
-/// 用 NativeLibrary 动态加载而不是静态 DllImport —— libmpv 需要用户自备 DLL，
-/// 静态 DllImport 在 DLL 缺失时会在首次调用直接崩掉，动态加载能把失败变成可处理的返回值。
+/// 用 NativeLibrary 动态加载而不是静态 DllImport —— 内置 DLL 被替换或缺失时，动态加载能把失败变成可处理的返回值。
 /// </summary>
 internal sealed class MpvInterop : IDisposable
 {
@@ -49,13 +48,15 @@ internal sealed class MpvInterop : IDisposable
     {
         if (string.IsNullOrWhiteSpace(dllPath) || !File.Exists(dllPath)) return null;
 
+        var library = IntPtr.Zero;
         try
         {
-            var library = NativeLibrary.Load(dllPath);
+            library = NativeLibrary.Load(dllPath);
             return new MpvInterop(library);
         }
         catch
         {
+            if (library != IntPtr.Zero) NativeLibrary.Free(library);
             return null;
         }
     }

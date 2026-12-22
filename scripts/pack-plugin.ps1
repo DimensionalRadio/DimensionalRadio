@@ -60,6 +60,10 @@ function Get-Md5([string]$path) {
     (Get-FileHash $path -Algorithm MD5).Hash.ToLowerInvariant()
 }
 
+function Get-Sha256([string]$path) {
+    (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
 New-Item $packagesDir -ItemType Directory -Force | Out-Null
 
 # 包名沿用现有习惯：bilibili-plugin.zip 这种"短名-plugin.zip"，短名取工程名最后一段。
@@ -73,9 +77,10 @@ Compress-Archive -Path $allDlls -DestinationPath $zipPath -Force
 $zipMd5 = Get-Md5 $zipPath
 $zipSize = (Get-Item $zipPath).Length
 
-# 条目片段：deps 一个不落，MD5 全部现算 —— 装载端对得上才放行。
+# 条目片段：deps 一个不落，哈希全部现算 —— 装载端对得上才放行。
+# sha256 是新客户端核验用的；md5 留给还没升级的旧客户端，等旧版退场再删。
 $deps = foreach ($dll in $dlls) {
-    [ordered]@{ file = $dll.Name; md5 = Get-Md5 $dll.FullName }
+    [ordered]@{ file = $dll.Name; md5 = Get-Md5 $dll.FullName; sha256 = Get-Sha256 $dll.FullName }
 }
 
 $entry = [ordered]@{
@@ -89,9 +94,11 @@ $entry = [ordered]@{
     homepage    = "<主页或发布页>"
     file        = "$projectId.dll"
     fileMd5     = Get-Md5 $body
+    fileSha256  = Get-Sha256 $body
     deps        = @($deps)
     downloadUrl = "https://raw.githubusercontent.com/Gorden-86/DimensionalRadio-Plugins/main/packages/$shortId-plugin.zip"
     md5         = $zipMd5
+    sha256      = Get-Sha256 $zipPath
     size        = $zipSize
     notes       = "$version ：<这次改了什么>"
 }
@@ -102,3 +109,5 @@ Write-Host "  $zipPath（$zipSize 字节，MD5 $zipMd5）"
 Write-Host ""
 Write-Host "== plugins.json 条目（补齐尖括号里的内容再粘） =="
 $entry | ConvertTo-Json -Depth 5
+Write-Host ""
+Write-Host "改完 plugins.json 记得跑 sign-plugins.ps1 重签，客户端验签不过会拒绝整份清单。"

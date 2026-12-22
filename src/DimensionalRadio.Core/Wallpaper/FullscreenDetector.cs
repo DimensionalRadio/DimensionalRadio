@@ -18,6 +18,88 @@ public static class FullscreenDetector
     private const long WsExTransparent = 0x00000020L;
     private const long WsExLayered = 0x00080000L;
 
+    /// <summary>统一判断是否应自动暂停壁纸/演出（电池供电 + 全屏/最大化/失去焦点）。</summary>
+    public static bool ShouldAutoPause(DimensionalRadio.Core.Storage.RadioSettings settings, out string? reason)
+    {
+        if (settings.PauseOnBattery && IsOnBattery())
+        {
+            reason = "电池供电";
+            return true;
+        }
+
+        switch (settings.WallpaperPauseMode)
+        {
+            case DimensionalRadio.Core.Storage.WallpaperPauseMode.Fullscreen:
+                if (IsForegroundFullscreen())
+                {
+                    reason = $"全屏应用：{DescribeForeground()}";
+                    return true;
+                }
+                break;
+            case DimensionalRadio.Core.Storage.WallpaperPauseMode.Maximized:
+                if (IsForegroundFullscreen() || IsForegroundMaximized())
+                {
+                    reason = $"最大化或全屏应用：{DescribeForeground()}";
+                    return true;
+                }
+                break;
+            case DimensionalRadio.Core.Storage.WallpaperPauseMode.FocusLost:
+                if (IsOtherAppFocused())
+                {
+                    reason = $"其他应用获焦点：{DescribeForeground()}";
+                    return true;
+                }
+                break;
+        }
+
+        reason = null;
+        return false;
+    }
+
+    /// <summary>当前是否处于直流电池供电状态（台式机或外接电源返回 false）。</summary>
+    public static bool IsOnBattery()
+    {
+        try
+        {
+            return GetSystemPowerStatus(out var status) && status.ACLineStatus == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>前台是否为其他普通应用的非最小化最大化窗口。</summary>
+    public static bool IsForegroundMaximized()
+    {
+        var hwnd = GetOtherAppForegroundWindow();
+        return hwnd != IntPtr.Zero && (IsZoomed(hwnd) || CoversMonitor(hwnd));
+    }
+
+    /// <summary>前台是否被其他应用（非本程序、非桌面、非任务栏）获得焦点。</summary>
+    public static bool IsOtherAppFocused() => GetOtherAppForegroundWindow() != IntPtr.Zero;
+
+    private static IntPtr GetOtherAppForegroundWindow()
+    {
+        var hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return IntPtr.Zero;
+
+        GetWindowThreadProcessId(hwnd, out var pid);
+        if (pid == Environment.ProcessId) return IntPtr.Zero;
+
+        var clsBuf = new StringBuilder(64);
+        GetClassName(hwnd, clsBuf, clsBuf.Capacity);
+        var cls = clsBuf.ToString();
+        if (cls is "Progman" or "WorkerW" or "SHELLDLL_DefView" or "SysListView32"
+            or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")
+            return IntPtr.Zero;
+
+        var exStyle = GetWindowLongPtr(hwnd, GwlExStyle).ToInt64();
+        if ((exStyle & WsExTransparent) != 0 && (exStyle & WsExLayered) != 0) return IntPtr.Zero;
+
+        return hwnd;
+    }
+
     public static bool IsForegroundFullscreen()
     {
         if (SHQueryUserNotificationState(out var state) != 0) return false;
@@ -98,6 +180,9 @@ public static class FullscreenDetector
     private static extern bool IsIconic(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    private static extern bool IsZoomed(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -123,6 +208,20 @@ public static class FullscreenDetector
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect lpRect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SystemPowerStatus
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public int BatteryLifeTime;
+        public int BatteryFullLifeTime;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);

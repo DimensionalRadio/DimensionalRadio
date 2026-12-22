@@ -16,7 +16,7 @@ public sealed record PluginLoadResult(IReadOnlyList<IRadioPlugin> Loaded, IReadO
 ///
 /// 两条规矩：
 /// 1. **只加载登记过的文件**。本地 plugins 目录里放一个来路不明的 DLL 不会被执行 ——
-///    文件名和 MD5 都要能和仓库清单对上，否则直接跳过。
+///    文件名和 SHA-256 都要能和仓库清单对上，否则直接跳过。
 /// 2. **插件坏了不能连累主程序**。加载失败、构造函数抛异常、契约版本对不上，都只记一条日志。
 ///
 /// 契约程序集不从这里加载 —— 它由主程序自己带，插件包里不复制副本，避免一个类型两套定义。
@@ -35,7 +35,7 @@ public static class PluginLoader
 
     /// <summary>已经挂过依赖解析的目录，避免反复订阅。</summary>
     private static readonly HashSet<string> Probed = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<string, (IReadOnlyDictionary<string, string> Trusted, bool SkipVerification)> ProbePolicies = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, (IReadOnlyDictionary<string, IReadOnlySet<string>> Trusted, bool SkipVerification)> ProbePolicies = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// 插件跑在可回收的加载上下文里，这样卸载/更新前能先把它整个卸掉、放开文件句柄。
@@ -47,7 +47,7 @@ public static class PluginLoader
         _context ??= new AssemblyLoadContext("radio-plugins", isCollectible: true);
 
     /// <param name="directory">本地插件目录。</param>
-    /// <param name="trusted">仓库登记过的「文件名 → MD5」。没在里面的文件一律不加载。</param>
+    /// <param name="trusted">仓库登记过的「文件名 → SHA-256」。没在里面的文件一律不加载。</param>
     /// <summary>
     /// 卸掉整个插件上下文，放开所有插件文件的手柄。
     /// 卸载或覆盖插件之前必须先调这个，不然系统还锁着 DLL。
@@ -68,8 +68,8 @@ public static class PluginLoader
     }
 
     /// <param name="exclude">待删清单里的路径，直接跳过。</param>
-    /// <param name="skipVerification">开发者模式：true 时不对 MD5、不查登记，目录里的 DLL 都尝试加载。</param>
-    public static PluginLoadResult LoadAll(string directory, IReadOnlyDictionary<string, string> trusted,
+    /// <param name="skipVerification">开发者模式：true 时不对 SHA-256、不查登记，目录里的 DLL 都尝试加载。</param>
+    public static PluginLoadResult LoadAll(string directory, IReadOnlyDictionary<string, IReadOnlySet<string>> trusted,
         IReadOnlySet<string>? exclude = null, bool skipVerification = false)
     {
         if (!Directory.Exists(directory)) return new PluginLoadResult([], []);
@@ -95,15 +95,15 @@ public static class PluginLoader
 
             if (!skipVerification)
             {
-                var expected = trusted[fileName];
+                var expectedSet = trusted[fileName];
                 using var hashStream = File.OpenRead(file);
-                var actual = Convert.ToHexString(MD5.HashData(hashStream)).ToLowerInvariant();
+                var actual = Convert.ToHexString(SHA256.HashData(hashStream)).ToLowerInvariant();
 
-                if (!string.Equals(actual, expected.Trim(), StringComparison.OrdinalIgnoreCase))
+                if (!expectedSet.Contains(actual))
                 {
                     // 用户看得懂的说法：文件对不上就是下错了或者被换过，重下就行。
                     rejected.Add(new RejectedPlugin(fileName, "核验错误，请重新下载"));
-                    RadioLog.Warn($"插件 {fileName} 的 MD5 和仓库登记的对不上（登记 {expected}，实际 {actual}），拒绝加载");
+                    RadioLog.Warn($"插件 {fileName} 的 SHA-256 和仓库登记的对不上（实际 {actual}），拒绝加载");
                     continue;
                 }
             }
@@ -219,10 +219,10 @@ public static class PluginLoader
 
     /// <summary>
     /// 插件目录里的依赖（不是插件本体的 DLL）按需解析。
-    /// 依赖的 MD5 照样在 LoadAll 里按 trust 表核验 —— 这里说的"不校验"是指不核契约：
+    /// 依赖的 SHA-256 照样在 LoadAll 里按 trust 表核验 —— 这里说的"不校验"是指不核契约：
     /// 第三方库身上没有插件契约声明，加载进上下文供解析用就行。
     /// </summary>
-    private static void EnsureDependencyProbe(string directory, IReadOnlyDictionary<string, string> trusted, bool skipVerification)
+    private static void EnsureDependencyProbe(string directory, IReadOnlyDictionary<string, IReadOnlySet<string>> trusted, bool skipVerification)
     {
         ProbePolicies[directory] = (trusted, skipVerification);
         if (!Probed.Add(directory)) return;
@@ -239,19 +239,20 @@ public static class PluginLoader
             var candidate = Path.GetFullPath(Path.Combine(directory, depFileName));
             if (!AppPaths.IsInside(directory, candidate) || !File.Exists(candidate)) return null;
 
-            if (ProbePolicies.TryGetValue(directory, out var policy) && !policy.SkipVerification)
+            if (!ProbePolicies.TryGetValue(directory, out var policy)) return null;
+            if (!policy.SkipVerification)
             {
-                if (!policy.Trusted.TryGetValue(depFileName, out var expected))
+                if (!policy.Trusted.TryGetValue(depFileName, out var expectedSet))
                 {
                     RadioLog.Warn($"[插件依赖] {depFileName} 未在信任清单登记，拒绝加载");
                     return null;
                 }
 
                 using var hashStream = File.OpenRead(candidate);
-                var actual = Convert.ToHexString(MD5.HashData(hashStream)).ToLowerInvariant();
-                if (!string.Equals(actual, expected.Trim(), StringComparison.OrdinalIgnoreCase))
+                var actual = Convert.ToHexString(SHA256.HashData(hashStream)).ToLowerInvariant();
+                if (!expectedSet.Contains(actual))
                 {
-                    RadioLog.Warn($"[插件依赖] {depFileName} 的 MD5 和仓库登记的对不上（登记 {expected}，实际 {actual}），拒绝加载");
+                    RadioLog.Warn($"[插件依赖] {depFileName} 的 SHA-256 和仓库登记的对不上（实际 {actual}），拒绝加载");
                     return null;
                 }
             }

@@ -46,7 +46,10 @@ public sealed class ShowRuntime
 
         settings.ShowPresetId = options.PresetId;
         settings.ShowEnabled = options.Enabled;
-        settings.ShowMonitor = Math.Max(0, options.MonitorIndex);
+        var monitors = options.MonitorIndexes.Where(index => index >= 0).Distinct().Order().ToList();
+        if (monitors.Count == 0) monitors.Add(0);
+        settings.ShowMonitors = monitors;
+        settings.ShowMonitor = monitors[0];
         settings.ShowBackground = options.Background;
         settings.ShowCover = options.ShowCover;
         settings.ShowLyrics = options.ShowLyrics;
@@ -77,6 +80,96 @@ public sealed class ShowRuntime
         }
 
         _runtime.UpdateSettings(settings);
+    }
+
+    /// <summary>新建一套自定义演出并写进设置，返回新套装，不负责切过去。</summary>
+    public ShowPreset CreateCustom(string? name, ShowScene scene)
+    {
+        var settings = _runtime.Settings.Clone();
+        var id = "custom-" + Guid.NewGuid().ToString("N")[..8];
+        while (settings.ShowPresets.Any(item => item.Id == id) || ShowCatalog.BuiltIn.Any(item => item.Id == id))
+            id = "custom-" + Guid.NewGuid().ToString("N")[..8];
+
+        var preset = new ShowPreset(
+            id,
+            MakeCustomName(name, settings),
+            "CUSTOM",
+            "自定义版式",
+            "#7FB6FF",
+            ShowBackgroundSource.Glass,
+            true,
+            true,
+            true,
+            1.0,
+            1.0,
+            1.0,
+            false,
+            StageFx.None,
+            StageLayout.Custom,
+            scene.Clone());
+
+        settings.ShowPresets.Add(preset);
+        _runtime.UpdateSettings(settings);
+        return preset;
+    }
+
+    /// <summary>编辑器自动保存时调用。只换同名套装，正在用的那套顺手同步显示参数。</summary>
+    public bool UpdateCustom(ShowPreset preset)
+    {
+        var settings = _runtime.Settings.Clone();
+        var index = settings.ShowPresets.FindIndex(item => item.Id == preset.Id);
+        if (index < 0) return false;
+
+        var updated = preset.IsBuiltIn ? preset with { IsBuiltIn = false } : preset;
+        settings.ShowPresets[index] = updated;
+        if (settings.ShowPresetId == updated.Id)
+        {
+            settings.ShowBackground = updated.Background;
+            settings.ShowCover = updated.ShowCover;
+            settings.ShowLyrics = updated.ShowLyrics;
+            settings.ShowProgress = updated.ShowProgress;
+            settings.ShowContentScale = updated.ContentScale;
+            settings.ShowOpacity = updated.Opacity;
+            settings.ShowBackgroundOpacity = updated.BackgroundOpacity;
+        }
+
+        _runtime.UpdateSettings(settings);
+        return true;
+    }
+
+    /// <summary>删掉一套自定义演出；删的是当前套装就退回默认内置套装。</summary>
+    public bool DeleteCustom(string id)
+    {
+        var settings = _runtime.Settings.Clone();
+        var removed = settings.ShowPresets.RemoveAll(item => item.Id == id) > 0;
+        if (!removed) return false;
+
+        if (settings.ShowPresetId == id)
+        {
+            var preset = ShowCatalog.Default;
+            settings.ShowPresetId = preset.Id;
+            settings.ShowBackground = preset.Background;
+            settings.ShowCover = preset.ShowCover;
+            settings.ShowLyrics = preset.ShowLyrics;
+            settings.ShowProgress = preset.ShowProgress;
+            settings.ShowContentScale = preset.ContentScale;
+            settings.ShowOpacity = preset.Opacity;
+            settings.ShowBackgroundOpacity = preset.BackgroundOpacity;
+        }
+
+        _runtime.UpdateSettings(settings);
+        return true;
+    }
+
+    private static string MakeCustomName(string? requested, RadioSettings settings)
+    {
+        if (!string.IsNullOrWhiteSpace(requested)) return requested.Trim();
+        for (var index = 1; ; index++)
+        {
+            var name = $"自定义演出 {index}";
+            if (settings.ShowPresets.All(item => !string.Equals(item.Name, name, StringComparison.Ordinal)))
+                return name;
+        }
     }
 
     private static ShowPreset Resolve(string id, RadioSettings settings)

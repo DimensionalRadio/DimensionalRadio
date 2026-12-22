@@ -94,7 +94,7 @@ public static class ThemePackageLoader
         var root = Path.GetFullPath(directory);
         var full = Path.GetFullPath(Path.Combine(root, relative));
 
-        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
+        if (!AppPaths.IsInside(directory, full) || !File.Exists(full)) return null;
 
         return full;
     }

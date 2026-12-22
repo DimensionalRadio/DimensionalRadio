@@ -57,6 +57,14 @@ public enum TrackToastSeekStyle
     Wave
 }
 
+/// <summary>主窗口点击右上角关闭按钮时的行为。</summary>
+public enum WindowCloseBehavior
+{
+    Ask,
+    MinimizeToTray,
+    Exit
+}
+
 /// <summary>
 /// 用户设置。只放真正会影响行为的项，不做"设了也没反应"的开关。
 /// </summary>
@@ -83,8 +91,14 @@ public sealed class RadioSettings
     /// <summary>mpv 内置画面去色带（deband），消除低码率二次元视频暗部与渐变色块断层。</summary>
     public bool EnableDeband { get; set; } = false;
 
-    /// <summary>壁纸渲染到哪块显示器，0 是主屏。</summary>
+    /// <summary>ICC 色彩管理：按显示器 ICC 配置文件校正主程序与壁纸引擎色彩，自动避让系统 HDR / ACM。</summary>
+    public bool EnableIccColorManagement { get; set; } = true;
+
+    /// <summary>壁纸渲染到哪块显示器，0 是主屏。旧配置的单屏字段，新配置看 <see cref="WallpaperMonitors"/>。</summary>
     public int WallpaperMonitor { get; set; } = 0;
+
+    /// <summary>壁纸同时铺开的显示器编号列表；空列表时沿用 <see cref="WallpaperMonitor"/> 那一块。</summary>
+    public List<int> WallpaperMonitors { get; set; } = [];
 
     /// <summary>识别到场景后是否自动切壁纸。关掉之后只能手动点切换。</summary>
     public bool AutoSwitchEnabled { get; set; } = true;
@@ -128,6 +142,15 @@ public sealed class RadioSettings
     /// <summary>视频壁纸加载方式：内存缓存（按需增长，上限 128 MiB）或直接读磁盘。</summary>
     public WallpaperVideoLoadMode WallpaperVideoLoadMode { get; set; } = WallpaperVideoLoadMode.MemoryCache;
 
+    /// <summary>移除壁纸窗口的 Windows 默认淡入淡出过渡动画。</summary>
+    public bool WallpaperDisableWindowsTransition { get; set; } = false;
+
+    /// <summary>切壁纸时同步替换 Windows 静态桌面背景图片。</summary>
+    public bool WallpaperOverrideDesktop { get; set; } = false;
+
+    /// <summary>切壁纸时同步替换 Windows 锁屏背景图片。</summary>
+    public bool WallpaperOverrideLockScreen { get; set; } = false;
+
     /// <summary>下载的壁纸视频放哪儿。空着就用数据目录下的 videos。</summary>
     public string DownloadDirectory { get; set; } = string.Empty;
 
@@ -146,8 +169,59 @@ public sealed class RadioSettings
     /// <summary>任务栏缩略图显示正在播的封面。关着就是系统默认的窗口快照。</summary>
     public bool TaskbarCover { get; set; } = true;
 
-    /// <summary>检测到前台有全屏应用或游戏时自动暂停动态壁纸。</summary>
+    /// <summary>点击主窗口关闭按钮时的默认行为（每次询问 / 收进托盘 / 直接退出）。</summary>
+    public WindowCloseBehavior CloseBehavior { get; set; } = WindowCloseBehavior.Ask;
+
+    /// <summary>检测到前台有全屏应用或游戏时自动暂停动态壁纸（兼容旧字段，新配置看 <see cref="WallpaperPauseMode"/>）。</summary>
     public bool PauseOnFullscreen { get; set; } = true;
+
+    /// <summary>自动暂停模式：关闭 / 全屏应用 / 最大化或全屏 / 其他应用获得焦点。</summary>
+    public WallpaperPauseMode WallpaperPauseMode { get; set; } = WallpaperPauseMode.Fullscreen;
+
+    /// <summary>笔记本使用电池供电时触发自动节能。</summary>
+    public bool PauseOnBattery { get; set; }
+
+    /// <summary>触发自动节能条件后的壁纸动作（暂停画面 / 停止并释放内存）。</summary>
+    public WallpaperPauseAction WallpaperPauseAction { get; set; } = WallpaperPauseAction.Pause;
+
+    /// <summary>总开关：允许次元电台接管 RGB 设备。</summary>
+    public bool LightingTakeoverEnabled { get; set; } = true;
+
+    /// <summary>允许网页壁纸向已启用的 RGB 提供方推送灯效。</summary>
+    public bool WallpaperLightingEnabled { get; set; } = true;
+
+    /// <summary>次元电台内置灯效：没有壁纸灯效帧或开着演出时，按封面主色和音量驱动灯效。</summary>
+    public BuiltinLightingMode BuiltinLightingMode { get; set; } = BuiltinLightingMode.AccentPulse;
+
+    /// <summary>RGB 提供方：Corsair iCUE。</summary>
+    public bool WallpaperLightingIcue { get; set; } = true;
+
+    /// <summary>RGB 提供方：Razer Chroma。</summary>
+    public bool WallpaperLightingChroma { get; set; } = true;
+
+    /// <summary>RGB 提供方：ASUS Aura（经 Armoury Crate 的 aura.sdk.1 COM 接口）。</summary>
+    public bool WallpaperLightingAsus { get; set; } = true;
+
+    /// <summary>RGB 提供方：Maxsun Sync（经 MaxsunSyncService 的 5150 本地接口）。</summary>
+    public bool WallpaperLightingMaxsun { get; set; } = true;
+
+    /// <summary>RGB 提供方：七彩虹主板（HID 直连，按型号查灯珠数）。</summary>
+    public bool WallpaperLightingColorful { get; set; } = true;
+
+    /// <summary>RGB 提供方：精粤主板（HID 灯控，V1 逐灯，V2 整区同色）。</summary>
+    public bool WallpaperLightingJginyue { get; set; } = true;
+
+    /// <summary>RGB 提供方：机械键盘（HID 直连，型号表内置）。</summary>
+    public bool WallpaperLightingKeyboard { get; set; } = true;
+
+    /// <summary>RGB 提供方：蓝天/同方模具笔记本键盘（WMI 优先，InsydeDCHU.dll 回退）。</summary>
+    public bool WallpaperLightingClevo { get; set; } = true;
+
+    /// <summary>RGB 提供方：Windows 动态光效（HID LampArray）。</summary>
+    public bool WallpaperLightingWindows { get; set; } = true;
+
+    /// <summary>系统音频静音、锁屏或休眠时自动息灯，恢复后自动重新亮灯。</summary>
+    public bool WallpaperLightingAutoOff { get; set; } = true;
 
     /// <summary>在任务栏上方显示桌面歌词。窗口归主程序画，歌词由各歌词插件供。</summary>
     public bool DesktopLyrics { get; set; } = false;
@@ -191,8 +265,11 @@ public sealed class RadioSettings
     /// <summary>是否把演出铺到桌面。</summary>
     public bool ShowEnabled { get; set; } = false;
 
-    /// <summary>演出铺到哪块显示器，0 是主屏。</summary>
+    /// <summary>演出铺到哪块显示器，0 是主屏。旧配置的单屏字段，新配置看 <see cref="ShowMonitors"/>。</summary>
     public int ShowMonitor { get; set; } = 0;
+
+    /// <summary>演出同时铺开的显示器编号列表；空列表时沿用 <see cref="ShowMonitor"/> 那一块。</summary>
+    public List<int> ShowMonitors { get; set; } = [];
 
     /// <summary>演出背景怎么来：透出壁纸、封面氛围，或者深色玻璃。</summary>
     public ShowBackgroundSource ShowBackground { get; set; } = ShowBackgroundSource.Wallpaper;
@@ -300,8 +377,14 @@ public sealed class RadioSettings
         copy.PluginValues = new Dictionary<string, string>(PluginValues, StringComparer.OrdinalIgnoreCase);
         copy.Hotkeys = new Dictionary<string, string>(Hotkeys, StringComparer.OrdinalIgnoreCase);
         copy.TrackToastMonitors = [.. TrackToastMonitors];
+        copy.WallpaperMonitors = [.. WallpaperMonitors];
+        copy.ShowMonitors = [.. ShowMonitors];
         copy.TrackToastMonitorPositions = new Dictionary<int, TrackToastPosition>(TrackToastMonitorPositions);
         copy.ShowPresets = [.. ShowPresets];
+        copy.WallpaperPropertyValues = WallpaperPropertyValues.ToDictionary(
+            pair => pair.Key,
+            pair => new Dictionary<string, string>(pair.Value, StringComparer.OrdinalIgnoreCase),
+            StringComparer.OrdinalIgnoreCase);
         return copy;
     }
 
@@ -310,6 +393,19 @@ public sealed class RadioSettings
         TrackToastPerMonitorPosition && TrackToastMonitorPositions.TryGetValue(monitorIndex, out var position)
             ? position
             : TrackToastPosition;
+
+    /// <summary>壁纸实际要铺的显示器编号，去重升序；一块都没有就退回旧字段或主屏。</summary>
+    public IReadOnlyList<int> EffectiveWallpaperMonitors() => NormalizeMonitors(WallpaperMonitors, WallpaperMonitor);
+
+    /// <summary>演出实际要铺的显示器编号，去重升序；一块都没有就退回旧字段或主屏。</summary>
+    public IReadOnlyList<int> EffectiveShowMonitors() => NormalizeMonitors(ShowMonitors, ShowMonitor);
+
+    private static IReadOnlyList<int> NormalizeMonitors(List<int>? monitors, int legacy)
+    {
+        var list = monitors?.Where(index => index >= 0).Distinct().Order().ToList() ?? [];
+        if (list.Count == 0) list.Add(Math.Max(0, legacy));
+        return list;
+    }
 
     /// <summary>读插件设置；没存过就返回插件自己声明的默认值。</summary>
     public string GetPluginValue(string pluginId, string key, string fallback) =>
@@ -333,8 +429,14 @@ public sealed class RadioSettings
     /// <summary>正在播放页歌词下方是否轮播显示网易云热评和光玉寄语，默认开启。</summary>
     public bool NowPlayingShowHotComments { get; set; } = true;
 
+    /// <summary>当前随程序发布的隐私政策版本（修改 PRIVACY.md 需要老用户重新确认时同步更新）。</summary>
+    public const string CurrentPrivacyPolicyVersion = "2026-12-22";
+
     /// <summary>是否已完成首次启动引导（同意隐私政策并完成初始偏好）。</summary>
     public bool OnboardingCompleted { get; set; } = false;
+
+    /// <summary>用户最近一次同意的隐私政策版本；与 <see cref="CurrentPrivacyPolicyVersion"/> 不一致时启动弹窗提示重新确认。</summary>
+    public string AcceptedPrivacyPolicyVersion { get; set; } = string.Empty;
 
     /// <summary>是否发送匿名使用统计（仅上报软件版本、语言、匿名启动计数与脱敏崩溃摘要）。</summary>
     public bool TelemetryEnabled { get; set; } = true;
@@ -349,7 +451,7 @@ public sealed class RadioSettings
     public string IgnoredUpdateVersion { get; set; } = string.Empty;
 
     /// <summary>
-    /// 开发者模式：跳过插件来源校验，目录里的 DLL 不对 MD5 也照常加载。
+    /// 开发者模式：跳过插件来源校验，目录里的 DLL 不对 SHA-256 也照常加载。
     /// 只给开发者调试自己编译的插件用，普通用户开了等于给任意代码开门，默认关。
     /// </summary>
     public bool AllowUnverifiedPlugins { get; set; }
@@ -383,12 +485,20 @@ public sealed class RadioSettings
     /// 插件只认自己的键，主程序不解释里面的内容。
     /// </summary>
     public Dictionary<string, string> PluginValues { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 网页壁纸自定义属性的用户值：外层键是项目目录，内层键是属性名，值是 JSON 字面量。
+    /// 没改过的属性不落盘，跟着项目默认值走。
+    /// </summary>
+    public Dictionary<string, Dictionary<string, string>> WallpaperPropertyValues { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>设置文件读写。坏文件当没设置过，不让程序起不来。</summary>
 public sealed class SettingsStore
 {
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+    private static readonly object SaveLock = new();
 
     public RadioSettings Current { get; private set; } = new();
 
@@ -400,6 +510,9 @@ public sealed class SettingsStore
 
             var json = File.ReadAllText(AppPaths.SettingsPath);
             Current = JsonSerializer.Deserialize<RadioSettings>(json, Options) ?? new RadioSettings();
+            if (!json.Contains("\"WallpaperPauseMode\"", StringComparison.OrdinalIgnoreCase) && !Current.PauseOnFullscreen)
+                Current.WallpaperPauseMode = WallpaperPauseMode.Off;
+            NormalizeDictionaries(Current);
             MigrateDesktopLyrics(Current);
         }
         catch (Exception exception)
@@ -407,6 +520,23 @@ public sealed class SettingsStore
             RadioLog.Warn("设置文件读取失败，改用默认设置", exception);
             Current = new RadioSettings();
         }
+    }
+
+    /// <summary>JSON 反序列化出来的字典是区分大小写的，统一换回忽略大小写。</summary>
+    private static void NormalizeDictionaries(RadioSettings settings)
+    {
+        var outer = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, values) in settings.WallpaperPropertyValues ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(path) || values is null) continue;
+            outer[path] = new Dictionary<string, string>(values, StringComparer.OrdinalIgnoreCase);
+        }
+        settings.WallpaperPropertyValues = outer;
+
+        settings.PluginValues = new Dictionary<string, string>(
+            settings.PluginValues ?? [], StringComparer.OrdinalIgnoreCase);
+        settings.Hotkeys = new Dictionary<string, string>(
+            settings.Hotkeys ?? [], StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -435,19 +565,22 @@ public sealed class SettingsStore
 
     public void Save(RadioSettings settings)
     {
-        Current = settings;
+        lock (SaveLock)
+        {
+            Current = settings;
 
-        try
-        {
-            AppPaths.EnsureCreated();
-            var temp = AppPaths.SettingsPath + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(settings, Options));
-            File.Move(temp, AppPaths.SettingsPath, overwrite: true);
-        }
-        catch (Exception exception)
-        {
-            RadioLog.Error("设置保存失败", exception);
-            throw;
+            try
+            {
+                AppPaths.EnsureCreated();
+                var temp = $"{AppPaths.SettingsPath}.{Guid.NewGuid():N}.tmp";
+                File.WriteAllText(temp, JsonSerializer.Serialize(settings, Options));
+                File.Move(temp, AppPaths.SettingsPath, overwrite: true);
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Error("设置保存失败", exception);
+                throw;
+            }
         }
     }
 }
@@ -475,12 +608,38 @@ public enum TaskbarControllerPosition
     Auto
 }
 
+/// <summary>内置灯效模式。数值按存盘用，只能追加不能重排。</summary>
+public enum BuiltinLightingMode
+{
+    Off,
+    AccentPulse,
+    AccentFlow,
+    AccentSpectrum,
+    RainbowFlow
+}
+
 /// <summary>任务栏控制器封面边缘的播放进度样式。数值按存盘用，只能追加不能重排。</summary>
 public enum TaskbarCoverProgressStyle
 {
     Off,
     Line,
     Fill
+}
+
+/// <summary>壁纸/演出自动暂停模式（对齐 Wallpaper Engine 逻辑）。数值按存盘用，只能追加不能重排。</summary>
+public enum WallpaperPauseMode
+{
+    Off,
+    Fullscreen,
+    Maximized,
+    FocusLost
+}
+
+/// <summary>触发自动节能条件后的壁纸动作。数值按存盘用，只能追加不能重排。</summary>
+public enum WallpaperPauseAction
+{
+    Pause,
+    StopAndFreeMemory
 }
 
 /// <summary>悬停任务栏控制器封面时的放大方式。数值按存盘用，只能追加不能重排。</summary>

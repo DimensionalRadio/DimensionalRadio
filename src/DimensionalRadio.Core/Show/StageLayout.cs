@@ -9,5 +9,6 @@ public enum StageLayout
     Classic,
     Holo,
     Crime,
-    Pop
+    Pop,
+    Custom
 }

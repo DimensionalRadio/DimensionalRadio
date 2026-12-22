@@ -9,6 +9,7 @@ using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core;
+using DimensionalRadio.Core.Models;
 using DimensionalRadio.Core.Storage;
 using DimensionalRadio.Core.Wallpaper;
 using DimensionalRadio.Plugins;
@@ -25,15 +26,30 @@ public sealed partial class VideoItemVm : ObservableObject
     internal bool MetadataAttempted;
 
     public VideoItemVm(string fullPath, long bytes, DateTime modifiedLocal,
-        IReadOnlyList<string> boundScenes, int? firstSceneId, bool canRedownload)
+        IReadOnlyList<string> boundScenes, int? firstSceneId, bool canRedownload,
+        string? displayName = null, SceneResourceType resourceType = SceneResourceType.Video,
+        WeWebProject? webProject = null)
     {
         FullPath = fullPath;
-        FileName = Path.GetFileName(fullPath);
+        ResourceType = resourceType;
+        FileName = !string.IsNullOrWhiteSpace(displayName)
+            ? displayName
+            : resourceType == SceneResourceType.Web && webProject is not null &&
+              string.Equals(Path.GetFileName(fullPath), "project.json", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileName(webProject.RootDirectory)
+                : Path.GetFileName(fullPath);
         _bytes = bytes;
         ModifiedLocal = modifiedLocal;
         BoundScenes = boundScenes;
         FirstSceneId = firstSceneId;
         CanRedownload = canRedownload;
+        WebAuthor = webProject?.Author ?? string.Empty;
+        WebVersion = webProject?.Version ?? string.Empty;
+        WebWorkshopId = webProject?.WorkshopId ?? string.Empty;
+        WebDescription = webProject?.Description ?? string.Empty;
+        PreviewPath = webProject?.PreviewFullPath;
+        HasWallpaperSettings = webProject?.HasEditableProperties == true;
+        CanExportDrweb = resourceType == SceneResourceType.Web && webProject is not null;
         IsBound = boundScenes.Count > 0;
         BindingText = IsBound ? $"已绑定：{string.Join("、", boundScenes)}" : "未绑定场景";
         BadgeBackground = IsBound
@@ -45,6 +61,9 @@ public sealed partial class VideoItemVm : ObservableObject
     }
 
     public string FullPath { get; }
+    public SceneResourceType ResourceType { get; }
+    public bool IsWeb => ResourceType == SceneResourceType.Web;
+    public bool ShowKindBadge => IsWeb;
     public string FileName { get; }
     public DateTime ModifiedLocal { get; }
     public IReadOnlyList<string> BoundScenes { get; }
@@ -54,15 +73,49 @@ public sealed partial class VideoItemVm : ObservableObject
     public string BindingText { get; }
     public Brush BadgeBackground { get; }
     public Brush BadgeForeground { get; }
+    public string WebAuthor { get; }
+    public string WebVersion { get; }
+    public string WebWorkshopId { get; }
+    public string WebDescription { get; }
+    public string? PreviewPath { get; }
+    public bool HasWallpaperSettings { get; }
+    public bool CanExportDrweb { get; }
+    public string KindText => IsWeb ? "网页" : ResourceType == SceneResourceType.Image ? "图片" : "视频";
+
+    /// <summary>网页壁纸的副标题：有作者显示作者，没有作者就退到工坊编号。</summary>
+    public string WebMetaText
+    {
+        get
+        {
+            if (!IsWeb) return string.Empty;
+            var parts = new List<string>(2);
+            if (!string.IsNullOrWhiteSpace(WebAuthor)) parts.Add(WebAuthor);
+            else if (!string.IsNullOrWhiteSpace(WebWorkshopId)) parts.Add($"工坊 {WebWorkshopId}");
+            if (!string.IsNullOrWhiteSpace(WebVersion))
+            {
+                var version = WebVersion.Trim();
+                parts.Add(version.StartsWith('v') || version.StartsWith('V') ? version : $"v{version}");
+            }
+            return parts.Count == 0 ? "本地网页" : string.Join(" · ", parts);
+        }
+    }
+
+    /// <summary>卡片左下角那一行：视频显示大小和分辨率，网页显示作者与版本。</summary>
+    public string CardMetaText => IsWeb
+        ? WebMetaText
+        : string.IsNullOrEmpty(Resolution) ? SizeText : $"{SizeText} · {Resolution}";
 
     [ObservableProperty] private long _bytes;
     [ObservableProperty] private string _resolution = string.Empty;
+    [ObservableProperty] private string _duration = string.Empty;
     [ObservableProperty] private ImageSource? _thumbnail;
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private string _actionStatus = string.Empty;
     [ObservableProperty] private bool _isDesktop;
 
     public string SizeText => StorageCategoryVm.FormatBytes(Bytes);
+    public bool HasDuration => !string.IsNullOrWhiteSpace(Duration);
+    public bool HasResolution => !string.IsNullOrWhiteSpace(Resolution);
     public string MetaText => string.IsNullOrEmpty(Resolution)
         ? $"· {ModifiedLocal:yyyy-MM-dd HH:mm}"
         : $"· {Resolution} · {ModifiedLocal:yyyy-MM-dd HH:mm}";
@@ -70,8 +123,23 @@ public sealed partial class VideoItemVm : ObservableObject
     public bool HasActionStatus => !string.IsNullOrWhiteSpace(ActionStatus);
     public string DesktopText => IsDesktop ? "退出桌面" : "设为桌面";
 
-    partial void OnBytesChanged(long value) => OnPropertyChanged(nameof(SizeText));
-    partial void OnResolutionChanged(string value) => OnPropertyChanged(nameof(MetaText));
+    partial void OnBytesChanged(long value)
+    {
+        OnPropertyChanged(nameof(SizeText));
+        OnPropertyChanged(nameof(CardMetaText));
+    }
+
+    partial void OnResolutionChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasResolution));
+        OnPropertyChanged(nameof(MetaText));
+        OnPropertyChanged(nameof(CardMetaText));
+    }
+
+    partial void OnDurationChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasDuration));
+    }
     partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanOperate));
     partial void OnActionStatusChanged(string value) => OnPropertyChanged(nameof(HasActionStatus));
     partial void OnIsDesktopChanged(bool value) => OnPropertyChanged(nameof(DesktopText));
@@ -235,7 +303,7 @@ public partial class VideoManagerWindow : Window
 
         if (!MpvLibrary.IsAvailable())
         {
-            ShowBanner("视频引擎未安装，无法预览（请先在扩展中心安装 libmpv）");
+            ShowBanner("视频引擎缺失，无法预览，请重新安装次元电台");
             return;
         }
 

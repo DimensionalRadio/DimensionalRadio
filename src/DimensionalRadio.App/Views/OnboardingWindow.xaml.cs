@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using DimensionalRadio.Core;
 using DimensionalRadio.Core.Plugins;
 using DimensionalRadio.Core.Storage;
 
@@ -27,6 +28,8 @@ public partial class OnboardingWindow : Window
     private bool _updatingMirrorItems;
     private CancellationTokenSource? _probeCts;
     private int _step;
+    private string _loadedPrivacyVersion = RadioSettings.CurrentPrivacyPolicyVersion;
+    private bool _isClosed;
 
     public OnboardingWindow(RadioSettings settings, Action<RadioSettings> onSave, bool isReopen = false)
     {
@@ -45,22 +48,43 @@ public partial class OnboardingWindow : Window
         UpdateStepUi(animate: false, forward: true);
         Closed += (_, _) =>
         {
+            _isClosed = true;
             _probeCts?.Cancel();
             _probeCts?.Dispose();
             _probeCts = null;
         };
 
-        // 窗口加载后立刻在后台并发测速，等用户看完欢迎页和隐私政策滑到设置页时已经测好并自动选定最快线路。
-        Loaded += (_, _) => _ = ProbeMirrorsAsync(autoSelect: !_isReopen);
+        // 窗口加载后立刻在后台并发测速，等用户看完欢迎页和隐私政策滑到设置页时已经测好并自动选定最快线路；
+        // 同时静默拉取最新隐私政策并更新本地缓存。
+        Loaded += (_, _) =>
+        {
+            _ = ProbeMirrorsAsync(autoSelect: !_isReopen);
+            _ = RefreshPrivacyDocumentAsync();
+        };
     }
 
     private void LoadPrivacyDocument()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "PRIVACY.md");
-        var markdown = File.Exists(path)
-            ? File.ReadAllText(path)
-            : "# 隐私政策\n\n次元电台是一款本地运行的桌面程序，没有账号体系，没有遥测上报。";
+        var markdown = AppUpdateChecker.LoadBestLocalPrivacyMarkdown();
+        _loadedPrivacyVersion = AppUpdateChecker.ExtractPrivacyPolicyVersion(markdown);
         PrivacyViewer.Document = TextContentWindow.RenderMarkdown(markdown);
+    }
+
+    private async Task RefreshPrivacyDocumentAsync()
+    {
+        var version = typeof(OnboardingWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        var remote = await AppUpdateChecker.FetchPrivacyMarkdownAsync(version, _settings.PluginMirror);
+        if (string.IsNullOrWhiteSpace(remote) || _isClosed) return;
+
+        var remoteVersion = AppUpdateChecker.ExtractPrivacyPolicyVersion(remote);
+        if (string.CompareOrdinal(remoteVersion, _loadedPrivacyVersion) < 0) return;
+
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (_isClosed) return;
+            _loadedPrivacyVersion = remoteVersion;
+            PrivacyViewer.Document = TextContentWindow.RenderMarkdown(remote);
+        });
     }
 
     private void LoadInitialPreferences()
@@ -75,6 +99,8 @@ public partial class OnboardingWindow : Window
         IgnoreBrowserCheck.IsChecked = _settings.IgnoreBrowserSmtc;
         TrackToastCheck.IsChecked = _settings.TrackToastEnabled;
         TaskbarControllerCheck.IsChecked = _settings.TaskbarControllerEnabled;
+        LightingTakeoverCheck.IsChecked = _settings.LightingTakeoverEnabled;
+        PauseFullscreenCheck.IsChecked = _settings.WallpaperPauseMode != WallpaperPauseMode.Off;
         FollowCoverAccentCheck.IsChecked = _settings.FollowCoverAccent;
         TelemetryCheck.IsChecked = _settings.TelemetryEnabled;
         DownloadDirectoryBox.Text = _settings.DownloadDirectory;
@@ -232,10 +258,15 @@ public partial class OnboardingWindow : Window
         _settings.IgnoreBrowserSmtc = IgnoreBrowserCheck.IsChecked == true;
         _settings.TrackToastEnabled = TrackToastCheck.IsChecked == true;
         _settings.TaskbarControllerEnabled = TaskbarControllerCheck.IsChecked == true;
+        _settings.LightingTakeoverEnabled = LightingTakeoverCheck.IsChecked == true;
+        _settings.WallpaperPauseMode = PauseFullscreenCheck.IsChecked == true
+            ? (_settings.WallpaperPauseMode == WallpaperPauseMode.Off ? WallpaperPauseMode.Fullscreen : _settings.WallpaperPauseMode)
+            : WallpaperPauseMode.Off;
         _settings.FollowCoverAccent = FollowCoverAccentCheck.IsChecked == true;
         _settings.TelemetryEnabled = TelemetryCheck.IsChecked == true;
         _settings.DownloadDirectory = DownloadDirectoryBox.Text.Trim();
         _settings.OnboardingCompleted = true;
+        _settings.AcceptedPrivacyPolicyVersion = _loadedPrivacyVersion;
         _onSave(_settings);
     }
 

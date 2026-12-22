@@ -1,22 +1,15 @@
 namespace DimensionalRadio.Core.Wallpaper;
 
 /// <summary>
-/// libmpv DLL 在哪。它是运行时插件，扩展中心装到数据根下的 mpv 目录；
-/// 开发时没装运行时，就退回程序目录自带的那份。
+/// 随安装包内置的 libmpv 在哪。DLL 是程序目录下单独的 loose 文件，
+/// 替换成兼容的 LGPL 构建即可，不走扩展中心，也不校验哈希。
 /// </summary>
 public static class MpvLibrary
 {
-    /// <summary>运行时插件的安装目录。</summary>
-    public static string RuntimeDirectory => Path.Combine(AppPaths.Root, "mpv");
+    public static string BundledPath => Path.Combine(AppContext.BaseDirectory, "mpv", "libmpv-2.dll");
 
-    public static string ResolvePath()
-    {
-        var installed = Path.Combine(RuntimeDirectory, "libmpv-2.dll");
-        if (File.Exists(installed)) return installed;
-
-        return Path.Combine(AppContext.BaseDirectory, "mpv", "libmpv-2.dll");
-    }
+    public static string ResolvePath() => BundledPath;
 
     /// <summary>有没有可用的 DLL。界面拿它决定视频相关入口要不要灰掉。</summary>
-    public static bool IsAvailable() => File.Exists(ResolvePath());
+    public static bool IsAvailable() => File.Exists(BundledPath);
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -5,6 +6,7 @@ using System.Windows.Media;
 using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core;
 using DimensionalRadio.Core.Plugins;
+using DimensionalRadio.Core.Telemetry;
 using DimensionalRadio.Core.Themes;
 using DimensionalRadio.Plugins;
 
@@ -26,30 +28,42 @@ public sealed record BlockedPlugin(
 public sealed class PluginHost : IDisposable
 {
     private readonly RadioRuntime _runtime;
-    private readonly Dictionary<string, string> _trusted;
+    private readonly object _trustedGate = new();
+    private readonly Dictionary<string, HashSet<string>> _trusted;
     private readonly AudioSpectrumService _audioSpectrum = new();
+
+    /// <summary>同一个插件在这个时间窗里抛够次数就自动停用。</summary>
+    private const int CrashDisableThreshold = 3;
+    private static readonly TimeSpan CrashWindow = TimeSpan.FromMinutes(10);
+    private readonly Dictionary<string, List<DateTime>> _pluginCrashTimes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _autoDisabled = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _crashGate = new();
+
+    /// <summary>本次会话处于安全模式：不加载任何扩展，等正常退出一次后再恢复。</summary>
+    public bool SafeMode { get; }
 
     /// <summary>供主程序页面直接复用共享频谱引擎，避免再开第二条 WASAPI 采集。</summary>
     internal bool ReadAudioSpectrum(Span<float> destination) => _audioSpectrum.ReadLevels(destination);
 
     public PluginHost(RadioRuntime runtime, string directory,
-        IReadOnlyDictionary<string, string> trusted, PluginLoadResult result)
+        IReadOnlyDictionary<string, IReadOnlySet<string>> trusted, PluginLoadResult result, bool safeMode = false)
     {
         _runtime = runtime;
         Directory = directory;
-        _trusted = new Dictionary<string, string>(trusted, StringComparer.OrdinalIgnoreCase);
-        Rejected = result.Rejected;
+        SafeMode = safeMode;
+        _trusted = CloneTrusted(trusted);
+        Rejected = safeMode ? [] : result.Rejected;
 
         // 断网时也按上一次成功拉到的策略过滤，别让已知有问题的插件先跑起来。
         _securityPolicy = PluginSecurityPolicyCatalog.LoadCached() ?? PluginSecurityPolicy.Empty;
-        Loaded = FilterSecurityBlocked(result.Loaded, shutdown: false, replaceBlocks: true);
+        Loaded = safeMode ? [] : FilterSecurityBlocked(result.Loaded, shutdown: false, replaceBlocks: true);
 
         // 换歌/播放状态变化就喊面板重摆：跟随封面主色的频谱要跟着换颜色。
         runtime.StateChanged += OnRuntimeStateChanged;
         // 换主题或样式包时同步广播桌面面板，让跟随程序主题的组件实时换装。
         App.ThemeChanged += OnThemeChanged;
 
-        InitializePlugins();
+        if (!safeMode) InitializePlugins();
     }
 
     private void OnRuntimeStateChanged(object? sender, DimensionalRadio.Core.Models.RadioState e) => RefreshPanels();
@@ -57,7 +71,7 @@ public sealed class PluginHost : IDisposable
     private void OnThemeChanged() => RefreshPanels();
 
     /// <summary>
-    /// 清单刷新后把登记的文件 MD5 并进信任表，返回有没有变化。
+    /// 清单刷新后把登记的文件 SHA-256 并进信任表，返回有没有变化。
     /// 不并的话，新装的插件会被启动时那份旧表挡住，加载器直接拒绝。
     /// </summary>
     public bool Trust(IEnumerable<PluginEntry> entries)
@@ -66,29 +80,56 @@ public sealed class PluginHost : IDisposable
 
         foreach (var entry in entries)
         {
-            if (entry.HasFile) changed |= Register(entry.File!, entry.FileMd5!);
+            if (entry.HasFile) changed |= Register(entry.File!, entry.FileSha256!);
 
             foreach (var dep in entry.Deps ?? [])
             {
-                if (!string.IsNullOrWhiteSpace(dep.File) && !string.IsNullOrWhiteSpace(dep.Md5))
-                    changed |= Register(dep.File, dep.Md5);
+                if (!string.IsNullOrWhiteSpace(dep.File) && !string.IsNullOrWhiteSpace(dep.Sha256))
+                    changed |= Register(dep.File, dep.Sha256);
             }
         }
 
         return changed;
     }
 
-    private bool Register(string file, string md5)
+    private bool Register(string file, string sha256)
     {
-        // 表里已经有的文件不覆盖：本地装的是什么就以什么为准。
-        // 清单出了新版不该把手上这份挡在外面，升级由安装流程按真实文件重新登记。
-        if (_trusted.ContainsKey(file)) return false;
+        var normalized = sha256.Trim();
+        if (normalized.Length == 0) return false;
 
-        _trusted[file] = md5;
+        lock (_trustedGate)
+        {
+            if (!_trusted.TryGetValue(file, out var hashes))
+            {
+                hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                _trusted[file] = hashes;
+            }
+
+            if (!hashes.Add(normalized)) return false;
+        }
 
         // 只有文件真在插件目录里才值得为它重载一次：清单里大部分是没装的插件，
         // 每次首次打开扩展中心都白白把已加载插件全部重启一遍，桌面面板会集体闪一下。
         return File.Exists(Path.Combine(Directory, file));
+    }
+
+    private static Dictionary<string, HashSet<string>> CloneTrusted(IReadOnlyDictionary<string, IReadOnlySet<string>> source)
+    {
+        var copy = new Dictionary<string, HashSet<string>>(source.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (file, hashes) in source)
+            copy[file] = new HashSet<string>(hashes, StringComparer.OrdinalIgnoreCase);
+        return copy;
+    }
+
+    private IReadOnlyDictionary<string, IReadOnlySet<string>> SnapshotTrusted()
+    {
+        lock (_trustedGate)
+        {
+            var snapshot = new Dictionary<string, IReadOnlySet<string>>(_trusted.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var (file, hashes) in _trusted)
+                snapshot[file] = new HashSet<string>(hashes, StringComparer.OrdinalIgnoreCase);
+            return snapshot;
+        }
     }
 
     /// <summary>本地文件变了（安装、卸载、重载）就通知界面刷新。</summary>
@@ -98,7 +139,7 @@ public sealed class PluginHost : IDisposable
     /// 卸载插件上下文之前的收口：放正在跑的插件调用退出（歌词广播取消搜词这类）。
     /// 不掐断的话，调用栈把插件实例钉住，上下文卸不掉，文件句柄放不开。
     /// </summary>
-    public Action? OnBeforeUnload;
+    public event Action? OnBeforeUnload;
 
     /// <summary>
     /// 插件自己写了设置（频谱上点锁定这类）。参数是插件 id、设置项 key 和新值，
@@ -187,13 +228,15 @@ public sealed class PluginHost : IDisposable
 
         foreach (var panel in DesktopPanels.Where(panel => pluginId is null || panel.Id == pluginId))
         {
+            if (IsPluginAutoDisabled(panel.Id)) continue;
+
             try
             {
                 panel.RefreshPanel();
             }
             catch (Exception exception)
             {
-                RadioLog.Warn($"桌面面板 {panel.Name} 重摆失败", exception);
+                ReportPluginException(panel, exception, "刷新桌面面板");
             }
         }
     }
@@ -280,9 +323,11 @@ public sealed class PluginHost : IDisposable
         return kept;
     }
 
-    /// <summary>插件当前是否处于启用状态。未声明 enabled 设置的插件默认启用，设为 0 即停用。</summary>
+    /// <summary>插件当前是否处于启用状态。未声明 enabled 设置的插件默认启用，设为 0 或反复崩溃被停用都算关。</summary>
     public bool IsPluginEnabled(string pluginId)
     {
+        if (IsPluginAutoDisabled(pluginId)) return false;
+
         var value = GetSetting(pluginId, "enabled");
         if (string.IsNullOrEmpty(value))
         {
@@ -355,24 +400,228 @@ public sealed class PluginHost : IDisposable
     {
         var changed = 0;
 
-        foreach (var window in LockablePanels.SelectMany(plugin => plugin.ManagedWindows))
+        foreach (var plugin in LockablePanels)
         {
             try
             {
-                if (window.Locked == locked) continue;
+                foreach (var window in plugin.ManagedWindows)
+                {
+                    if (window.Locked == locked) continue;
 
-                window.SetLocked(locked);
-                changed++;
+                    window.SetLocked(locked);
+                    changed++;
+                }
             }
             catch (Exception exception)
             {
-                RadioLog.Warn("下发挂件锁定指令失败", exception);
+                ReportPluginException(plugin, exception, "下发挂件锁定指令");
             }
         }
 
         RadioLog.Info($"全体挂件{(locked ? "锁定" : "解锁")}：改了 {changed} 个窗口");
         PanelStateChanged?.Invoke();
         return changed;
+    }
+
+    /// <summary>自动停用的插件列表（诊断包和测试用）。</summary>
+    public IReadOnlyList<string> AutoDisabledPlugins
+    {
+        get
+        {
+            lock (_crashGate) return _autoDisabled.ToArray();
+        }
+    }
+
+    public bool IsPluginAutoDisabled(string pluginId)
+    {
+        lock (_crashGate) return _autoDisabled.Contains(pluginId);
+    }
+
+    /// <summary>用户手动把插件重新启用时清掉自动停用标记和崩溃计数，给它一次重新来过的机会。</summary>
+    public void ClearAutoDisabled(string pluginId)
+    {
+        lock (_crashGate)
+        {
+            _autoDisabled.Remove(pluginId);
+            _pluginCrashTimes.Remove(pluginId);
+        }
+    }
+
+    /// <summary>
+    /// 记录一次插件抛出的异常。同一个插件在 10 分钟内累计到 3 次就自动停用：
+    /// 落盘 enabled=0、关掉它的桌面窗口、上报匿名统计并弹窗告诉用户。
+    /// 用户主动取消、或者插件按契约抛的 PluginException 不算崩溃。
+    /// </summary>
+    public bool ReportPluginException(IRadioPlugin plugin, Exception exception, string operation) =>
+        ReportPluginException(plugin.Id, plugin.Name, plugin.Version, exception, operation);
+
+    public bool ReportPluginException(string pluginId, Exception exception, string operation)
+    {
+        var plugin = Loaded.FirstOrDefault(item => string.Equals(item.Id, pluginId, StringComparison.OrdinalIgnoreCase));
+        return ReportPluginException(pluginId, plugin?.Name ?? pluginId, plugin?.Version ?? string.Empty, exception, operation);
+    }
+
+    private bool ReportPluginException(string pluginId, string name, string version, Exception exception, string operation)
+    {
+        if (SafeMode || string.IsNullOrWhiteSpace(pluginId)) return false;
+        if (exception is OperationCanceledException or PluginException) return false;
+
+        var now = DateTime.UtcNow;
+        int count;
+        var disabledNow = false;
+
+        lock (_crashGate)
+        {
+            if (_autoDisabled.Contains(pluginId)) return false;
+
+            if (!_pluginCrashTimes.TryGetValue(pluginId, out var times))
+            {
+                times = [];
+                _pluginCrashTimes[pluginId] = times;
+            }
+
+            times.RemoveAll(time => now - time > CrashWindow);
+            times.Add(now);
+            count = times.Count;
+
+            if (count >= CrashDisableThreshold)
+            {
+                _autoDisabled.Add(pluginId);
+                disabledNow = true;
+            }
+        }
+
+        if (!disabledNow)
+        {
+            RadioLog.Warn($"[插件异常] {name}（{pluginId}）{operation}：{exception.GetType().Name}: {exception.Message}", exception);
+            return false;
+        }
+
+        RadioLog.Warn($"[插件异常] {name}（{pluginId}）在 {CrashWindow.TotalMinutes:0} 分钟内抛出 {count} 次异常，已自动停用（最后操作：{operation}）", exception);
+        DisableCrashedPlugin(pluginId, name, version, exception, operation, count);
+        return true;
+    }
+
+    private void DisableCrashedPlugin(string pluginId, string name, string version, Exception exception, string operation, int count)
+    {
+        // 启用开关先落盘，重启之后也不会再把它装回来。
+        _runtime.Settings.SetPluginValue(pluginId, "enabled", "0");
+        _runtime.SavePluginSettings();
+
+        var appVersion = typeof(PluginHost).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        UmamiTelemetry.TrackPluginCrash(_runtime.Store, new PluginCrashReport
+        {
+            AppVersion = appVersion,
+            PluginId = pluginId,
+            PluginName = name,
+            PluginVersion = version,
+            Operation = operation,
+            Crashes = count,
+            WindowMinutes = (int)CrashWindow.TotalMinutes,
+            ErrorType = exception.GetType().Name,
+            ErrorMessage = exception.Message
+        });
+
+        void NotifyUi()
+        {
+            // 桌面挂件给它最后一次机会按 enabled=0 把自己的窗口收掉；再失败也不重试了。
+            foreach (var panel in Loaded.OfType<IDesktopPanelPlugin>()
+                         .Where(item => string.Equals(item.Id, pluginId, StringComparison.OrdinalIgnoreCase)))
+            {
+                try
+                {
+                    panel.RefreshPanel();
+                }
+                catch (Exception refreshError)
+                {
+                    RadioLog.Warn($"[插件异常] {name} 停用后收窗口失败：{refreshError.Message}");
+                }
+            }
+
+            NotifySettingChanged(pluginId, "enabled", "0");
+            PanelStateChanged?.Invoke();
+            ShowAutoDisabledDialog(name);
+        }
+
+        var app = System.Windows.Application.Current;
+        if (app is null || app.Dispatcher.HasShutdownStarted)
+        {
+            NotifySettingChanged(pluginId, "enabled", "0");
+            PanelStateChanged?.Invoke();
+            return;
+        }
+
+        if (app.Dispatcher.CheckAccess()) NotifyUi();
+        else app.Dispatcher.BeginInvoke(NotifyUi);
+    }
+
+    private static void ShowAutoDisabledDialog(string name)
+    {
+        var app = System.Windows.Application.Current;
+        if (app is null || app.Dispatcher.HasShutdownStarted) return;
+
+        void Show()
+        {
+            try
+            {
+                Views.ConfirmWindow.Alert(app.MainWindow, "扩展已停用",
+                    $"「{name}」插件重复崩溃，次元电台已禁用。\n相关问题已上报。");
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn("显示插件停用提示失败", exception);
+            }
+        }
+
+        if (app.Dispatcher.CheckAccess()) Show();
+        else app.Dispatcher.BeginInvoke(Show);
+    }
+
+    /// <summary>从异常调用栈里找是不是插件程序集抛出来的；是的话记一次插件异常。</summary>
+    public bool TryReportExceptionFromStackTrace(Exception exception, string operation)
+    {
+        if (SafeMode || Loaded.Count == 0) return false;
+        var plugin = FindPluginInException(exception);
+        return plugin is not null && ReportPluginException(plugin, exception, operation);
+    }
+
+    private IRadioPlugin? FindPluginInException(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is AggregateException aggregate)
+            {
+                foreach (var inner in aggregate.InnerExceptions)
+                    if (FindPluginInException(inner) is { } nested) return nested;
+            }
+
+            StackFrame[] frames;
+            try
+            {
+                frames = new StackTrace(current, false).GetFrames() ?? [];
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var frame in frames)
+            {
+                var assembly = frame.GetMethod()?.DeclaringType?.Assembly;
+                if (assembly is null) continue;
+
+                var name = assembly.GetName().Name;
+                foreach (var plugin in Loaded)
+                {
+                    var pluginAssembly = plugin.GetType().Assembly;
+                    if (ReferenceEquals(pluginAssembly, assembly)
+                        || string.Equals(pluginAssembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase))
+                        return plugin;
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -514,7 +763,7 @@ public sealed class PluginHost : IDisposable
 
     /// <summary>
     /// 本地这个清单条目是什么状态：装没装、有没有更新。
-    /// 外部运行时（libmpv 这种）读不到版本号，只能拿文件 MD5 跟仓库登记的对；
+    /// 外部运行时（libmpv 这种）读不到版本号，只能拿文件 SHA-256 跟仓库登记的对；
     /// 自己编译的插件带程序集版本，还是按版本号比。
     /// </summary>
     public (bool Installed, bool UpdateAvailable) LocalState(PluginEntry entry)
@@ -539,10 +788,10 @@ public sealed class PluginHost : IDisposable
 
         if (entry.IsTool)
         {
-            var md5 = LocalFileMd5(entry);
-            if (md5 is null) return (false, false);
+            var hash = LocalFileSha256(entry);
+            if (hash is null) return (false, false);
 
-            var matches = string.Equals(md5, entry.FileMd5, StringComparison.OrdinalIgnoreCase);
+            var matches = string.Equals(hash, entry.FileSha256, StringComparison.OrdinalIgnoreCase);
             return (true, !matches);
         }
 
@@ -570,10 +819,10 @@ public sealed class PluginHost : IDisposable
     }
 
     /// <summary>
-    /// 本地这个插件文件的 MD5。工具和运行时装在自己目录，插件装插件目录。
+    /// 本地这个插件文件的 SHA-256。工具和运行时装在自己目录，插件装插件目录。
     /// 文件不在、或者清单没写文件名，返回 null。
     /// </summary>
-    public string? LocalFileMd5(PluginEntry entry)
+    public string? LocalFileSha256(PluginEntry entry)
     {
         if (!entry.HasFile) return null;
 
@@ -582,21 +831,25 @@ public sealed class PluginHost : IDisposable
 
         // 缓存跟着修改时间走：插件目录里换个 DLL，下次刷新就能看出来。
         var stamp = File.GetLastWriteTimeUtc(path);
-        if (_md5Cache.TryGetValue(path, out var cached) && cached.Stamp == stamp) return cached.Hash;
+        lock (_hashGate)
+        {
+            if (_hashCache.TryGetValue(path, out var cached) && cached.Stamp == stamp) return cached.Hash;
+        }
 
-        var hash = Md5Of(path);
-        _md5Cache[path] = new CachedHash(stamp, hash);
+        var hash = Sha256Of(path);
+        lock (_hashGate) _hashCache[path] = new CachedHash(stamp, hash);
         return hash;
     }
 
-    private static string Md5Of(string path)
+    private static string Sha256Of(string path)
     {
         using var stream = File.OpenRead(path);
-        return Convert.ToHexString(MD5.HashData(stream)).ToLowerInvariant();
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 
-    /// <summary>文件 MD5 按修改时间缓一下，省得每次筛列表都重读一遍几十 MB 的依赖。</summary>
-    private readonly Dictionary<string, CachedHash> _md5Cache = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>文件 SHA-256 按修改时间缓一下，省得每次筛列表都重读一遍几十 MB 的依赖。</summary>
+    private readonly object _hashGate = new();
+    private readonly Dictionary<string, CachedHash> _hashCache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly record struct CachedHash(DateTime Stamp, string Hash);
 
@@ -669,7 +922,7 @@ public sealed class PluginHost : IDisposable
         Reload();
     }
 
-    /// <summary>刚装好的文件逐个算 MD5 登记进信任表，覆盖旧值。</summary>
+    /// <summary>刚装好的文件逐个算 SHA-256 登记进内存里的信任表，覆盖旧值。</summary>
     private void TrustInstalled(PluginEntry entry)
     {
         var names = new List<string>();
@@ -681,14 +934,23 @@ public sealed class PluginHost : IDisposable
         foreach (var name in names)
         {
             var path = Path.Combine(Directory, name);
-            if (File.Exists(path)) files[name] = Md5Of(path);
+            if (File.Exists(path)) files[name] = Sha256Of(path);
         }
 
         if (files.Count == 0) return;
 
-        foreach (var (name, hash) in files) _trusted[name] = hash;
-
-        PluginIndexCache.Merge(files);
+        lock (_trustedGate)
+        {
+            foreach (var (name, hash) in files)
+            {
+                if (!_trusted.TryGetValue(name, out var hashes))
+                {
+                    hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    _trusted[name] = hashes;
+                }
+                hashes.Add(hash);
+            }
+        }
     }
 
     /// <summary>返回 false 表示有文件被占用，只记了待删、下次启动才彻底清掉。</summary>
@@ -767,10 +1029,26 @@ public sealed class PluginHost : IDisposable
         }
 
         _pendingDelete = ReadPendingDelete();
-        var result = PluginLoader.LoadAll(Directory, _trusted, _pendingDelete,
+
+        // 安全模式这轮不加载任何扩展，等正常退出后再恢复。
+        if (SafeMode)
+        {
+            Loaded = [];
+            Rejected = [];
+            Changed?.Invoke();
+            return;
+        }
+
+        var result = PluginLoader.LoadAll(Directory, SnapshotTrusted(), _pendingDelete,
             skipVerification: _runtime.Settings.AllowUnverifiedPlugins);
         Rejected = result.Rejected;
         Loaded = FilterSecurityBlocked(result.Loaded, shutdown: false, replaceBlocks: true);
+
+        // 新实例重新算崩溃次数，旧的计数别带到重载后的插件身上。
+        lock (_crashGate)
+        {
+            foreach (var plugin in Loaded) _pluginCrashTimes.Remove(plugin.Id);
+        }
 
         InitializePlugins();
 
@@ -785,13 +1063,15 @@ public sealed class PluginHost : IDisposable
         // 面板插件重载后按设置重新上桌（旧实例的窗口随进程内旧引用一起被丢弃）。
         foreach (var panel in DesktopPanels)
         {
+            if (IsPluginAutoDisabled(panel.Id)) continue;
+
             try
             {
                 panel.RefreshPanel();
             }
             catch (Exception exception)
             {
-                RadioLog.Warn($"桌面面板 {panel.Name} 重载失败", exception);
+                ReportPluginException(panel, exception, "重载桌面面板");
             }
         }
 
@@ -822,6 +1102,9 @@ public sealed class PluginHost : IDisposable
     {
         _runtime.StateChanged -= OnRuntimeStateChanged;
         App.ThemeChanged -= OnThemeChanged;
+        OnBeforeUnload?.Invoke();
+        foreach (var plugin in Loaded) TryShutdown(plugin);
+        Loaded = [];
         _audioSpectrum.Dispose();
     }
 
@@ -835,7 +1118,7 @@ public sealed class PluginHost : IDisposable
             }
             catch (Exception exception)
             {
-                RadioLog.Warn($"插件「{plugin.Id}」初始化失败", exception);
+                ReportPluginException(plugin, exception, "初始化");
             }
         }
     }
@@ -853,6 +1136,7 @@ public sealed class PluginHost : IDisposable
             // 先进内存再落盘，最后统一走宿主的通知：重摆面板 + 同步设置页。
             runtime.Settings.SetPluginValue(plugin.Id, key, value);
             runtime.SavePluginSettings();
+            if (key == "enabled" && value is "1" or "true" or "True") host.ClearAutoDisabled(plugin.Id);
             host.NotifySettingChanged(plugin.Id, key, value);
         }
 

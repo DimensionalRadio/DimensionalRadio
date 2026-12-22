@@ -189,9 +189,15 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <TextBlock Grid.Column="0" Text="{Binding SelectedWork.Work.Name, FallbackValue=未选择作品}"
-                               FontSize="{StaticResource Fs20}" FontWeight="SemiBold" VerticalAlignment="Center"
-                               Margin="0,0,12,0" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock Text="{Binding SelectedWork.Work.Name, FallbackValue=未选择作品}"
+                                   FontSize="{StaticResource Fs20}" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding SelectedWorkPackMeta}"
+                                   FontSize="{StaticResource Fs11}" Foreground="{DynamicResource MutedBrush}"
+                                   Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding HasSelectedWorkPackMeta, Converter={StaticResource BoolToVisibility}}" />
+                    </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Content="场景" Command="{Binding SwitchToScenesCommand}" Padding="14,7" FontSize="{StaticResource Fs13}">
@@ -374,7 +380,7 @@
                                                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.6">
                                                             <TextBlock Text="&#xE8B9;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs26}"
                                                                        Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" />
-                                                            <TextBlock Text="尚未绑定壁纸素材，点击右侧选片或本地文件" FontSize="{StaticResource Fs12}"
+                                                            <TextBlock Text="尚未绑定壁纸素材，点击右上角选片或本地文件" FontSize="{StaticResource Fs12}"
                                                                        Foreground="{DynamicResource MutedBrush}" Margin="0,8,0,0" HorizontalAlignment="Center" />
                                                         </StackPanel>
 
@@ -432,8 +438,7 @@
                                                     Margin="0,12,12,0">
                                             <Button Content="从视频源选片" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0"
                                                     Padding="12,6" FontSize="{StaticResource Fs12}"
-                                                    Command="{Binding OpenBiliPickerCommand}"
-                                                    Visibility="{Binding HasVideoSource, Converter={StaticResource BoolToVisibility}}" />
+                                                    Command="{Binding OpenBiliPickerCommand}" />
                                             <Button Content="本地文件" Margin="0,0,6,0" Padding="11,6" FontSize="{StaticResource Fs12}"
                                                     Background="#99121624" Foreground="#F4F8FF" BorderBrush="#38FFFFFF"
                                                     Style="{StaticResource GhostButton}" Command="{Binding BrowseResourceCommand}" />
@@ -459,6 +464,10 @@
                                                   IsChecked="{Binding EditSceneDefault}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="壁纸设置" Style="{StaticResource GhostButton}" Padding="10,5" FontSize="{StaticResource Fs12}"
+                                                Margin="0,0,6,0" ToolTip="调整当前壁纸的自定义属性"
+                                                Command="{Binding OpenWallpaperPropertiesCommand}"
+                                                Visibility="{Binding HasWallpaperProperties, Converter={StaticResource BoolToVisibility}}" />
                                         <Button Content="口令" Style="{StaticResource GhostButton}" Padding="10,5" FontSize="{StaticResource Fs12}"
                                                 ToolTip="复制单场景分享口令" Command="{Binding CopySceneShareCodeCommand}" />
                                         <Button Content="打包" Style="{StaticResource GhostButton}" Padding="10,5" FontSize="{StaticResource Fs12}"

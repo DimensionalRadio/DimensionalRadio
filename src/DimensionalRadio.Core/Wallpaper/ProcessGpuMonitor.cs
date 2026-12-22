@@ -14,27 +14,38 @@ public sealed class ProcessGpuMonitor : IDisposable
     private const uint PdhCstatusNewData = 0x00000001;
 
     private readonly string _counterPath;
+    private readonly int _ownPid;
     private IntPtr _query;
     private IntPtr _counter;
     private bool _hasBaseline;
+    private bool _usingAllPids;
     private bool _disposed;
 
     public ProcessGpuMonitor(int? processId = null)
     {
-        var pid = processId ?? Environment.ProcessId;
-        _counterPath = $"\\GPU Engine(pid_{pid}_*)\\Utilization Percentage";
+        _ownPid = processId ?? Environment.ProcessId;
+        _counterPath = $"\\GPU Engine(pid_{_ownPid}_*)\\Utilization Percentage";
     }
 
     /// <summary>
-    /// 采集一次当前进程的 GPU 占用率（0–100）。首次调用仅建立采样基准并返回 0。
+    /// 采集一次当前进程（及可选额外进程，如 WebView2 子进程树）的 GPU 占用率（0–100）。
+    /// 首次调用仅建立采样基准并返回 0。
     /// </summary>
-    public double SamplePercent()
+    public double SamplePercent(IReadOnlyCollection<int>? extraProcessIds = null)
     {
         if (_disposed) return 0;
 
+        var wantAllPids = extraProcessIds is { Count: > 0 };
+        if (wantAllPids != _usingAllPids)
+        {
+            ResetQuery();
+            _usingAllPids = wantAllPids;
+        }
+
         try
         {
-            if (!EnsureOpen()) return 0;
+            var path = _usingAllPids ? "\\GPU Engine(pid_*)\\Utilization Percentage" : _counterPath;
+            if (!EnsureOpen(path)) return 0;
 
             if (PdhCollectQueryData(_query) != 0)
             {
@@ -46,6 +57,14 @@ public sealed class ProcessGpuMonitor : IDisposable
             {
                 _hasBaseline = true;
                 return 0;
+            }
+
+            HashSet<int>? allowedPids = null;
+            if (_usingAllPids && extraProcessIds is not null)
+            {
+                allowedPids = new HashSet<int>(extraProcessIds.Count + 1) { _ownPid };
+                foreach (var pid in extraProcessIds)
+                    if (pid > 0) allowedPids.Add(pid);
             }
 
             uint bufferSize = 0;
@@ -76,6 +95,8 @@ public sealed class ProcessGpuMonitor : IDisposable
                     var instanceName = item.SzName != IntPtr.Zero
                         ? Marshal.PtrToStringUni(item.SzName) ?? string.Empty
                         : string.Empty;
+                    if (allowedPids is not null && !allowedPids.Contains(ExtractPid(instanceName)))
+                        continue;
                     var engine = ExtractEngineType(instanceName);
                     engineTotals[engine] = engineTotals.TryGetValue(engine, out var sum) ? sum + value : value;
                 }
@@ -102,14 +123,14 @@ public sealed class ProcessGpuMonitor : IDisposable
         }
     }
 
-    private bool EnsureOpen()
+    private bool EnsureOpen(string counterPath)
     {
         if (_query != IntPtr.Zero && _counter != IntPtr.Zero) return true;
 
         if (PdhOpenQueryW(null, IntPtr.Zero, out var query) != 0 || query == IntPtr.Zero)
             return false;
 
-        if (PdhAddEnglishCounterW(query, _counterPath, IntPtr.Zero, out var counter) != 0 || counter == IntPtr.Zero)
+        if (PdhAddEnglishCounterW(query, counterPath, IntPtr.Zero, out var counter) != 0 || counter == IntPtr.Zero)
         {
             PdhCloseQuery(query);
             return false;
@@ -119,6 +140,15 @@ public sealed class ProcessGpuMonitor : IDisposable
         _counter = counter;
         _hasBaseline = false;
         return true;
+    }
+
+    private static int ExtractPid(string instanceName)
+    {
+        if (!instanceName.StartsWith("pid_", StringComparison.OrdinalIgnoreCase)) return -1;
+        var rest = instanceName.AsSpan(4);
+        var sep = rest.IndexOf('_');
+        if (sep <= 0) return -1;
+        return int.TryParse(rest[..sep], out var pid) ? pid : -1;
     }
 
     private void ResetQuery()

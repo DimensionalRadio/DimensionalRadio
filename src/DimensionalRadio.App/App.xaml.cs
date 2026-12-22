@@ -8,6 +8,8 @@ using DimensionalRadio.App.Themes;
 using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using DimensionalRadio.Core.Diagnostics;
 using DimensionalRadio.Core.Media;
 using DimensionalRadio.Core.Plugins;
 using DimensionalRadio.Core.Themes;
@@ -26,6 +28,7 @@ public partial class App : Application
     private GlobalHotkeyManager? _hotkeys;
     private GpuOverloadGuard? _gpuGuard;
     private bool _topologyCheckRunning;
+    private bool _sessionStarted;
     private static ResourceDictionary? _paletteSlot;
 
     /// <summary>占用住这个命名互斥体，一个用户会话里就只能有一份在跑。</summary>
@@ -72,6 +75,7 @@ public partial class App : Application
         WindowAppearance.RegisterForAllWindows();
 
         DispatcherUnhandledException += OnUnhandledException;
+        CrashDumpWriter.Initialize();
 
         try
         {
@@ -85,11 +89,15 @@ public partial class App : Application
             }
 
             AppPaths.EnsureCreated();
+            var safeMode = CrashSession.Begin();
+            _sessionStarted = true;
+            if (safeMode) RadioLog.Warn("检测到上次异常退出，本次以安全模式启动：跳过扩展加载");
             SongTitleNormalizer.WarmUp();
 
             var settings = new SettingsStore();
             settings.Load();
             _settings = settings;
+            WpfColorManagement.Enabled = settings.Current.EnableIccColorManagement;
             ApplyColorScheme(settings.Current.ColorScheme);
 
             // 首次启动（或通过环境变量 DIMRADIO_SHOW_ONBOARDING=1 预览）先走三页引导流程。
@@ -106,10 +114,54 @@ public partial class App : Application
                     return;
                 }
             }
+            else
+            {
+                var privacyMarkdown = AppUpdateChecker.LoadBestLocalPrivacyMarkdown();
+                var parsedPrivacyVersion = AppUpdateChecker.ExtractPrivacyPolicyVersion(privacyMarkdown);
+                var currentPrivacyVersion = string.CompareOrdinal(
+                    parsedPrivacyVersion, RadioSettings.CurrentPrivacyPolicyVersion) > 0
+                    ? parsedPrivacyVersion
+                    : RadioSettings.CurrentPrivacyPolicyVersion;
+
+                if (!string.Equals(
+                    settings.Current.AcceptedPrivacyPolicyVersion,
+                    currentPrivacyVersion,
+                    StringComparison.Ordinal))
+                {
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    var accepted = Views.TextContentWindow.ShowPrivacyUpdatePrompt(null, privacyMarkdown);
+                    if (!accepted)
+                    {
+                        Shutdown();
+                        return;
+                    }
+
+                    settings.Current.AcceptedPrivacyPolicyVersion = currentPrivacyVersion;
+                    settings.Save(settings.Current);
+                }
+
+                // 后台静默更新隐私政策缓存，不阻塞冷启动。
+                var privacyAppVersion = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+                _ = AppUpdateChecker.FetchPrivacyMarkdownAsync(privacyAppVersion, settings.Current.PluginMirror);
+            }
 
             var library = new LibraryStore();
             _runtime = new RadioRuntime(library, settings);
             Runtime = _runtime;
+            _runtime.WebWallpaperErrorOccurred += (stage, errorType, message, webViewVersion) =>
+            {
+                var ver = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+                UmamiTelemetry.TrackWebWallpaperError(_settings, new WebWallpaperErrorReport
+                {
+                    AppVersion = ver,
+                    Stage = stage,
+                    ErrorType = errorType,
+                    ErrorMessage = message,
+                    WebViewVersion = webViewVersion
+                });
+            };
+            Microsoft.Win32.SystemEvents.SessionSwitch += OnSystemSessionSwitch;
+            Microsoft.Win32.SystemEvents.PowerModeChanged += OnSystemPowerModeChanged;
 
             // 用户可能在程序关着的时候手动删了视频：启动先按文件系统把壁纸记忆对一遍。
             _ = _runtime.ReconcileVideoMemoriesAsync();
@@ -134,20 +186,27 @@ public partial class App : Application
             var pluginDirectory = AppPaths.PluginDirectory;
             ProcessPendingDeletes();
             _ = Task.Run(CleanupUpdatePackages);
+            _ = Task.Run(CleanupLegacyMpv);
 
-            var trusted = await ResolveTrustedPluginsAsync(settings);
-            var loadResult = PluginLoader.LoadAll(pluginDirectory, trusted,
-                skipVerification: settings.Current.AllowUnverifiedPlugins);
+            var (trusted, trustNotice) = await ResolveTrustedPluginsAsync(settings);
+            var loadResult = safeMode
+                ? new PluginLoadResult([], [])
+                : PluginLoader.LoadAll(pluginDirectory, trusted, skipVerification: settings.Current.AllowUnverifiedPlugins);
 
-            RadioLog.Info($"插件目录 {pluginDirectory}：登记 {trusted.Count} 个，加载 {loadResult.Loaded.Count} 个，拒绝 {loadResult.Rejected.Count} 个");
+            if (safeMode) RadioLog.Info("安全模式：本次不加载任何扩展");
+            else RadioLog.Info($"插件目录 {pluginDirectory}：登记 {trusted.Count} 个，加载 {loadResult.Loaded.Count} 个，拒绝 {loadResult.Rejected.Count} 个");
 
-            var host = new PluginHost(_runtime, pluginDirectory, trusted, loadResult);
+            var host = new PluginHost(_runtime, pluginDirectory, trusted, loadResult, safeMode);
             Host = host;
+            _runtime.SetAudioSpectrumReader(host.ReadAudioSpectrum);
 
             var window = new MainWindow { DataContext = new MainViewModel(_runtime, host) };
             MainWindow = window;
             ShutdownMode = ShutdownMode.OnMainWindowClose;
             window.Show();
+
+            if (safeMode) window.ShowToast("上次异常退出，已进入安全模式，本次不加载扩展");
+            if (trustNotice is not null) window.ShowToast(trustNotice);
 
             // 没有歌的时候也要有桌面：把上次设的默认场景贴回去，别等第一首歌。
             _ = _runtime.RestoreDefaultSceneAsync();
@@ -166,13 +225,16 @@ public partial class App : Application
             // 桌面面板插件（频谱这类）按设置上桌。窗口出来后再喊，面板才能拿对工作区尺寸。
             foreach (var panel in host.DesktopPanels)
             {
+                if (host.IsPluginAutoDisabled(panel.Id)) continue;
+
                 try
                 {
                     panel.RefreshPanel();
                 }
                 catch (Exception exception)
                 {
-                    RadioLog.Warn($"桌面面板 {panel.Name} 启动失败", exception);
+                    if (!host.ReportPluginException(panel, exception, "启动桌面面板"))
+                        RadioLog.Warn($"桌面面板 {panel.Name} 启动失败", exception);
                 }
             }
 
@@ -243,9 +305,9 @@ public partial class App : Application
                 return;
             }
 
-            var monitorIndices = new List<int> { settings.WallpaperMonitor };
+            var monitorIndices = new List<int>(settings.EffectiveWallpaperMonitors());
             if (settings.ShowEnabled)
-                monitorIndices.Add(settings.ShowMonitor);
+                monitorIndices.AddRange(settings.EffectiveShowMonitors());
 
             var topology = await Task.Run(() => GpuTopology.Detect(monitorIndices));
             RadioLog.Info(topology.Describe());
@@ -432,6 +494,7 @@ public partial class App : Application
 
     private static string _activeScheme = "Dark";
     private static string? _coverAccentHex;
+    private static string? _wallpaperAccentHex;
 
     /// <summary>当前生效的封面主色覆盖值；未开启或未播放带封面曲目时为 null。</summary>
     public static string? ActiveCoverAccentHex => _coverAccentHex;
@@ -445,6 +508,18 @@ public partial class App : Application
         if (string.Equals(_coverAccentHex, normalized, StringComparison.OrdinalIgnoreCase)) return;
 
         _coverAccentHex = normalized;
+        ApplyColorScheme(_activeScheme);
+    }
+
+    /// <summary>
+    /// 动态覆盖当前主题的强调色（来自 WE 网页壁纸的 schemecolor）；传 null 交还给配色方案。
+    /// </summary>
+    public static void SetWallpaperAccentOverride(string? hex)
+    {
+        var normalized = string.IsNullOrWhiteSpace(hex) ? null : hex.Trim();
+        if (string.Equals(_wallpaperAccentHex, normalized, StringComparison.OrdinalIgnoreCase)) return;
+
+        _wallpaperAccentHex = normalized;
         ApplyColorScheme(_activeScheme);
     }
 
@@ -537,6 +612,32 @@ public partial class App : Application
         if (removed > 0) RadioLog.Info($"已清理 {removed} 个残留更新包文件");
     }
 
+    /// <summary>内置 libmpv 就位后，自动删掉老版本从扩展中心下载到数据目录里的外部 mpv。</summary>
+    private static void CleanupLegacyMpv()
+    {
+        if (!MpvLibrary.IsAvailable()) return;
+
+        var legacyDir = Path.Combine(AppPaths.Root, "mpv");
+        if (!Directory.Exists(legacyDir)) return;
+
+        var bundledDir = Path.GetDirectoryName(MpvLibrary.BundledPath);
+        if (!string.IsNullOrEmpty(bundledDir) &&
+            string.Equals(Path.GetFullPath(legacyDir).TrimEnd(Path.DirectorySeparatorChar),
+                          Path.GetFullPath(bundledDir).TrimEnd(Path.DirectorySeparatorChar),
+                          StringComparison.OrdinalIgnoreCase))
+            return;
+
+        try
+        {
+            Directory.Delete(legacyDir, recursive: true);
+            RadioLog.Info($"已清理老版本遗留的外部 libmpv 目录：{legacyDir}");
+        }
+        catch
+        {
+            // 若文件正被占用则先跳过，下次启动再清。
+        }
+    }
+
     /// <summary>上次卸载时删不掉的文件，趁现在插件还没加载，补删掉。</summary>
     private static void ProcessPendingDeletes()
     {
@@ -565,26 +666,25 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// 拿「文件名 → MD5」这张信任表：优先用上次拉到的缓存，没有缓存就现拉一次。
+    /// 拿「文件名 → SHA-256」信任表：优先读本地那份签过名的清单快照，没有或者验不过就现拉一份重建。
     /// 拉不到就不加载任何插件 —— 宁可少一个功能，也不要执行来路不明的代码。
+    /// 第二项是给用户的提示：本地信任表被改过（且已重建）时才不是 null。
     /// </summary>
-    private static async Task<IReadOnlyDictionary<string, string>> ResolveTrustedPluginsAsync(SettingsStore settings)
+    private static async Task<(IReadOnlyDictionary<string, IReadOnlySet<string>> Trusted, string? Notice)> ResolveTrustedPluginsAsync(SettingsStore settings)
     {
-        var cached = PluginIndexCache.Load();
-        if (cached.Count > 0) return cached;
+        var (tampered, cached) = PluginIndexCache.Load();
+        if (cached.Count > 0) return (cached, null);
 
         try
         {
+            // FetchAsync 验签通过后会把这份签名清单存回本地信任表。
             var entries = await new PluginCatalog(settings.Current.PluginMirror).FetchAsync();
-
-            // 首次运行没有缓存，就拿清单当初始信任表；之后就只看本地装了什么。
-            PluginIndexCache.Merge(PluginIndexCache.FromEntries(entries));
-            return PluginIndexCache.Load();
+            return (PluginIndexCache.FromEntries(entries), tampered ? "插件信任表被篡改，已重建插件信任表" : null);
         }
         catch (PluginFeedException exception)
         {
             RadioLog.Warn($"拉不到插件清单，这次不加载任何插件：{exception.Message}");
-            return cached;
+            return (cached, tampered ? "插件信任表被篡改，重建失败，本次不加载扩展" : null);
         }
     }
 
@@ -604,6 +704,57 @@ public partial class App : Application
 
     /// <summary>切换内置配色或样式包后广播，用于刷新左侧自定义图标与全部桌面组件。</summary>
     public static event Action? ThemeChanged;
+
+    /// <summary>
+    /// 统一安全加载样式包图片：先零解码校验体积与像素分辨率上限，再按长边封顶等比解码，
+    /// 避免极端长宽比图或超高像素“图片炸弹”吃爆内存。
+    /// </summary>
+    internal static ImageSource? LoadSafeThemeBitmap(
+        string? path,
+        int maxDecodeSide,
+        int maxSourceDimension,
+        long maxFileBytes)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+
+        try
+        {
+            var size = new FileInfo(path).Length;
+            if (size > maxFileBytes)
+            {
+                RadioLog.Warn($"样式包图片体积超限（{size} 字节），已跳过：{path}");
+                return null;
+            }
+
+            if (!ThemePackageStore.TryReadImageDimensions(path, out var width, out var height) ||
+                width <= 0 || height <= 0 || width > maxSourceDimension || height > maxSourceDimension)
+            {
+                RadioLog.Warn($"样式包图片分辨率超限或文件头无效（{width}×{height}），已跳过：{path}");
+                return null;
+            }
+
+            var sourceContext = WpfColorManagement.Enabled
+                ? WpfColorManagement.TryReadSourceColorContext(path)
+                : null;
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            if (width >= height)
+                bmp.DecodePixelWidth = Math.Min(width, maxDecodeSide);
+            else
+                bmp.DecodePixelHeight = Math.Min(height, maxDecodeSide);
+            bmp.UriSource = new Uri(path, UriKind.Absolute);
+            bmp.EndInit();
+            bmp.Freeze();
+            return WpfColorManagement.Apply(bmp, sourceContext);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn($"样式包图片加载失败：{path}", exception);
+            return null;
+        }
+    }
 
     public static void ApplyPalette(string scheme)
     {
@@ -644,8 +795,10 @@ public partial class App : Application
 
     private static void ApplyCoverAccentIfEnabled(ResourceDictionary palette)
     {
-        if (string.IsNullOrWhiteSpace(_coverAccentHex)) return;
-        if (ColorConverter.ConvertFromString(_coverAccentHex) is not Color accent) return;
+        // 封面主色优先；没开封面跟随或没有封面时，用网页壁纸自己的主题色。
+        var accentHex = !string.IsNullOrWhiteSpace(_coverAccentHex) ? _coverAccentHex : _wallpaperAccentHex;
+        if (string.IsNullOrWhiteSpace(accentHex)) return;
+        if (ColorConverter.ConvertFromString(accentHex) is not Color accent) return;
 
         palette["AccentBrush"] = new SolidColorBrush(accent);
         palette["AccentSoftBrush"] = new SolidColorBrush(Color.FromArgb(0x2A, accent.R, accent.G, accent.B));
@@ -819,13 +972,24 @@ public partial class App : Application
     {
         RadioLog.Error("未处理的界面异常", e.Exception);
         RadioLog.Info($"未处理异常堆栈：{e.Exception}");
+        // 界面异常通常可恢复，不在这里同步写全量 minidump，以免挂起进程冻结界面与壁纸。
+        CrashDumpWriter.WriteTextSummary(e.Exception, "界面未处理异常");
+
+        // 插件窗口自己弹的事件处理抛出来也能顺着调用栈找到是哪个插件。
+        var autoDisabled = Host?.TryReportExceptionFromStackTrace(e.Exception, "界面异常") == true;
+
         if (_settings is not null)
         {
             var appVersion = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
             UmamiTelemetry.TrackError(_settings, appVersion, e.Exception);
         }
-        MessageBox.Show($"出错了：{e.Exception.Message}\n\n详情在日志里：{AppPaths.LogDirectory}",
-            "次元电台", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+        // 已经弹出「扩展已停用」并说明已上报，就别再叠一个通用报错框。
+        if (!autoDisabled)
+        {
+            MessageBox.Show($"出错了：{e.Exception.Message}\n\n详情在日志里：{AppPaths.LogDirectory}",
+                "次元电台", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
 
         // 界面异常不拖着整个进程崩掉，用户还能继续用别的页面。
         e.Handled = true;
@@ -921,8 +1085,27 @@ public partial class App : Application
         Shutdown();
     }
 
+    private void OnSystemSessionSwitch(object sender, Microsoft.Win32.SessionSwitchEventArgs e)
+    {
+        if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionLock)
+            _runtime?.SetLightingSessionLocked(true);
+        else if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionUnlock)
+            _runtime?.SetLightingSessionLocked(false);
+    }
+
+    private void OnSystemPowerModeChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.Suspend)
+            _runtime?.SetLightingPowerSuspended(true);
+        else if (e.Mode == Microsoft.Win32.PowerModes.Resume)
+            _runtime?.SetLightingPowerSuspended(false);
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        Microsoft.Win32.SystemEvents.SessionSwitch -= OnSystemSessionSwitch;
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged;
+        if (_sessionStarted) CrashSession.EndCleanly();
         _gpuGuard?.Dispose();
         _hotkeys?.Dispose();
         Hotkeys = null;

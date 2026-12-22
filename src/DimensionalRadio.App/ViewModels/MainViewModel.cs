@@ -9,6 +9,7 @@ using DimensionalRadio.App.Views;
 using DimensionalRadio.Core;
 using DimensionalRadio.Core.Models;
 using DimensionalRadio.Core.Storage;
+using DimensionalRadio.Core.Themes;
 
 namespace DimensionalRadio.App.ViewModels;
 
@@ -51,7 +52,16 @@ public partial class MainViewModel : ObservableObject
     private DesktopLyricsWindow? _desktopLyrics;
     private TaskbarControllerWindow? _taskbarController;
     private readonly Dictionary<int, TrackToastWindow> _trackToasts = new();
+    private NoticeToastWindow? _noticeToast;
     private readonly LyricsBoard _lyricsBoard;
+    private bool _webLyricsActive;
+    private bool _pickingWebFile;
+    private long _lastWebLyricsPushMs;
+    private int _lastWebLyricIndex = -2;
+    private bool _lastWebLyricPlaying;
+    private string? _lastWebLyricText;
+    private DimensionalRadio.Plugins.LyricDocument? _lastWebLyricDoc;
+    private IReadOnlyList<DimensionalRadio.Core.Wallpaper.WallpaperLyricLine>? _lastWebLyricLines;
 
     private int _consoleSceneId;
     private string? _lastToastTrackKey;
@@ -83,12 +93,14 @@ public partial class MainViewModel : ObservableObject
         pluginHost.OnBeforeUnload += () => _lyricsBoard.StopBroadcast();
 
         Show = new ShowViewModel(runtime, pluginHost, Progress, _lyricsBoard);
+        ShowEditor = new ShowEditorViewModel(Show);
+        Show.EditorRequested += (_, _) => OpenShowEditor();
         Dashboard = new DashboardViewModel(runtime, Show, pluginHost);
         NowPlaying = new NowPlayingViewModel(runtime, Progress, pluginHost, _lyricsBoard);
         Library = new LibraryViewModel(runtime, pluginHost, Downloads);
         WallpaperCenter = new WallpaperCenterViewModel(runtime, Downloads, pluginHost);
         PluginCenter = new PluginCenterViewModel(runtime, pluginHost, Downloads);
-        Settings = new SettingsViewModel(runtime, pluginHost);
+        Settings = new SettingsViewModel(runtime, pluginHost, Downloads);
         PluginCenter.AttachSettings(Settings);
 
         NavEntries =
@@ -167,14 +179,16 @@ public partial class MainViewModel : ObservableObject
         };
 
         Settings.OpenPluginCenterRequested += (_, _) => SelectedNav = Nav("plugins");
-        Settings.OpenThemeStoreRequested += (_, _) =>
-        {
-            PluginCenter.KindFilter = "样式包";
-            SelectedNav = Nav("plugins");
-        };
 
         runtime.StateChanged += OnStateChanged;
         runtime.SettingsChanged += OnSettingsChanged;
+        runtime.WallpaperAccentChanged += OnWallpaperAccentChanged;
+        runtime.WebMediaTakenOver += OnWebMediaTakenOver;
+        runtime.WebLyricsSubscriptionChanged += OnWebLyricsSubscriptionChanged;
+        runtime.WebPickFileRequested += OnWebPickFileRequested;
+        _lyricsBoard.Updated += OnWebLyricsUpdated;
+        if (runtime.HasWebLyricsSubscriber)
+            OnWebLyricsSubscriptionChanged(this, true);
         PlayerLogoProvider.LogoReady += OnPlayerLogoReady;
         App.ThemeChanged += RefreshNavIcons;
         RefreshNavIcons();
@@ -197,6 +211,11 @@ public partial class MainViewModel : ObservableObject
     {
         _runtime.StateChanged -= OnStateChanged;
         _runtime.SettingsChanged -= OnSettingsChanged;
+        _runtime.WallpaperAccentChanged -= OnWallpaperAccentChanged;
+        _runtime.WebMediaTakenOver -= OnWebMediaTakenOver;
+        _runtime.WebLyricsSubscriptionChanged -= OnWebLyricsSubscriptionChanged;
+        _runtime.WebPickFileRequested -= OnWebPickFileRequested;
+        _lyricsBoard.Updated -= OnWebLyricsUpdated;
         PlayerLogoProvider.LogoReady -= OnPlayerLogoReady;
         App.ThemeChanged -= RefreshNavIcons;
         _progressTimer.Stop();
@@ -210,6 +229,11 @@ public partial class MainViewModel : ObservableObject
         _taskbarController?.Close();
         _taskbarController = null;
 
+        _noticeToast?.Close();
+        _noticeToast = null;
+
+        if (ShowEditor.IsOpen) ShowEditor.Close();
+        Settings.Detach();
         Show.Detach();
         Dashboard.Detach();
         WallpaperCenter.Detach();
@@ -231,25 +255,12 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private static ImageSource? LoadNavIcon(string path)
-    {
-        try
-        {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.UriSource = new Uri(path, UriKind.Absolute);
-            bmp.DecodePixelWidth = 32;
-            bmp.EndInit();
-            bmp.Freeze();
-            return bmp;
-        }
-        catch (Exception exception)
-        {
-            RadioLog.Warn($"导航图标加载失败：{path}", exception);
-            return null;
-        }
-    }
+    private static ImageSource? LoadNavIcon(string path) =>
+        App.LoadSafeThemeBitmap(
+            path,
+            maxDecodeSide: 32,
+            ThemePackageStore.MaxIconDimension,
+            ThemePackageStore.MaxIconBytes);
 
     /// <summary>播放进度，底部条和正在播放页共用这一份。</summary>
     public PlaybackProgress Progress { get; } = new();
@@ -264,6 +275,7 @@ public partial class MainViewModel : ObservableObject
     public LibraryViewModel Library { get; }
     public WallpaperCenterViewModel WallpaperCenter { get; }
     public ShowViewModel Show { get; }
+    public ShowEditorViewModel ShowEditor { get; }
     public PluginCenterViewModel PluginCenter { get; }
     public SettingsViewModel Settings { get; }
 
@@ -354,11 +366,8 @@ public partial class MainViewModel : ObservableObject
             TaskbarThumbnail.SetCover(playback.Artwork, force: coverEnhancedChanged);
         }
 
-        // 开启「强调色跟随音乐封面主色」时，随曲目封面实时更新全局强调色并广播给桌面挂件。
-        var coverAccentHex = _runtime.Settings.FollowCoverAccent && playback.HasSession
-            ? CoverAccentExtractor.ExtractHex(playback.Artwork)
-            : null;
-        App.SetCoverAccentOverride(coverAccentHex);
+        // 开启「强调色跟随音乐封面主色」时封面主色优先，否则用网页壁纸自己的主题色。
+        ApplyAccentOverrides();
 
         BackendText = _runtime.Wallpaper.IsAvailable
             ? _runtime.Wallpaper.ProviderName
@@ -503,6 +512,13 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void CloseNowPlaying() => IsNowPlayingOpen = false;
 
+    private void OpenShowEditor()
+    {
+        IsNowPlayingOpen = false;
+        var preset = Show.IsCustom ? Show.Definition : Show.CreateCustomPreset();
+        ShowEditor.Open(preset);
+    }
+
     /// <summary>关闭首次封面入口引导气泡并持久化，之后不再弹出。</summary>
     [RelayCommand]
     private void DismissCoverHint()
@@ -640,13 +656,13 @@ public partial class MainViewModel : ObservableObject
     private void SyncShowFullscreen()
     {
         var settings = _runtime.Settings;
-        if (!Show.Enabled || !settings.PauseOnFullscreen)
+        if (!Show.Enabled || (settings.WallpaperPauseMode == DimensionalRadio.Core.Storage.WallpaperPauseMode.Off && !settings.PauseOnBattery))
         {
             Show.SetFullscreenSuspended(false);
             return;
         }
 
-        Show.SetFullscreenSuspended(UpdateFullscreenBlocked());
+        Show.SetFullscreenSuspended(DimensionalRadio.Core.Wallpaper.FullscreenDetector.ShouldAutoPause(settings, out _));
     }
 
     /// <summary>
@@ -741,9 +757,167 @@ public partial class MainViewModel : ObservableObject
             SyncToastSettings(force: true);
         });
 
+    private void OnWallpaperAccentChanged(object? sender, EventArgs e) =>
+        Application.Current.Dispatcher.InvokeAsync(ApplyAccentOverrides);
+
+    private void ApplyAccentOverrides()
+    {
+        var playback = _runtime.State.Playback;
+        var coverAccentHex = playback.HasSession ? CoverAccentExtractor.ExtractHex(playback.Artwork) : null;
+        App.SetCoverAccentOverride(_runtime.Settings.FollowCoverAccent ? coverAccentHex : null);
+        App.SetWallpaperAccentOverride(_runtime.WallpaperAccentHex);
+        _runtime.SetLightingAccent(coverAccentHex ?? _runtime.WallpaperAccentHex);
+    }
+
     /// <summary>播放器图标在后台取好了，补到正在显示的通知上，不用等下次切歌。</summary>
     private void OnPlayerLogoReady() =>
         Application.Current.Dispatcher.InvokeAsync(() => UpdateToastMedia(_runtime.State));
+
+    private void OnWebMediaTakenOver(object? sender, EventArgs e) =>
+        Application.Current.Dispatcher.InvokeAsync(() =>
+        {
+            if (_notificationsSuspended || IsBlockedByFullscreen(_runtime.Settings)) return;
+            RadioLog.Info("[网页壁纸] 已接管媒体信息，弹出接管提示");
+            _noticeToast ??= new NoticeToastWindow();
+            _noticeToast.ShowToast("已接管媒体信息，并提供高清封面图", _runtime.WallpaperAccentHex);
+        });
+
+    private void OnWebPickFileRequested(object? sender, DimensionalRadio.Core.Wallpaper.WebPickFileRequest request)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+        dispatcher.InvokeAsync(() =>
+        {
+            if (_pickingWebFile)
+            {
+                _runtime.SendWebPickFileResult(request.RequestId, null);
+                return;
+            }
+            _pickingWebFile = true;
+            try
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = request.Accept switch
+                    {
+                        "image" => "选择背景图片",
+                        "video" => "选择背景视频",
+                        _ => "选择背景图片或视频"
+                    },
+                    Filter = DimensionalRadio.Core.Wallpaper.WebAssetStore.BuildDialogFilter(request.Accept)
+                };
+                var owner = Application.Current?.MainWindow;
+                var ok = owner is not null && owner.IsVisible ? dialog.ShowDialog(owner) == true : dialog.ShowDialog() == true;
+                var picked = ok ? DimensionalRadio.Core.Wallpaper.WebAssetStore.ImportFile(dialog.FileName) : null;
+                _runtime.SendWebPickFileResult(request.RequestId, picked);
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn("网页壁纸选择媒体文件失败", exception);
+                _runtime.SendWebPickFileResult(request.RequestId, null);
+            }
+            finally
+            {
+                _pickingWebFile = false;
+            }
+        });
+    }
+
+    private void OnWebLyricsSubscriptionChanged(object? sender, bool wants)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+        dispatcher.InvokeAsync(() =>
+        {
+            _webLyricsActive = wants;
+            _lyricsBoard.SetWebWallpaperWants(wants);
+            if (!wants)
+            {
+                _runtime.UpdateWallpaperLyrics(null);
+                return;
+            }
+            PushCurrentWebLyrics();
+        });
+    }
+
+    private void OnWebLyricsUpdated(LyricFrame frame)
+    {
+        if (!_webLyricsActive) return;
+        PushWebLyrics(frame);
+    }
+
+    private void PushCurrentWebLyrics()
+    {
+        var panel = _lyricsBoard.CurrentPanelFrame;
+        if (panel is null)
+        {
+            _runtime.UpdateWallpaperLyrics(null);
+            return;
+        }
+        var doc = panel.Document;
+        var index = panel.LineIndex;
+        var line = doc is not null && index >= 0 && index < doc.Lines.Count ? doc.Lines[index] : null;
+        var frame = new LyricFrame(
+            panel.Playing,
+            line?.Text ?? string.Empty,
+            line?.Translation,
+            line?.Romanization,
+            null,
+            panel.Elapsed,
+            line is not null ? Math.Max(0, line.End - line.Start) : 0);
+        PushWebLyrics(frame);
+    }
+
+    private void PushWebLyrics(LyricFrame frame)
+    {
+        var panel = _lyricsBoard.CurrentPanelFrame;
+        var doc = panel?.Document;
+        var activeIndex = panel?.LineIndex ?? -1;
+        var nowMs = Environment.TickCount64;
+        var docChanged = !ReferenceEquals(_lastWebLyricDoc, doc);
+        var stateChanged = docChanged
+            || activeIndex != _lastWebLyricIndex
+            || frame.Playing != _lastWebLyricPlaying
+            || !string.Equals(frame.Text, _lastWebLyricText, StringComparison.Ordinal);
+
+        if (!stateChanged && nowMs - _lastWebLyricsPushMs < 80) return;
+
+        _lastWebLyricsPushMs = nowMs;
+        _lastWebLyricIndex = activeIndex;
+        _lastWebLyricPlaying = frame.Playing;
+        _lastWebLyricText = frame.Text;
+
+        if (docChanged)
+        {
+            _lastWebLyricDoc = doc;
+            _lastWebLyricLines = doc?.Lines is { Count: > 0 }
+                ? doc.Lines.Select(line => new DimensionalRadio.Core.Wallpaper.WallpaperLyricLine(
+                    line.Start, line.Text, line.Translation, line.Romanization)).ToArray()
+                : [];
+        }
+
+        var activeWords = doc is not null && activeIndex >= 0 && activeIndex < doc.Lines.Count
+            ? doc.Lines[activeIndex].Words
+            : null;
+        var wordPayload = activeWords is { Count: > 0 }
+            ? activeWords.Select(word => new DimensionalRadio.Core.Wallpaper.WallpaperLyricWord(
+                word.Start, Math.Max(0, word.End - word.Start), word.Text)).ToArray()
+            : null;
+
+        var hasLyrics = !string.IsNullOrWhiteSpace(frame.Text) || (_lastWebLyricLines?.Count > 0);
+        _runtime.UpdateWallpaperLyrics(new DimensionalRadio.Core.Wallpaper.WallpaperLyricsState(
+            hasLyrics,
+            frame.Playing,
+            frame.Text,
+            frame.Translation ?? string.Empty,
+            frame.Romanization ?? string.Empty,
+            frame.Elapsed,
+            frame.Duration,
+            activeIndex,
+            _lastWebLyricLines,
+            wordPayload,
+            panel?.Position ?? 0));
+    }
 
     private void SyncToastSettings(bool force = false)
     {

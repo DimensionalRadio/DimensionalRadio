@@ -6,3 +6,12 @@ obj/
 
 # WPF 构建时生成的临时工程（每次构建随机后缀），不该进版本库
 *_wpftmp.csproj
+
+# 内置 libmpv 由 scripts/fetch-mpv.ps1 拉取，二进制不进版本库
+src/DimensionalRadio.App/mpv/
+
+# iCUE SDK 客户端库由 scripts/fetch-icue-sdk.ps1 拉取，二进制不进版本库
+src/DimensionalRadio.App/Assets/lighting/
+
+# 本地打包产物不进版本库
+dist/

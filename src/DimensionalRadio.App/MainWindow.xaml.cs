@@ -13,6 +13,7 @@ using DimensionalRadio.App.Views;
 using DimensionalRadio.Core;
 using DimensionalRadio.Core.Models;
 using DimensionalRadio.Core.Storage;
+using DimensionalRadio.Core.Themes;
 using DimensionalRadio.Core.Wallpaper;
 
 namespace DimensionalRadio.App;
@@ -30,6 +31,7 @@ public partial class MainWindow : Window
     private MainViewModel? _boundVm;
     private int _pageAnimVersion;
     private int _overlayAnimVersion;
+    private int _editorAnimVersion;
 
     /// <summary>记录程序自己刚复制出去的 DR1 口令，切回主窗口时不重复弹出导入窗。</summary>
     public static void MarkSelfCopiedShareCode(string code)
@@ -45,9 +47,78 @@ public partial class MainWindow : Window
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (_boundVm is not null) _boundVm.PropertyChanged -= OnViewModelPropertyChanged;
+        if (_boundVm is not null)
+        {
+            _boundVm.PropertyChanged -= OnViewModelPropertyChanged;
+            _boundVm.ShowEditor.PropertyChanged -= OnShowEditorPropertyChanged;
+        }
         _boundVm = e.NewValue as MainViewModel;
-        if (_boundVm is not null) _boundVm.PropertyChanged += OnViewModelPropertyChanged;
+        if (_boundVm is not null)
+        {
+            _boundVm.PropertyChanged += OnViewModelPropertyChanged;
+            _boundVm.ShowEditor.PropertyChanged += OnShowEditorPropertyChanged;
+        }
+    }
+
+    private void OnShowEditorPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ShowEditorViewModel.IsOpen))
+            AnimateShowEditorOverlay(_boundVm?.ShowEditor.IsOpen == true);
+    }
+
+    /// <summary>编辑器整窗淡入并轻微放大，退出时反向收一下再藏起来，和正在播放抽屉的节奏一致。</summary>
+    private void AnimateShowEditorOverlay(bool open)
+    {
+        var version = ++_editorAnimVersion;
+
+        if (open)
+        {
+            ResetEditorAnimations();
+            ShowEditorOverlay.Opacity = 0;
+            ShowEditorSlide.Y = 18;
+            ShowEditorScale.ScaleX = 0.985;
+            ShowEditorScale.ScaleY = 0.985;
+            ShowEditorOverlay.Visibility = Visibility.Visible;
+
+            ShowEditorOverlay.BeginAnimation(OpacityProperty,
+                new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = EaseOut });
+            ShowEditorSlide.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = EaseOut });
+            ShowEditorScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(0.985, 1, TimeSpan.FromMilliseconds(280)) { EasingFunction = EaseOut });
+            ShowEditorScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                new DoubleAnimation(0.985, 1, TimeSpan.FromMilliseconds(280)) { EasingFunction = EaseOut });
+            return;
+        }
+
+        if (ShowEditorOverlay.Visibility != Visibility.Visible) return;
+
+        var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = EaseIn };
+        fadeOut.Completed += (_, _) =>
+        {
+            if (version != _editorAnimVersion) return;
+            ResetEditorAnimations();
+            ShowEditorOverlay.Visibility = Visibility.Collapsed;
+        };
+        ShowEditorOverlay.BeginAnimation(OpacityProperty, fadeOut);
+        ShowEditorSlide.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(0, 14, TimeSpan.FromMilliseconds(160)) { EasingFunction = EaseIn });
+        ShowEditorScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(1, 0.99, TimeSpan.FromMilliseconds(160)) { EasingFunction = EaseIn });
+        ShowEditorScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+            new DoubleAnimation(1, 0.99, TimeSpan.FromMilliseconds(160)) { EasingFunction = EaseIn });
+    }
+
+    private void ResetEditorAnimations()
+    {
+        ShowEditorOverlay.BeginAnimation(OpacityProperty, null);
+        ShowEditorSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        ShowEditorScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        ShowEditorScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        ShowEditorOverlay.Opacity = 1;
+        ShowEditorSlide.Y = 0;
+        ShowEditorScale.ScaleX = 1;
+        ShowEditorScale.ScaleY = 1;
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -124,6 +195,17 @@ public partial class MainWindow : Window
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && _boundVm?.ShowEditor.IsOpen == true)
+        {
+            var editor = _boundVm.ShowEditor;
+            if (editor.SelectedItem is not null && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
+                editor.Select(null);
+            else
+                editor.Close();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape && _boundVm?.IsNowPlayingOpen == true)
         {
             _boundVm.IsNowPlayingOpen = false;
@@ -252,7 +334,33 @@ public partial class MainWindow : Window
 
     private void AskExit()
     {
-        switch (ExitConfirmWindow.Ask(this))
+        var runtime = App.Runtime;
+        if (runtime is not null)
+        {
+            switch (runtime.Settings.CloseBehavior)
+            {
+                case WindowCloseBehavior.MinimizeToTray:
+                    HideToTray();
+                    return;
+
+                case WindowCloseBehavior.Exit:
+                    _allowClose = true;
+                    Close();
+                    return;
+            }
+        }
+
+        var choice = ExitConfirmWindow.Ask(this, out var remember);
+        if (remember && runtime is not null && choice is ExitChoice.Tray or ExitChoice.Exit)
+        {
+            var updated = runtime.Settings.Clone();
+            updated.CloseBehavior = choice == ExitChoice.Tray
+                ? WindowCloseBehavior.MinimizeToTray
+                : WindowCloseBehavior.Exit;
+            runtime.UpdateSettings(updated);
+        }
+
+        switch (choice)
         {
             case ExitChoice.Exit:
                 _allowClose = true;
@@ -268,9 +376,15 @@ public partial class MainWindow : Window
     /// <summary>窗口真要关了，先把界面和运行时的连接断掉，免得往已经关掉的窗口上推状态。</summary>
     private void DetachViewModel()
     {
+        _dragLeaveTimer?.Stop();
+        _toastCts?.Cancel();
+        _toastCts?.Dispose();
+        _toastCts = null;
+
         if (_boundVm is not null)
         {
             _boundVm.PropertyChanged -= OnViewModelPropertyChanged;
+            _boundVm.ShowEditor.PropertyChanged -= OnShowEditorPropertyChanged;
             _boundVm = null;
         }
         if (DataContext is MainViewModel viewModel) viewModel.Detach();
@@ -307,7 +421,12 @@ public partial class MainWindow : Window
     /// <summary>样式包带来的背景图。传 null 就撤掉，回到纯色背景。</summary>
     public void ApplyBackdrop(string? imagePath)
     {
-        if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
+        var backdrop = App.LoadSafeThemeBitmap(
+            imagePath,
+            maxDecodeSide: 1280,
+            ThemePackageStore.MaxBackgroundDimension,
+            ThemePackageStore.MaxBackgroundBytes);
+        if (backdrop is null)
         {
             Backdrop.Visibility = Visibility.Collapsed;
             BackdropScrim.Visibility = Visibility.Collapsed;
@@ -315,27 +434,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        try
-        {
-            // 主窗口最大约 1240 宽，主题背景按 1280 解码，避免 4K 原图整张进内存。
-            var backdrop = new BitmapImage();
-            backdrop.BeginInit();
-            backdrop.CacheOption = BitmapCacheOption.OnLoad;
-            backdrop.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            backdrop.DecodePixelWidth = 1280;
-            backdrop.UriSource = new Uri(imagePath);
-            backdrop.EndInit();
-            backdrop.Freeze();
-            BackdropBrush.ImageSource = backdrop;
-            Backdrop.Visibility = Visibility.Visible;
-            BackdropScrim.Visibility = Visibility.Visible;
-        }
-        catch (Exception exception)
-        {
-            RadioLog.Warn($"背景图加载失败：{imagePath}", exception);
-            Backdrop.Visibility = Visibility.Collapsed;
-            BackdropScrim.Visibility = Visibility.Collapsed;
-        }
+        BackdropBrush.ImageSource = backdrop;
+        Backdrop.Visibility = Visibility.Visible;
+        BackdropScrim.Visibility = Visibility.Visible;
     }
 
     /// <summary>换主题时把标题栏也刷过来，不然窗口顶上一块黑。</summary>
@@ -357,7 +458,7 @@ public partial class MainWindow : Window
             _dragLeaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
             _dragLeaveTimer.Tick += (_, _) =>
             {
-                _dragLeaveTimer.Stop();
+                _dragLeaveTimer?.Stop();
                 DropOverlay.Visibility = Visibility.Collapsed;
             };
         }
@@ -425,13 +526,29 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 2. 拖入视频 / 图片 / 网页：在场景库页且已选中作品时，直接绑定到当前场景（或新建场景）。
-        var type = ResolveWallpaperType(file);
+        // 2. 拖入视频 / 图片 / 网页 / .drweb / Wallpaper Engine 项目：先解析成真正要存的路径和类型。
+        if (file.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                file = WebWallpaperPackager.Import(file).ProjectJsonPath;
+            }
+            catch (Exception ex)
+            {
+                ShowDropToast($"导入 .drweb 失败：{ex.Message}");
+                return;
+            }
+        }
+
+        var (type, resolvedPath, projectTitle) = WallpaperSource.ResolveSelection(file);
+        var displayName = string.IsNullOrWhiteSpace(projectTitle)
+            ? Path.GetFileName(resolvedPath)
+            : projectTitle;
         if (DataContext is MainViewModel vm &&
             vm.CurrentPage is LibraryViewModel &&
             vm.Library.SelectedWork is not null)
         {
-            vm.Library.AssignDroppedMedia(file, type);
+            vm.Library.AssignDroppedMedia(resolvedPath, type);
             return;
         }
 
@@ -439,7 +556,7 @@ public partial class MainWindow : Window
         var runtime = App.Runtime;
         if (type == SceneResourceType.Video && !MpvLibrary.IsAvailable())
         {
-            ShowDropToast("视频壁纸需要 libmpv，请先在扩展中心安装");
+            ShowDropToast("视频引擎缺失，请重新安装次元电台");
             return;
         }
 
@@ -453,14 +570,16 @@ public partial class MainWindow : Window
         {
             if (runtime.State.TrackId is null)
             {
-                var deskTitle = Path.GetFileNameWithoutExtension(file);
-                var error = await runtime.SetDefaultSceneAsync(file, type, deskTitle);
-                ShowDropToast(error ?? $"已将「{Path.GetFileName(file)}」设为桌面默认场景");
+                var deskTitle = !string.IsNullOrWhiteSpace(projectTitle)
+                ? projectTitle
+                : WallpaperSource.ResolveDisplayTitle(resolvedPath);
+                var error = await runtime.SetDefaultSceneAsync(resolvedPath, type, deskTitle);
+                ShowDropToast(error ?? $"已将「{displayName}」设为桌面默认场景");
                 return;
             }
 
-            var workName = await runtime.AssignWallpaperToCurrentTrackAsync(file, type);
-            ShowDropToast($"已将「{Path.GetFileName(file)}」设为「{workName}」壁纸");
+            var workName = await runtime.AssignWallpaperToCurrentTrackAsync(resolvedPath, type);
+            ShowDropToast($"已将「{displayName}」设为「{workName}」壁纸");
         }
         catch (Exception ex)
         {
@@ -498,26 +617,27 @@ public partial class MainWindow : Window
         if (data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0) return (DropKind.None, null);
 
         var first = files[0];
+        if (Directory.Exists(first))
+        {
+            var projectJson = Path.Combine(first, "project.json");
+            return File.Exists(projectJson) ? (DropKind.Media, projectJson) : (DropKind.None, null);
+        }
+
         if (!File.Exists(first)) return (DropKind.None, null);
+
+        if (string.Equals(Path.GetFileName(first), "project.json", StringComparison.OrdinalIgnoreCase))
+            return (DropKind.Media, first);
 
         var ext = Path.GetExtension(first).ToLowerInvariant();
         if (ext is ".drpack" or ".json") return (DropKind.Pack, first);
 
         if (ext is ".mp4" or ".webm" or ".mkv" or ".mov" or ".avi" or ".wmv"
             or ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif"
-            or ".html" or ".htm")
+            or ".html" or ".htm" or ".drweb")
             return (DropKind.Media, first);
 
         return (DropKind.None, null);
     }
-
-    private static SceneResourceType ResolveWallpaperType(string path) =>
-        Path.GetExtension(path).ToLowerInvariant() switch
-        {
-            ".html" or ".htm" => SceneResourceType.Web,
-            ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif" => SceneResourceType.Image,
-            _ => SceneResourceType.Video
-        };
 
     /// <summary>右下角弹出轻量反馈气泡，2.8 秒后自动淡出收回。</summary>
     public void ShowToast(string message) => ShowDropToast(message);
@@ -525,6 +645,7 @@ public partial class MainWindow : Window
     private async void ShowDropToast(string message)
     {
         _toastCts?.Cancel();
+        _toastCts?.Dispose();
         _toastCts = new CancellationTokenSource();
         var token = _toastCts.Token;
 

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 【已冻结 · 保留待用】WinRT 后台动态光效 + 稀疏 MSIX 包身份方案。当前版本改用 HidLampArrayBackend 直接走 HID；等有正式数字签名证书后再启用本目录。 -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap10 rescap">
+  <Identity Name="DimensionalRadio" Publisher="__PUBLISHER__" Version="__VERSION__" ProcessorArchitecture="neutral" />
+  <Properties>
+    <DisplayName>次元电台</DisplayName>
+    <PublisherDisplayName>Gorden-86</PublisherDisplayName>
+    <Logo>Assets\app-logo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Resources>
+    <Resource Language="zh-CN" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+  <Applications>
+    <Application Id="DimensionalRadio" Executable="DimensionalRadio.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements AppListEntry="none" DisplayName="次元电台" Description="次元电台 Dimensional Radio" BackgroundColor="transparent" Square150x150Logo="Assets\app-logo.png" Square44x44Logo="Assets\app-logo.png" />
+      <Extensions>
+        <!-- Windows 动态光效后台上报入口；没有它系统不会把应用列进“背景光控制” -->
+        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.lighting" Id="DimensionalRadioLighting" DisplayName="次元电台" />
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

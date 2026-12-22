@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -100,10 +101,12 @@ public sealed partial class WallpaperCard(WallpaperEntry entry) : ObservableObje
     /// </summary>
     public bool HasLocalFile => !string.IsNullOrWhiteSpace(_localPath) && File.Exists(_localPath);
 
-    public bool CanDownload => !IsDownloading && !string.IsNullOrWhiteSpace(Entry.Download);
+    public bool IsBuiltIn { get; init; }
+
+    public bool CanDownload => !IsBuiltIn && !IsDownloading && !string.IsNullOrWhiteSpace(Entry.Download);
     public bool CanSetDesktop => !IsDownloading;
 
-    public string DownloadText => IsDownloading ? "下载中" : HasLocalFile ? "重下" : "下载";
+    public string DownloadText => IsBuiltIn ? "内置" : IsDownloading ? "下载中" : HasLocalFile ? "重下" : "下载";
     public string DesktopText => IsDesktop ? "退出桌面" : "设为桌面";
 
     partial void OnIsDownloadingChanged(bool value)
@@ -178,13 +181,14 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         _videoWatcher = null;
         _localCts.Cancel();
         ResetOnlineThumbnails();
+        SetSelectedWallpaper(null);
         _localMetadata.Dispose();
     }
 
     public ObservableCollection<WallpaperCard> Wallpapers { get; } = [];
     public ObservableCollection<VideoItemVm> LocalVideos { get; } = [];
     public IReadOnlyList<string> Sections { get; } = [OnlineSection, LocalSection];
-    public IReadOnlyList<string> TagFilters { get; } = [AllTag, "推荐", "4K", "经典"];
+    public IReadOnlyList<string> TagFilters { get; } = [AllTag, "推荐", "网页", "4K", "经典"];
 
     [ObservableProperty] private string _selectedSection = OnlineSection;
     [ObservableProperty] private string _selectedTag = AllTag;
@@ -192,6 +196,28 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     [ObservableProperty] private string _localSummary = "下载目录为空";
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private bool _isLocalLoading;
+
+    /// <summary>右侧详情抽屉正在看的壁纸；null 时抽屉收起。</summary>
+    [ObservableProperty] private WallpaperDetailVm? _selectedWallpaper;
+    private bool _drawerOpen;
+
+    public bool IsDrawerOpen => SelectedWallpaper is not null;
+
+    partial void OnSelectedWallpaperChanged(WallpaperDetailVm? value)
+    {
+        var open = value is not null;
+        if (open == _drawerOpen) return;
+        _drawerOpen = open;
+        OnPropertyChanged(nameof(IsDrawerOpen));
+    }
+
+    private void SetSelectedWallpaper(WallpaperDetailVm? detail)
+    {
+        if (ReferenceEquals(SelectedWallpaper, detail)) return;
+        var previous = SelectedWallpaper;
+        SelectedWallpaper = detail;
+        previous?.Dispose();
+    }
 
     public bool IsOnlineTab => SelectedSection == OnlineSection;
     public bool IsLocalTab => SelectedSection == LocalSection;
@@ -205,6 +231,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         OnPropertyChanged(nameof(IsOnlineTab));
         OnPropertyChanged(nameof(IsLocalTab));
         StatusText = IsLocalTab ? LocalSummary : OnlineSummary;
+        SetSelectedWallpaper(null);
         if (IsLocalTab) _ = RefreshLocalAsync();
     }
 
@@ -235,35 +262,103 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     private Task RefreshAsync() => IsLocalTab ? RefreshLocalAsync() : LoadOnlineAsync();
 
     [RelayCommand]
+    private void OpenWebSdkDocs() =>
+        Shell.OpenUrl("https://github.com/Gorden-86/Dimensional-Radio-wallpaper/blob/main/web-sdk/README.md");
+
+    [RelayCommand]
     private void OpenSubmit()
     {
         var win = new WallpaperSubmitWindow { Owner = Application.Current?.MainWindow };
         win.ShowDialog();
     }
 
-    /// <summary>不在下载目录里的视频、图片，直接挑一个设成桌面。</summary>
+    /// <summary>选一个本地壁纸设成桌面；不在下载目录里的网页项目也会被本地页收进去。</summary>
     [RelayCommand]
     private async Task PickDefaultSceneAsync()
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
             Title = "选桌面壁纸",
-            Filter = "视频|*.mp4;*.webm;*.mkv;*.mov;*.avi;*.wmv|图片|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif|网页|*.html;*.htm|所有文件|*.*"
+            Filter = WallpaperSource.BuildDialogFilter()
         };
 
         if (dialog.ShowDialog() != true) return;
 
-        var type = Path.GetExtension(dialog.FileName).ToLowerInvariant() switch
+        var selectedPath = dialog.FileName;
+        if (selectedPath.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase))
         {
-            ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif" => SceneResourceType.Image,
-            ".html" or ".htm" => SceneResourceType.Web,
-            _ => SceneResourceType.Video
-        };
+            try
+            {
+                var imported = WebWallpaperPackager.Import(selectedPath);
+                selectedPath = imported.ProjectJsonPath;
+            }
+            catch (Exception ex)
+            {
+                StatusText = $"导入 .drweb 失败：{ex.Message}";
+                return;
+            }
+        }
 
-        var title = Path.GetFileNameWithoutExtension(dialog.FileName);
-        var error = await _runtime.SetDefaultSceneAsync(dialog.FileName, type, title);
-        StatusText = error ?? $"已把「{title}」设为桌面";
+        var (type, resolvedPath, projectTitle) = WallpaperSource.ResolveSelection(selectedPath);
+        var title = string.IsNullOrWhiteSpace(projectTitle) ? Path.GetFileNameWithoutExtension(resolvedPath) : projectTitle;
+        var error = await _runtime.SetDefaultSceneAsync(resolvedPath, type, title);
+        var message = error ?? $"已把「{title}」设为桌面";
+        if (IsLocalTab) await RefreshLocalAsync();
+        StatusText = message;
         RefreshDesktopFlags();
+    }
+
+    /// <summary>把本地网页壁纸（含 project.json）导出为加密认证的 .drweb 包。</summary>
+    [RelayCommand]
+    private void ExportLocalWeb(VideoItemVm? item)
+    {
+        if (item is not { CanExportDrweb: true }) return;
+
+        var owner = Application.Current.MainWindow;
+        var initialAuthor = !string.IsNullOrWhiteSpace(item.WebAuthor) ? item.WebAuthor : _runtime.Settings.PackAuthor;
+        var initialVersion = !string.IsNullOrWhiteSpace(item.WebVersion) ? item.WebVersion : "1.0";
+        if (!ConfirmWindow.TryPromptPackageExportMeta(
+            owner,
+            "导出网页壁纸包",
+            "壁纸名称：",
+            item.FileName,
+            initialAuthor,
+            initialVersion,
+            null,
+            out var name,
+            out var author,
+            out var version,
+            out _))
+        {
+            return;
+        }
+
+        if (!string.Equals(author, _runtime.Settings.PackAuthor, StringComparison.Ordinal))
+        {
+            var updated = _runtime.Settings.Clone();
+            updated.PackAuthor = author;
+            _runtime.UpdateSettings(updated);
+        }
+
+        var safeName = AppPaths.SanitizeName(string.IsNullOrWhiteSpace(name) ? item.FileName : name, "web-wallpaper");
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出网页壁纸包",
+            Filter = $"次元电台网页壁纸包 (*{WebWallpaperPackager.FileExtension})|*{WebWallpaperPackager.FileExtension}",
+            DefaultExt = WebWallpaperPackager.FileExtension,
+            FileName = $"{safeName}{WebWallpaperPackager.FileExtension}"
+        };
+        if (dialog.ShowDialog(owner) != true) return;
+
+        try
+        {
+            var count = WebWallpaperPackager.Export(item.FullPath, dialog.FileName, name, author, version);
+            StatusText = $"已导出网页壁纸包「{safeName}.drweb」（共 {count} 个文件）";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"导出 .drweb 失败：{ex.Message}";
+        }
     }
 
     private async Task LoadOnlineAsync()
@@ -290,7 +385,12 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 .ToDictionary(card => IndexKey(card.Entry), StringComparer.OrdinalIgnoreCase);
 
             ResetOnlineThumbnails();
+            SetSelectedWallpaper(null);
             _allWallpapers.Clear();
+            var officialCard = CreateBuiltInOfficialWebCard();
+            if (officialCard is not null && !items.Any(item => string.Equals(item.Id, officialCard.Entry.Id, StringComparison.OrdinalIgnoreCase)))
+                _allWallpapers.Add(officialCard);
+
             foreach (var item in items)
             {
                 item.Tags ??= [];
@@ -313,6 +413,12 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         catch (Exception exception)
         {
             RadioLog.Warn($"拉取壁纸仓库失败：{FeedUrl}", exception);
+            if (_allWallpapers.Count == 0 && CreateBuiltInOfficialWebCard() is { } fallbackCard)
+            {
+                _allWallpapers.Add(fallbackCard);
+                ApplyFilter();
+                RefreshDesktopFlags();
+            }
             StatusText = exception switch
             {
                 TaskCanceledException => "连接超时",
@@ -328,6 +434,42 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         }
     }
 
+    private static WallpaperCard? CreateBuiltInOfficialWebCard()
+    {
+        var sampleDir = Path.Combine(AppContext.BaseDirectory, "Assets", "samples", "album-stage");
+        var sampleProject = Path.Combine(sampleDir, "project.json");
+        if (!File.Exists(sampleProject)) return null;
+
+        var (_, resolvedPath, _) = WallpaperSource.ResolveSelection(sampleProject);
+        var project = WeWebProject.TryLoad(sampleProject);
+        var previewPath = Path.Combine(sampleDir, "preview.png");
+        var versionText = project is not null && !string.IsNullOrWhiteSpace(project.Version)
+            ? $"v{project.Version}"
+            : string.Empty;
+        var dateLine = string.Join(" · ", new[] { versionText, project?.Date ?? string.Empty }
+            .Where(part => !string.IsNullOrWhiteSpace(part)));
+        var card = new WallpaperCard(new WallpaperEntry
+        {
+            Id = "official-album-stage",
+            Title = !string.IsNullOrWhiteSpace(project?.Title) ? project.Title : "次元电台 · 专辑律动台",
+            Description = !string.IsNullOrWhiteSpace(project?.Description)
+                ? project.Description
+                : "官方网页引擎示例：专辑封面取色流光背景、旋转黑胶唱片卡片、实时音频频谱、桌面时钟、悬浮设置面板与外设灯效联动。",
+            Author = !string.IsNullOrWhiteSpace(project?.Author) ? project.Author : "次元电台官方",
+            Date = !string.IsNullOrWhiteSpace(dateLine) ? dateLine : "内置示例",
+            Cover = File.Exists(previewPath) ? previewPath : string.Empty,
+            Download = string.Empty,
+            Resolution = "自适应",
+            Kind = "web",
+            Tags = ["推荐", "网页"]
+        })
+        {
+            IsBuiltIn = true,
+            LocalPath = resolvedPath
+        };
+        return card;
+    }
+
     /// <summary>标签只做筛选，不改仓库里的原始顺序；4K 没打标签时按分辨率兜底。</summary>
     private void ApplyFilter()
     {
@@ -338,6 +480,8 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(EmptyText));
+        if (SelectedWallpaper is { IsOnline: true, Online: { } selected } && !Wallpapers.Contains(selected))
+            SetSelectedWallpaper(null);
     }
 
     /// <summary>壁纸中心视图回调：只加载并保留当前在线列表视口附近的封面。</summary>
@@ -404,18 +548,40 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             await _runtime.ReconcileVideoMemoriesAsync();
             if (token.IsCancellationRequested) return;
 
-            var list = await Task.Run(() => VideoDirectoryScanner.Scan(_runtime), token);
+            var list = await Task.Run(() => VideoDirectoryScanner.Scan(_runtime, includeWeb: true), token);
             if (token.IsCancellationRequested) return;
 
+            var selectedLocalPath = SelectedWallpaper?.Local?.FullPath;
             LocalVideos.Clear();
             foreach (var item in list) LocalVideos.Add(item);
             _localMetadata.Reset();
             RestoreDownloadedStates();
             RefreshDesktopFlags();
 
+            if (selectedLocalPath is not null)
+            {
+                var match = LocalVideos.FirstOrDefault(item =>
+                    string.Equals(item.FullPath, selectedLocalPath, StringComparison.OrdinalIgnoreCase));
+                if (match is not null)
+                {
+                    if (!ReferenceEquals(SelectedWallpaper?.Local, match))
+                        SetSelectedWallpaper(new WallpaperDetailVm(match));
+                }
+                else if (SelectedWallpaper?.IsLocal == true)
+                {
+                    SetSelectedWallpaper(null);
+                }
+            }
+
+            var videoCount = list.Count(item => !item.IsWeb);
+            var webCount = list.Count(item => item.IsWeb);
             LocalSummary = list.Count == 0
-                ? "下载目录里还没有视频"
-                : $"共 {list.Count} 个视频 · 总占用 {FormatBytes(list.Sum(item => item.Bytes))}";
+                ? "下载目录里还没有壁纸"
+                : webCount == 0
+                    ? $"共 {videoCount} 个视频 · 总占用 {FormatBytes(list.Sum(item => item.Bytes))}"
+                    : videoCount == 0
+                        ? $"共 {webCount} 个网页壁纸"
+                        : $"共 {list.Count} 个壁纸 · 视频 {videoCount} · 网页 {webCount}";
             StatusText = LocalSummary;
         }
         catch (OperationCanceledException)
@@ -440,7 +606,11 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         {
             var folderChanged = EnsureVideoWatcher();
             if (folderChanged) ReconcileFromDisk(refreshLocal: true);
-            else RefreshDesktopFlags();
+            else
+            {
+                RefreshDesktopFlags();
+                if (IsLocalTab) _ = RefreshLocalAsync();
+            }
         }));
     }
 
@@ -533,6 +703,69 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         return $"{size:0.#} {units[unit]}";
     }
 
+    [RelayCommand]
+    private void OpenOnlineDrawer(WallpaperCard? card)
+    {
+        if (card is not null) SetSelectedWallpaper(new WallpaperDetailVm(card));
+    }
+
+    [RelayCommand]
+    private void OpenLocalDrawer(VideoItemVm? item)
+    {
+        if (item is not null) SetSelectedWallpaper(new WallpaperDetailVm(item));
+    }
+
+    [RelayCommand]
+    private void CloseDrawer() => SetSelectedWallpaper(null);
+
+    [RelayCommand]
+    private async Task PreviewSelectedAsync()
+    {
+        var detail = SelectedWallpaper;
+        if (detail?.Online is { } card) await OpenPreviewAsync(card);
+        else if (detail?.Local is { IsWeb: false } item) OpenLocalPreview(item);
+    }
+
+    [RelayCommand]
+    private async Task SetSelectedDesktopAsync()
+    {
+        var detail = SelectedWallpaper;
+        if (detail?.Online is { } card) await SetAsDesktopAsync(card);
+        else if (detail?.Local is { } item) await SetLocalAsDesktopAsync(item);
+    }
+
+    [RelayCommand]
+    private async Task DownloadSelectedAsync()
+    {
+        if (SelectedWallpaper?.Online is { } card) await DownloadAsync(card);
+    }
+
+    [RelayCommand]
+    private void OpenSelectedSettings()
+    {
+        if (SelectedWallpaper?.Local is { } item) OpenLocalWallpaperSettings(item);
+    }
+
+    [RelayCommand]
+    private void RevealSelected()
+    {
+        var path = SelectedWallpaper?.RevealPath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            StatusText = "文件不存在";
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+        }
+        catch (Exception exception)
+        {
+            StatusText = exception.Message;
+        }
+    }
+
     /// <summary>点封面看动态壁纸。视频优先播正片，QQ 分享先换直链。</summary>
     [RelayCommand]
     private async Task OpenPreviewAsync(WallpaperCard? card)
@@ -565,7 +798,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
         if (!MpvLibrary.IsAvailable())
         {
-            StatusText = "预览要 libmpv，去扩展中心装";
+            StatusText = "视频引擎缺失，请重新安装";
             return;
         }
 
@@ -576,7 +809,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         window.Show();
     }
 
-    /// <summary>本地地址里的视频直接播磁盘文件，不再走网络解析。</summary>
+    /// <summary>本地视频直接播磁盘文件；网页壁纸暂时没有独立预览窗，有设置就打开设置，没有就提示去桌面查看。</summary>
     [RelayCommand]
     private void OpenLocalPreview(VideoItemVm? item)
     {
@@ -588,9 +821,20 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             return;
         }
 
+        if (item.IsWeb)
+        {
+            if (item.HasWallpaperSettings)
+            {
+                OpenLocalWallpaperSettings(item);
+                return;
+            }
+            StatusText = "网页壁纸请在桌面上查看";
+            return;
+        }
+
         if (!MpvLibrary.IsAvailable())
         {
-            StatusText = "预览要 libmpv，去扩展中心装";
+            StatusText = "视频引擎缺失，请重新安装";
             return;
         }
 
@@ -599,6 +843,25 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             Owner = Application.Current?.MainWindow
         };
         window.Show();
+    }
+
+    /// <summary>直接打开这张本地壁纸的属性面板，省得先切桌面再去场景库找入口。</summary>
+    [RelayCommand]
+    private void OpenLocalWallpaperSettings(VideoItemVm? item)
+    {
+        if (item is null || !item.IsWeb) return;
+        if (!File.Exists(item.FullPath))
+        {
+            StatusText = "文件不存在";
+            return;
+        }
+        if (_runtime.TryLoadWeProject(item.FullPath)?.HasEditableProperties != true)
+        {
+            StatusText = "这个壁纸没有可调设置";
+            return;
+        }
+
+        WallpaperPropertiesWindow.Show(Application.Current?.MainWindow, _runtime, item.FullPath);
     }
 
     /// <summary>在线卡片直接设成默认场景，没下过就先下；已是当前桌面则退出。</summary>
@@ -657,8 +920,10 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             return;
         }
 
-        var title = item.BoundScenes.FirstOrDefault() ?? Path.GetFileNameWithoutExtension(item.FileName);
-        var error = await _runtime.SetDefaultSceneAsync(item.FullPath, SceneResourceType.Video, title);
+        var (type, resolvedPath, projectTitle) = WallpaperSource.ResolveSelection(item.FullPath);
+        var title = item.BoundScenes.FirstOrDefault()
+                    ?? (string.IsNullOrWhiteSpace(projectTitle) ? Path.GetFileNameWithoutExtension(resolvedPath) : projectTitle);
+        var error = await _runtime.SetDefaultSceneAsync(resolvedPath, type, title);
         StatusText = error ?? $"已把「{title}」设为桌面";
         RefreshDesktopFlags();
     }
@@ -681,7 +946,8 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
         try
         {
-            var workName = await _runtime.AssignWallpaperToCurrentTrackAsync(item.FullPath, SceneResourceType.Video);
+            var (type, resolvedPath, _) = WallpaperSource.ResolveSelection(item.FullPath);
+            var workName = await _runtime.AssignWallpaperToCurrentTrackAsync(resolvedPath, type);
             StatusText = $"已绑定到「{workName}」";
             await RefreshLocalAsync();
         }
@@ -700,7 +966,8 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             return;
         }
 
-        _runtime.Library.UpdateScene(scene with { ResourcePath = item.FullPath, ResourceType = SceneResourceType.Video });
+        var (type, resolvedPath, _) = WallpaperSource.ResolveSelection(item.FullPath);
+        _runtime.Library.UpdateScene(scene with { ResourcePath = resolvedPath, ResourceType = type });
         StatusText = $"已绑定到「{scene.WorkName} · {scene.Name}」";
         await RefreshLocalAsync();
     }
@@ -740,7 +1007,19 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                              string.Equals(card.LocalPath, path, StringComparison.OrdinalIgnoreCase);
 
         foreach (var item in LocalVideos)
-            item.IsDesktop = string.Equals(item.FullPath, path, StringComparison.OrdinalIgnoreCase);
+            item.IsDesktop = SameWallpaperPath(item.FullPath, path);
+    }
+
+    /// <summary>网页项目可能一个记的是 project.json、一个记的是 index.html，按项目根目录算同一个壁纸。</summary>
+    private static bool SameWallpaperPath(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
+        if (string.Equals(left, right, StringComparison.OrdinalIgnoreCase)) return true;
+
+        var leftProject = WeWebProject.TryLoad(left);
+        var rightProject = WeWebProject.TryLoad(right);
+        return leftProject is not null && rightProject is not null &&
+               string.Equals(leftProject.RootDirectory, rightProject.RootDirectory, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>下载到壁纸目录。链接是 QQ 分享就先换成直链，再流式落盘。</summary>
@@ -1081,7 +1360,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             // 先把索引记录里路径仍然存在的文件认领掉，避免后面按名字匹配时被别的条目抢走。
             foreach (var card in _allWallpapers)
             {
-                if (card.IsDownloading) continue;
+                if (card.IsBuiltIn || card.IsDownloading) continue;
 
                 var entry = card.Entry;
                 var key = IndexKey(entry);
@@ -1108,7 +1387,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             // 再处理没有可用索引的条目：只从真实存在且尚未被认领的文件里找。
             foreach (var card in _allWallpapers)
             {
-                if (card.IsDownloading || card.LocalPath is not null) continue;
+                if (card.IsBuiltIn || card.IsDownloading || card.LocalPath is not null) continue;
 
                 var entry = card.Entry;
                 var expectedMd5 = NormalizeMd5(entry.Md5 ?? string.Empty);
@@ -1330,7 +1609,9 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             try
             {
                 token.ThrowIfCancellationRequested();
-                var bytes = await Http.GetByteArrayAsync(cover, token).ConfigureAwait(false);
+                var bytes = File.Exists(cover)
+                    ? await File.ReadAllBytesAsync(cover, token).ConfigureAwait(false)
+                    : await Http.GetByteArrayAsync(cover, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 var image = await Task.Run(() => DecodeThumbnail(bytes), token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();

@@ -100,7 +100,7 @@
                 <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,14,0,16" />
 
                 <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap">
-                    libmpv 由你自备 DLL 放到程序目录，按 LGPL 许可证分发使用，请遵守 LGPL 的授权要求。
+                    内置 libmpv 来自 DimensionalRadio-Mpv 的 LGPL-only 构建，许可证与构建信息放在程序目录的 mpv 文件夹，可自行替换为兼容版本。
                 </TextBlock>
             </StackPanel>
         </ScrollViewer>

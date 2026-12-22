@@ -1,0 +1,171 @@
+{
+  "title": "次元电台 · 专辑律动台",
+  "author": "次元电台官方",
+  "version": "1.1.0",
+  "date": "2026-12-20",
+  "description": "官方网页引擎示例：专辑封面取色流光背景、自定义图片/视频背景、旋转黑胶唱片与桌面播控、实时逐字歌词与罗马音、音频频谱、桌面时钟及外设灯效联动。",
+  "type": "web",
+  "file": "index.html",
+  "preview": "preview.png",
+  "contentrating": "Everyone",
+  "tags": [ "Music", "Official", "Sample" ],
+  "general": {
+    "supportsaudioprocessing": true,
+    "properties": {
+      "bgStyle": {
+        "order": 1,
+        "text": "背景风格",
+        "type": "combo",
+        "value": "silk",
+        "options": [
+          { "label": "丝绸", "value": "silk" },
+          { "label": "极光", "value": "aurora" },
+          { "label": "星云", "value": "nebula" },
+          { "label": "潮汐", "value": "waves" },
+          { "label": "渐变", "value": "gradient" }
+        ]
+      },
+      "colorSource": {
+        "order": 2,
+        "text": "配色来源",
+        "type": "combo",
+        "value": "album",
+        "options": [
+          { "label": "专辑封面", "value": "album" },
+          { "label": "青岚", "value": "cyan" },
+          { "label": "落日", "value": "sunset" },
+          { "label": "星紫", "value": "violet" },
+          { "label": "森屿", "value": "emerald" },
+          { "label": "自定义", "value": "custom" }
+        ]
+      },
+      "schemecolor": {
+        "order": 3,
+        "text": "自定义主色",
+        "type": "color",
+        "value": "0.35 0.65 1.0"
+      },
+      "particleDensity": {
+        "order": 4,
+        "text": "粒子密度",
+        "type": "slider",
+        "min": 0,
+        "max": 100,
+        "value": 45
+      },
+      "vignette": {
+        "order": 5,
+        "text": "暗角强度",
+        "type": "slider",
+        "min": 0,
+        "max": 100,
+        "value": 40
+      },
+      "bgFile": {
+        "order": 6,
+        "text": "自定义背景（图片 / 视频）",
+        "type": "file",
+        "value": ""
+      },
+      "playerStyle": {
+        "order": 10,
+        "text": "播放器样式",
+        "type": "combo",
+        "value": "full",
+        "options": [
+          { "label": "完整", "value": "full" },
+          { "label": "紧凑", "value": "compact" },
+          { "label": "隐藏", "value": "hidden" }
+        ]
+      },
+      "showVinyl": {
+        "order": 11,
+        "text": "显示黑胶唱片",
+        "type": "bool",
+        "value": true
+      },
+      "glassOpacity": {
+        "order": 12,
+        "text": "卡片透明度",
+        "type": "slider",
+        "min": 10,
+        "max": 90,
+        "value": 42
+      },
+      "showSettingsBtn": {
+        "order": 13,
+        "text": "显示桌面设置按钮",
+        "type": "bool",
+        "value": true
+      },
+      "showLyrics": {
+        "order": 14,
+        "text": "显示实时歌词",
+        "type": "bool",
+        "value": true
+      },
+      "showRomanization": {
+        "order": 15,
+        "text": "显示罗马音",
+        "type": "bool",
+        "value": true
+      },
+      "spectrumStyle": {
+        "order": 20,
+        "text": "频谱样式",
+        "type": "combo",
+        "value": "bars",
+        "options": [
+          { "label": "柱状", "value": "bars" },
+          { "label": "镜像", "value": "mirrored" },
+          { "label": "曲线", "value": "wave" },
+          { "label": "星点", "value": "dots" },
+          { "label": "关闭", "value": "off" }
+        ]
+      },
+      "spectrumHeight": {
+        "order": 21,
+        "text": "频谱高度",
+        "type": "slider",
+        "min": 30,
+        "max": 100,
+        "value": 65
+      },
+      "clockEnabled": {
+        "order": 30,
+        "text": "显示时钟",
+        "type": "bool",
+        "value": true
+      },
+      "clockPosition": {
+        "order": 31,
+        "text": "时钟位置",
+        "type": "combo",
+        "value": "top-right",
+        "options": [
+          { "label": "右上", "value": "top-right" },
+          { "label": "左上", "value": "top-left" },
+          { "label": "顶部居中", "value": "top-center" }
+        ]
+      },
+      "clockShowDate": {
+        "order": 32,
+        "text": "显示日期",
+        "type": "bool",
+        "value": true
+      },
+      "mouseParallax": {
+        "order": 40,
+        "text": "鼠标视差",
+        "type": "bool",
+        "value": true
+      },
+      "lightingSync": {
+        "order": 41,
+        "text": "外设灯效联动",
+        "type": "bool",
+        "value": true
+      }
+    }
+  }
+}

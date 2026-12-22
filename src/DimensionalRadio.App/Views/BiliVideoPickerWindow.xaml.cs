@@ -74,7 +74,7 @@ public partial class BiliVideoPickerWindow : Window
         {
             if (!_player.Attach(handle)) PreviewHint.Text = "预览启动失败";
         };
-        PreviewHint.Text = _player.IsAvailable ? "选一集点「预览」" : "没找到 libmpv，预览用不了";
+        PreviewHint.Text = _player.IsAvailable ? "选一集点「预览」" : "视频引擎缺失，预览用不了";
 
         _previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _previewTimer.Tick += (_, _) => UpdatePreview();
@@ -202,7 +202,7 @@ public partial class BiliVideoPickerWindow : Window
 
         if (!_player.IsAvailable)
         {
-            PreviewHint.Text = "没找到 libmpv，预览用不了";
+            PreviewHint.Text = "视频引擎缺失，预览用不了";
             return;
         }
 

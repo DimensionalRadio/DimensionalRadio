@@ -173,7 +173,7 @@
                                 <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs18}"
                                            Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
                                 <TextBlock Text="动态壁纸与壁纸中心" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
-                                <TextBlock Text="监听播放状态自动切场景，也可在壁纸中心下载或导入本地视频" Style="{StaticResource Caption}"
+                                <TextBlock Text="支持视频、图片与网页壁纸，监听播放自动切场景并支持多屏显示" Style="{StaticResource Caption}"
                                            TextWrapping="Wrap" Margin="0,4,0,0" />
                             </StackPanel>
                         </Border>
@@ -218,7 +218,14 @@
                 </StackPanel>
 
                 <Border Grid.Row="1" Style="{StaticResource Card}" Padding="18,14">
-                    <FlowDocumentScrollViewer x:Name="PrivacyViewer" VerticalScrollBarVisibility="Auto" />
+                    <FlowDocumentScrollViewer x:Name="PrivacyViewer" VerticalScrollBarVisibility="Auto">
+                        <FlowDocumentScrollViewer.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="复制" Command="ApplicationCommands.Copy" />
+                                <MenuItem Header="全选" Command="ApplicationCommands.SelectAll" />
+                            </ContextMenu>
+                        </FlowDocumentScrollViewer.ContextMenu>
+                    </FlowDocumentScrollViewer>
                 </Border>
             </Grid>
 
@@ -343,7 +350,37 @@
 
                             <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,3" />
 
-                            <!-- 7. 强调色跟随封面主色 -->
+                            <!-- 7. 外设灯效接管 -->
+                            <Grid Margin="0,9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="外设灯效接管" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
+                                    <TextBlock Text="支持华硕 / 蓝天同方笔记本键盘、机械键盘与主流外设" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <CheckBox x:Name="LightingTakeoverCheck" Grid.Column="1" Style="{StaticResource Check}" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,3" />
+
+                            <!-- 8. 全屏自动暂停壁纸 -->
+                            <Grid Margin="0,9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="全屏时自动节能" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" />
+                                    <TextBlock Text="全屏游戏或应用时自动暂停壁纸与演出，可在设置内切换释放内存" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <CheckBox x:Name="PauseFullscreenCheck" Grid.Column="1" Style="{StaticResource Check}" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,3" />
+
+                            <!-- 9. 强调色跟随封面主色 -->
                             <Grid Margin="0,9">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -355,7 +392,7 @@
 
                             <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,3" />
 
-                            <!-- 8. 发送匿名使用统计 -->
+                            <!-- 10. 发送匿名使用统计 -->
                             <Grid Margin="0,9">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -434,7 +471,7 @@
                                 </Border>
                                 <TextBlock Text="在「扩展中心」按需装功能" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock Grid.Row="2" Text="安装 libmpv（视频壁纸引擎）、在线歌词、远程遥控、哔哩哔哩视频源，以及歌词面板、媒体卡片、动态天气等桌面挂件。"
+                            <TextBlock Grid.Row="2" Text="安装在线歌词、远程遥控、哔哩哔哩视频源，以及歌词面板、媒体卡片、动态天气等桌面挂件。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
                         </Grid>
                     </Border>
@@ -477,7 +514,7 @@
                                 </Border>
                                 <TextBlock Text="「壁纸中心」与「场景库」" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock Grid.Row="2" Text="在「壁纸中心」下载在线或选择本地壁纸，或在「场景库」为作品配好视频并拖放本地文件，切歌命中即自动切换。"
+                            <TextBlock Grid.Row="2" Text="在「壁纸中心」体验内置网页壁纸、导入加密 .drweb 包或下载在线素材；在「场景库」支持 B 站 / 壁纸中心二选一选片并自动切换。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
                         </Grid>
                     </Border>
@@ -508,7 +545,7 @@
                                 </Border>
                                 <TextBlock Text="「桌面演出」与「正在播放」" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock Grid.Row="2" Text="点击左下角底栏封面或首页播放卡可上滑打开「正在播放」，关联曲目或导入字幕；在「演出」页可开启舞台特效。"
+                            <TextBlock Grid.Row="2" Text="点击左下角封面可展开「正在播放」设置壁纸与歌词；在「演出」页使用悬浮图层编辑器定制桌面舞台并导出 .drshow 分享。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
                         </Grid>
                     </Border>
@@ -537,9 +574,9 @@
                                 <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}" Padding="7,2" Margin="0,0,8,0">
                                     <TextBlock Text="04" FontSize="{StaticResource Fs11}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                                 </Border>
-                                <TextBlock Text="灵动岛与扩展配置" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="外设灯效与听歌足迹" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock Grid.Row="2" Text="灵动岛与任务栏控制器支持歌词显示与播控；点开「扩展中心」里的已装扩展即可直接调节配置。"
+                            <TextBlock Grid.Row="2" Text="灯光页支持多品牌外设与笔记本键盘背光及自动息灯；在「设置 → 关于 → 听歌足迹」可查看纯本地统计并生成分享卡片。"
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" />
                         </Grid>
                     </Border>

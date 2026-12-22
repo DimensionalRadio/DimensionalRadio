@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -29,6 +30,30 @@ public sealed record GpuOverloadReport
     public string ShowName { get; init; } = string.Empty;
 }
 
+/// <summary>插件在时间窗内反复抛异常、被自动停用时上报的事件数据。</summary>
+public sealed record PluginCrashReport
+{
+    public required string AppVersion { get; init; }
+    public required string PluginId { get; init; }
+    public string PluginName { get; init; } = string.Empty;
+    public string PluginVersion { get; init; } = string.Empty;
+    public string Operation { get; init; } = string.Empty;
+    public int Crashes { get; init; }
+    public int WindowMinutes { get; init; }
+    public string ErrorType { get; init; } = string.Empty;
+    public string ErrorMessage { get; init; } = string.Empty;
+}
+
+/// <summary>网页壁纸引擎异常诊断快照（初始化失败、加载失败、渲染进程崩溃或脚本未捕获错误）。</summary>
+public sealed record WebWallpaperErrorReport
+{
+    public required string AppVersion { get; init; }
+    public required string Stage { get; init; }
+    public string ErrorType { get; init; } = string.Empty;
+    public string ErrorMessage { get; init; } = string.Empty;
+    public string WebViewVersion { get; init; } = string.Empty;
+}
+
 /// <summary>
 /// 极简匿名使用统计（Umami Cloud /api/send）：
 /// - 使用本地随机生成的统一匿名 ID（payload.id），支持跨天/跨网络准确去重并将启动与崩溃关联；
@@ -42,6 +67,8 @@ public static partial class UmamiTelemetry
     private const string Hostname = "dimensionalradio.app";
 
     private static readonly HttpClient Http = CreateClient();
+    private static readonly ConcurrentDictionary<string, long> WebErrorCooldowns = new(StringComparer.OrdinalIgnoreCase);
+    private const long WebErrorThrottleMs = 60_000;
 
     private static HttpClient CreateClient()
     {
@@ -123,6 +150,46 @@ public static partial class UmamiTelemetry
         SendAsync(payload);
     }
 
+    /// <summary>上报网页壁纸引擎报错（同类错误 60 秒内最多一次），跟随 TelemetryEnabled 开关。</summary>
+    public static void TrackWebWallpaperError(SettingsStore store, WebWallpaperErrorReport report)
+    {
+        if (!store.Current.TelemetryEnabled) return;
+
+        var key = $"{report.Stage}:{report.ErrorType}";
+        var now = Environment.TickCount64;
+        if (WebErrorCooldowns.TryGetValue(key, out var last) && now - last < WebErrorThrottleMs)
+            return;
+        WebErrorCooldowns[key] = now;
+
+        var id = EnsureClientId(store);
+        var payload = new
+        {
+            type = "event",
+            payload = new
+            {
+                website = WebsiteId,
+                hostname = Hostname,
+                url = $"/v/{report.AppVersion}",
+                title = $"DimensionalRadio v{report.AppVersion}",
+                language = CultureInfo.CurrentUICulture.Name,
+                referrer = "",
+                id,
+                name = "web_wallpaper_error",
+                data = new
+                {
+                    version = report.AppVersion,
+                    os = Environment.OSVersion.Version.ToString(),
+                    webview = report.WebViewVersion,
+                    stage = report.Stage,
+                    type = report.ErrorType,
+                    message = SanitizeMessage(report.ErrorMessage)
+                }
+            }
+        };
+
+        SendAsync(payload);
+    }
+
     /// <summary>
     /// 上报一次 GPU 过载保护。和 app_error 一样走匿名事件；只在用户开着统计时发。
     /// 记录触发时正在放什么，便于判断是片源、画质增强还是演出叠层把显卡压满的。
@@ -176,6 +243,45 @@ public static partial class UmamiTelemetry
             $"CPU {report.CpuPercent:0.#}% / 内存 {report.RamPercent:0.#}%");
     }
 
+    /// <summary>上报一次插件反复崩溃被自动停用；只在用户开着统计时发，异常消息先脱敏再带。</summary>
+    public static void TrackPluginCrash(SettingsStore store, PluginCrashReport report)
+    {
+        if (!store.Current.TelemetryEnabled) return;
+
+        var id = EnsureClientId(store);
+        var payload = new
+        {
+            type = "event",
+            payload = new
+            {
+                website = WebsiteId,
+                hostname = Hostname,
+                url = $"/v/{report.AppVersion}",
+                title = $"DimensionalRadio v{report.AppVersion}",
+                language = CultureInfo.CurrentUICulture.Name,
+                referrer = "",
+                id,
+                name = "plugin_crash",
+                data = new
+                {
+                    version = report.AppVersion,
+                    os = Environment.OSVersion.Version.ToString(),
+                    plugin_id = report.PluginId,
+                    plugin_name = SanitizeMessage(report.PluginName),
+                    plugin_version = report.PluginVersion,
+                    operation = SanitizeMessage(report.Operation),
+                    crashes = report.Crashes,
+                    window_minutes = report.WindowMinutes,
+                    error_type = report.ErrorType,
+                    message = SanitizeMessage(report.ErrorMessage)
+                }
+            }
+        };
+
+        SendAsync(payload);
+        RadioLog.Info($"[统计] 插件重复崩溃：{report.PluginName}（{report.PluginId}）{report.Crashes} 次 / {report.WindowMinutes} 分钟");
+    }
+
     private static void SendAsync(object body)
     {
         var json = JsonSerializer.Serialize(body);
@@ -195,15 +301,35 @@ public static partial class UmamiTelemetry
         });
     }
 
-    /// <summary>剥离盘符路径与用户名，并截断过长文本，避免异常消息泄露任何本地隐私。</summary>
+    /// <summary>剥离盘符路径、UNC 路径与用户名，并截断过长文本，避免异常消息泄露任何本地隐私。</summary>
     private static string SanitizeMessage(string? message)
     {
         if (string.IsNullOrWhiteSpace(message)) return string.Empty;
-        var clean = WindowsPathRegex().Replace(message, "<path>");
+        var clean = message;
+
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrEmpty(userProfile))
+            clean = clean.Replace(userProfile, "<user>", StringComparison.OrdinalIgnoreCase)
+                         .Replace(userProfile.Replace('\\', '/'), "<user>", StringComparison.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrEmpty(AppPaths.Root))
+            clean = clean.Replace(AppPaths.Root, "<app>", StringComparison.OrdinalIgnoreCase)
+                         .Replace(AppPaths.Root.Replace('\\', '/'), "<app>", StringComparison.OrdinalIgnoreCase);
+
+        clean = WindowsPathRegex().Replace(clean, "<path>");
+        clean = UncPathRegex().Replace(clean, "<path>");
+
+        var userName = Environment.UserName;
+        if (!string.IsNullOrEmpty(userName) && userName.Length >= 2)
+            clean = clean.Replace(userName, "<user>", StringComparison.OrdinalIgnoreCase);
+
         clean = clean.Replace('\r', ' ').Replace('\n', ' ').Trim();
         return clean.Length > 160 ? clean[..160] + "…" : clean;
     }
 
-    [GeneratedRegex(@"[A-Za-z]:\\[^\s""'<>|]+")]
+    [GeneratedRegex(@"[A-Za-z]:[\\/][^\r\n""'<>|]+")]
     private static partial Regex WindowsPathRegex();
+
+    [GeneratedRegex(@"\\\\[^\s\\""'<>|]+\\[^\r\n""'<>|]+")]
+    private static partial Regex UncPathRegex();
 }

@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="DimensionalRadio.app" />
+  <!-- 【已冻结 · 保留待用】原 WinRT 后台动态光效方案的身份声明；当前改用 HidLampArrayBackend 直接走 HID，等有正式数字签名后再启用稀疏 MSIX。
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1"
+        publisher="CN=Gorden-86"
+        packageName="DimensionalRadio"
+        applicationId="DimensionalRadio" />
+  -->
 
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>

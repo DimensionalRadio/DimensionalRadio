@@ -13,6 +13,7 @@
             <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="{DynamicResource PanelAltBrush}" />
@@ -91,8 +92,9 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="30,4,28,24">
-        <Grid.RowDefinitions>
+    <Grid>
+        <Grid Margin="30,4,28,24">
+            <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
@@ -123,6 +125,9 @@
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource Fs11_5}" VerticalAlignment="Center"
                            Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
+                <Button Content="我也想制作壁纸" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
+                        Command="{Binding OpenWebSdkDocsCommand}"
+                        ToolTip="查看次元电台网页壁纸 SDK 文档与示例" />
                 <Button Content="投稿壁纸" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
                         Command="{Binding OpenSubmitCommand}"
                         Visibility="{Binding IsOnlineTab, Converter={StaticResource BoolToVisibility}}" />
@@ -148,7 +153,8 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Style="{StaticResource WallpaperCardBorder}" ToolTip="{Binding Description}">
+                                <Border Style="{StaticResource WallpaperCardBorder}" ToolTip="{Binding Description}"
+                                                MouseLeftButtonUp="OnOnlineCardMouseLeftButtonUp">
                                     <StackPanel>
                                         <Grid Height="156">
                                             <Border CornerRadius="{StaticResource R10}" ClipToBounds="True"
@@ -156,8 +162,8 @@
                                                 <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
                                             </Border>
 
-                                            <Button Style="{StaticResource WallpaperCoverButton}" ToolTip="预览"
-                                                    Command="{Binding DataContext.OpenPreviewCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            <Button Style="{StaticResource WallpaperCoverButton}" ToolTip="查看详情"
+                                                    Command="{Binding DataContext.OpenOnlineDrawerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding}" />
 
                                             <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
@@ -325,7 +331,8 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Style="{StaticResource WallpaperCardBorder}" ToolTip="{Binding FullPath}">
+                                    <Border Style="{StaticResource WallpaperCardBorder}" ToolTip="{Binding FullPath}"
+                                            MouseLeftButtonUp="OnLocalCardMouseLeftButtonUp">
                                         <StackPanel>
                                             <Grid Height="156">
                                                 <Border CornerRadius="{StaticResource R10}" ClipToBounds="True"
@@ -338,9 +345,8 @@
                                                     </Grid>
                                                 </Border>
 
-                                                <Button Style="{StaticResource WallpaperCoverButton}" ToolTip="预览"
-                                                        IsEnabled="{Binding CanOperate}"
-                                                        Command="{Binding DataContext.OpenLocalPreviewCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                <Button Style="{StaticResource WallpaperCoverButton}" ToolTip="查看详情"
+                                                        Command="{Binding DataContext.OpenLocalDrawerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         CommandParameter="{Binding}" />
 
                                                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
@@ -350,18 +356,48 @@
                                                         Visibility="{Binding IsDesktop, Converter={StaticResource BoolToVisibility}}">
                                                     <TextBlock Text="当前桌面" FontSize="{StaticResource Fs10_5}" Foreground="White" />
                                                 </Border>
+
+                                                <Button HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
+                                                        Width="28" Height="28" Cursor="Hand"
+                                                        Tag="{Binding}" Click="OnLocalWallpaperSettingsClick"
+                                                        ToolTip="壁纸设置"
+                                                        Visibility="{Binding HasWallpaperSettings, Converter={StaticResource BoolToVisibility}}">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border x:Name="GearBg" CornerRadius="{StaticResource R8}"
+                                                                    Background="#CC0F1118" BorderBrush="#33FFFFFF" BorderThickness="1">
+                                                                <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets"
+                                                                           FontSize="{StaticResource Fs12}"
+                                                                           Foreground="{DynamicResource AccentBrush}"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="GearBg" Property="Background" Value="#E61A1F2E" />
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                </Button>
                                             </Grid>
 
                                             <TextBlock Text="{Binding FileName}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
                                                        Margin="2,10,2,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" />
 
-                                            <Border CornerRadius="{StaticResource R6}" Padding="7,2" Margin="2,6,2,0"
-                                                    HorizontalAlignment="Left" Background="{Binding BadgeBackground}"
-                                                    ToolTip="{Binding BindingText}">
-                                                <TextBlock Text="{Binding BindingText}" FontSize="{StaticResource Fs10_5}"
-                                                           Foreground="{Binding BadgeForeground}"
-                                                           TextTrimming="CharacterEllipsis" />
-                                            </Border>
+                                            <StackPanel Orientation="Horizontal" Margin="2,6,2,0">
+                                                <Border CornerRadius="{StaticResource R6}" Padding="7,2" Margin="0,0,5,0"
+                                                        Background="#2638BDF8"
+                                                        Visibility="{Binding ShowKindBadge, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock Text="网页" FontSize="{StaticResource Fs10_5}" Foreground="#7DD3FC" />
+                                                </Border>
+                                                <Border CornerRadius="{StaticResource R6}" Padding="7,2"
+                                                        Background="{Binding BadgeBackground}"
+                                                        ToolTip="{Binding BindingText}">
+                                                    <TextBlock Text="{Binding BindingText}" FontSize="{StaticResource Fs10_5}"
+                                                               Foreground="{Binding BadgeForeground}"
+                                                               MaxWidth="190" TextTrimming="CharacterEllipsis" />
+                                                </Border>
+                                            </StackPanel>
 
                                             <Grid Margin="2,10,2,0">
                                                 <Grid.ColumnDefinitions>
@@ -369,25 +405,17 @@
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
 
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding SizeText}" FontSize="{StaticResource Fs11}"
-                                                               Foreground="{DynamicResource MutedBrush}" />
-                                                    <TextBlock Text="{Binding Resolution, StringFormat='· {0}'}" FontSize="{StaticResource Fs11}"
-                                                               Margin="4,0,0,0" Foreground="{DynamicResource MutedBrush}">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding Resolution}" Value="">
-                                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                </StackPanel>
+                                                <TextBlock Grid.Column="0" Text="{Binding CardMetaText}" FontSize="{StaticResource Fs11}"
+                                                           Margin="0,0,8,0" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource MutedBrush}"
+                                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding CardMetaText}" />
 
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                                    <Button Style="{StaticResource WallpaperDownloadButton}" Content="导出" Margin="0,0,5,0"
+                                                            Visibility="{Binding CanExportDrweb, Converter={StaticResource BoolToVisibility}}"
+                                                            Command="{Binding DataContext.ExportLocalWebCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                            CommandParameter="{Binding}"
+                                                            ToolTip="导出为加密的 .drweb 网页壁纸包" />
                                                     <Button Style="{StaticResource WallpaperDownloadButton}" Content="绑定场景"
                                                             IsEnabled="{Binding CanOperate}"
                                                             Tag="{Binding}" Click="OnBindLocalSceneClick" />
@@ -407,11 +435,202 @@
 
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
                                 Visibility="{Binding IsLocalEmpty, Converter={StaticResource BoolToVisibility}}">
-                        <TextBlock Text="下载目录里还没有视频" FontSize="{StaticResource Fs14}" HorizontalAlignment="Center"
+                        <TextBlock Text="下载目录里还没有壁纸" FontSize="{StaticResource Fs14}" HorizontalAlignment="Center"
                                    Foreground="{DynamicResource MutedBrush}" />
                     </StackPanel>
                 </Grid>
             </Grid>
+        </Grid>
+        </Grid>
+
+        <!-- 右侧滑出详情抽屉（点击卡片打开；点空白或 Esc 关闭） -->
+        <Grid x:Name="DrawerOverlay" Visibility="Collapsed">
+            <Border x:Name="DrawerBackdrop" Background="#7A060913" Opacity="0"
+                    MouseLeftButtonUp="OnDrawerBackdropClick" />
+
+            <Border x:Name="DrawerPanel" Width="452" HorizontalAlignment="Right"
+                    Background="{DynamicResource BgBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,0,0,0"
+                    Padding="24,20,20,20"
+                    DataContext="{Binding SelectedWallpaper}">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="DrawerSlide" X="460" />
+                </Border.RenderTransform>
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="32" ShadowDepth="-4" Direction="180" Opacity="0.45" />
+                </Border.Effect>
+
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 头部：类型图标 + 标题/副标题 + 关闭 -->
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Width="48" Height="48" CornerRadius="13"
+                                Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                Margin="0,0,14,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding KindGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs20}"
+                                       Foreground="{DynamicResource AccentBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding Title}" FontSize="{StaticResource Fs18}" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}" Padding="7,1"
+                                        Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding KindText}" FontSize="{StaticResource Fs10_5}" Foreground="{DynamicResource AccentBrush}" />
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Caption}"
+                                       Margin="0,4,0,0" TextTrimming="CharacterEllipsis"
+                                       Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+
+                        <Button Grid.Column="2" Style="{StaticResource IconButton}" Width="32" Height="32"
+                                VerticalAlignment="Top" ToolTip="关闭 (Esc)"
+                                Command="{Binding DataContext.CloseDrawerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                            <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs11}" />
+                        </Button>
+                    </Grid>
+
+                    <!-- 操作栏：桌面/预览/下载/壁纸设置/绑定/位置 -->
+                    <WrapPanel Grid.Row="1" Margin="0,16,0,8">
+                        <Button Content="{Binding DesktopText}" Padding="16,7" FontSize="{StaticResource Fs12_5}"
+                                Margin="0,0,8,8" IsEnabled="{Binding CanSetDesktop}"
+                                Command="{Binding DataContext.SetSelectedDesktopCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsDesktop}" Value="False">
+                                            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                                            <Setter Property="BorderBrush" Value="Transparent" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+
+                        <Button Content="{Binding PreviewText}" Style="{StaticResource GhostButton}"
+                                Padding="12,7" FontSize="{StaticResource Fs12_5}" Margin="0,0,8,8"
+                                Visibility="{Binding CanPreview, Converter={StaticResource BoolToVisibility}}"
+                                Command="{Binding DataContext.PreviewSelectedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+
+                        <Button Content="{Binding DownloadText}" Style="{StaticResource GhostButton}"
+                                Padding="12,7" FontSize="{StaticResource Fs12_5}" Margin="0,0,8,8"
+                                IsEnabled="{Binding CanDownload}"
+                                Visibility="{Binding ShowDownload, Converter={StaticResource BoolToVisibility}}"
+                                Command="{Binding DataContext.DownloadSelectedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+
+                        <Button Content="壁纸设置" Style="{StaticResource GhostButton}"
+                                Padding="12,7" FontSize="{StaticResource Fs12_5}" Margin="0,0,8,8"
+                                IsEnabled="{Binding CanOpenSettings}"
+                                Visibility="{Binding ShowSettings, Converter={StaticResource BoolToVisibility}}"
+                                Command="{Binding DataContext.OpenSelectedSettingsCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+
+                        <Button Content="绑定场景" Style="{StaticResource GhostButton}"
+                                Padding="12,7" FontSize="{StaticResource Fs12_5}" Margin="0,0,8,8"
+                                IsEnabled="{Binding CanBindScene}"
+                                Visibility="{Binding ShowBindScene, Converter={StaticResource BoolToVisibility}}"
+                                Click="OnDrawerBindClick" />
+
+                        <Button Content="打开位置" Style="{StaticResource GhostButton}"
+                                Padding="12,7" FontSize="{StaticResource Fs12_5}" Margin="0,0,8,8"
+                                Visibility="{Binding ShowReveal, Converter={StaticResource BoolToVisibility}}"
+                                Command="{Binding DataContext.RevealSelectedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                    </WrapPanel>
+
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Padding="0,0,6,0">
+                        <StackPanel>
+                            <Border Height="196" CornerRadius="{StaticResource R12}" ClipToBounds="True"
+                                    Background="{DynamicResource PanelAltBrush}" Margin="0,0,0,16">
+                                <Grid>
+                                    <TextBlock Text="{Binding KindGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs30}"
+                                               Foreground="{DynamicResource MutedBrush}" Opacity="0.35"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <Image Source="{Binding Cover}" Stretch="UniformToFill" />
+
+                                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10"
+                                            Padding="8,3" CornerRadius="{StaticResource R8}"
+                                            Background="#CC0F766E" IsHitTestVisible="False"
+                                            Visibility="{Binding IsDesktop, Converter={StaticResource BoolToVisibility}}">
+                                        <TextBlock Text="当前桌面" FontSize="{StaticResource Fs10_5}" Foreground="White" />
+                                    </Border>
+
+                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10"
+                                            Padding="8,3" CornerRadius="{StaticResource R8}"
+                                            Background="{DynamicResource AccentBrush}" IsHitTestVisible="False"
+                                            Visibility="{Binding ShowDownloadedBadge, Converter={StaticResource BoolToVisibility}}">
+                                        <TextBlock Text="已下载" FontSize="{StaticResource Fs10_5}" Foreground="White" />
+                                    </Border>
+                                </Grid>
+                            </Border>
+
+                            <TextBlock Text="{Binding Description}" FontSize="{StaticResource Fs13}" LineHeight="20"
+                                       TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" Opacity="0.9"
+                                       Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisibility}}" />
+
+                            <StackPanel Margin="0,18,0,0"
+                                        Visibility="{Binding HasTags, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="标签" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
+                                <ItemsControl ItemsSource="{Binding Tags}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{DynamicResource AccentSoftBrush}"
+                                                    CornerRadius="{StaticResource R6}" Padding="7,3" Margin="0,0,6,5">
+                                                <TextBlock Text="{Binding}" FontSize="{StaticResource Fs11}"
+                                                           Foreground="{DynamicResource AccentBrush}" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+
+                            <StackPanel Margin="0,14,0,0">
+                                <TextBlock Text="详细信息" Style="{StaticResource SectionTitle}" Margin="0,0,0,10" />
+                                <Border Background="{DynamicResource PanelAltBrush}" CornerRadius="{StaticResource R10}" Padding="14,12">
+                                    <ItemsControl ItemsSource="{Binding InfoRows}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,0,0,9">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="82" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Label}" FontSize="{StaticResource Fs12}"
+                                                               Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Top" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="{StaticResource Fs12}"
+                                                               Foreground="{DynamicResource TextBrush}"
+                                                               TextWrapping="Wrap" LineHeight="18" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
         </Grid>
     </Grid>
 </UserControl>

@@ -76,7 +76,9 @@ public sealed record InstalledWorkPackRecord(
     string PackId,
     string Version,
     DateTimeOffset InstalledAt,
-    List<int> AddedWorkIds);
+    List<int> AddedWorkIds,
+    string? Name = null,
+    string? Author = null);
 
 public sealed record WorkPackUninstallResult(int RemovedWorks, int KeptWorksWithWallpaper);
 
@@ -93,8 +95,7 @@ public static partial class WorkPackService
     // .drpack 加密容器头：4 字节魔数 "DRPK" + 1 字节版本(0x01) + 12 字节随机 Nonce + 16 字节 GCM Auth Tag + 密文。
     private static readonly byte[] PackMagic = "DRPK"u8.ToArray();
     private const byte PackFormatVersion = 0x01;
-    private const int PackNonceSize = 12;
-    private const int PackTagSize = 16;
+    private const long MaxPackFileBytes = 1536L * 1024 * 1024;
     private static readonly byte[] PackKey = SHA256.HashData("DimensionalRadio.DrPack.v1::AES-256-GCM::2026"u8);
 
     private static readonly HashSet<string> AllowedAssetExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -139,9 +140,10 @@ public static partial class WorkPackService
     }
 
     /// <summary>导出单场景离线完整包（.drpack）：只打当前这一条场景及其本地素材。</summary>
-    public static int ExportSceneFullPack(LibraryStore store, int sceneId, string destinationPath, string? author = null, string? version = null)
+    public static int ExportSceneFullPack(LibraryStore store, int sceneId, string destinationPath, string? author = null, string? version = null, string? nameOverride = null)
     {
         var manifest = BuildSceneManifest(store, sceneId, includeAssets: true, out var assetFiles, out _, out _);
+        if (!string.IsNullOrWhiteSpace(nameOverride)) manifest.Name = nameOverride.Trim();
         if (!string.IsNullOrWhiteSpace(author)) manifest.Author = author.Trim();
         if (!string.IsNullOrWhiteSpace(version)) manifest.Version = version.Trim();
         return WriteZipPack(manifest, assetFiles, destinationPath);
@@ -390,9 +392,10 @@ public static partial class WorkPackService
     }
 
     /// <summary>导出离线完整包（.drpack）：manifest.json + 本地存在的视频/图片素材打包，导入即落盘可用。</summary>
-    public static int ExportFullPack(LibraryStore store, int workId, string destinationPath, string? author = null, string? version = null)
+    public static int ExportFullPack(LibraryStore store, int workId, string destinationPath, string? author = null, string? version = null, string? nameOverride = null)
     {
         var manifest = BuildWorkManifest(store, workId, includeAssets: true, out var assetFiles);
+        if (!string.IsNullOrWhiteSpace(nameOverride)) manifest.Name = nameOverride.Trim();
         if (!string.IsNullOrWhiteSpace(author)) manifest.Author = author.Trim();
         if (!string.IsNullOrWhiteSpace(version)) manifest.Version = version.Trim();
         return WriteZipPack(manifest, assetFiles, destinationPath);
@@ -425,24 +428,9 @@ public static partial class WorkPackService
 
         // .drpack 走 AES-256-GCM 加密与完整性认证（防篡改、防随意拆改），.zip 仍保留标准格式。
         if (destinationPath.EndsWith(FullExtension, StringComparison.OrdinalIgnoreCase))
-        {
-            var nonce = RandomNumberGenerator.GetBytes(PackNonceSize);
-            var tag = new byte[PackTagSize];
-            var cipher = new byte[plainZip.Length];
-            using (var aes = new AesGcm(PackKey, PackTagSize))
-                aes.Encrypt(nonce, plainZip, cipher, tag);
-
-            using var fs = File.Create(destinationPath);
-            fs.Write(PackMagic);
-            fs.WriteByte(PackFormatVersion);
-            fs.Write(nonce);
-            fs.Write(tag);
-            fs.Write(cipher);
-        }
+            DrPackageCrypto.WriteEncrypted(destinationPath, PackMagic, PackFormatVersion, PackKey, plainZip);
         else
-        {
             File.WriteAllBytes(destinationPath, plainZip);
-        }
 
         return assetFiles.Count;
     }
@@ -450,6 +438,10 @@ public static partial class WorkPackService
     /// <summary>打开 .drpack / .zip 归档：自动识别新版 AES-256-GCM 加密容器并向后兼容旧版明文 ZIP。</summary>
     private static ZipArchive OpenPackArchive(string packagePath)
     {
+        var fileInfo = new FileInfo(packagePath);
+        if (fileInfo.Length > MaxPackFileBytes)
+            throw new InvalidOperationException(".drpack 文件体积超过上限，拒绝读取");
+
         var header = new byte[PackMagic.Length + 1];
         using (var probe = File.OpenRead(packagePath))
         {
@@ -458,25 +450,8 @@ public static partial class WorkPackService
                 return ZipFile.OpenRead(packagePath);
         }
 
-        if (header[PackMagic.Length] != PackFormatVersion)
-            throw new InvalidDataException($"不支持的 .drpack 加密格式版本：{header[PackMagic.Length]}");
-
-        var all = File.ReadAllBytes(packagePath);
-        var minLen = PackMagic.Length + 1 + PackNonceSize + PackTagSize;
-        if (all.Length < minLen)
-            throw new InvalidDataException(".drpack 文件内容不完整");
-
-        var offset = PackMagic.Length + 1;
-        var nonce = all.AsSpan(offset, PackNonceSize);
-        offset += PackNonceSize;
-        var tag = all.AsSpan(offset, PackTagSize);
-        offset += PackTagSize;
-        var cipher = all.AsSpan(offset);
-
-        var plain = new byte[cipher.Length];
-        using (var aes = new AesGcm(PackKey, PackTagSize))
-            aes.Decrypt(nonce, cipher, tag, plain);
-
+        var plain = DrPackageCrypto.ReadDecrypted(
+            packagePath, PackMagic, PackFormatVersion, PackKey, MaxPackFileBytes, FullExtension);
         return new ZipArchive(new MemoryStream(plain, writable: false), ZipArchiveMode.Read, leaveOpen: false);
     }
 
@@ -941,8 +916,29 @@ public static partial class WorkPackService
         }
     }
 
-    /// <summary>保存或更新作品源包的安装记录（累积记录该包新增的作品 ID，供安全卸载使用）。</summary>
-    public static void SaveInstalledPack(string packId, string version, IReadOnlyList<int>? addedWorkIds)
+    /// <summary>读取全部已安装作品包记录（用于作品详情显示来源包名称、作者与版本）。</summary>
+    public static IReadOnlyList<InstalledWorkPackRecord> ReadAllInstalledPacks()
+    {
+        var dir = Path.Combine(AppPaths.Root, "work-packs");
+        if (!Directory.Exists(dir)) return [];
+        var list = new List<InstalledWorkPackRecord>();
+        foreach (var file in Directory.EnumerateFiles(dir, "*.json"))
+        {
+            try
+            {
+                var record = JsonSerializer.Deserialize<InstalledWorkPackRecord>(File.ReadAllText(file), JsonOptions);
+                if (record is not null) list.Add(record);
+            }
+            catch
+            {
+                // 跳过损坏记录。
+            }
+        }
+        return list;
+    }
+
+    /// <summary>保存或更新作品源包的安装记录（累积记录该包新增的作品 ID，供安全卸载与来源展示使用）。</summary>
+    public static void SaveInstalledPack(string packId, string version, IReadOnlyList<int>? addedWorkIds, string? name = null, string? author = null)
     {
         var existing = ReadInstalledPack(packId);
         var mergedIds = (existing?.AddedWorkIds ?? [])
@@ -950,7 +946,13 @@ public static partial class WorkPackService
             .Distinct()
             .ToList();
 
-        var record = new InstalledWorkPackRecord(packId, version, DateTimeOffset.Now, mergedIds);
+        var record = new InstalledWorkPackRecord(
+            packId,
+            version,
+            DateTimeOffset.Now,
+            mergedIds,
+            string.IsNullOrWhiteSpace(name) ? existing?.Name : name.Trim(),
+            string.IsNullOrWhiteSpace(author) ? existing?.Author : author.Trim());
         var path = InstalledPackRecordPath(packId);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(record, JsonOptions));

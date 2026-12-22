@@ -11,6 +11,29 @@ using DimensionalRadio.Core.Storage;
 
 namespace DimensionalRadio.App.ViewModels;
 
+/// <summary>核验失败列表里的一行：能对上仓库清单条目就给个重新安装入口。</summary>
+public sealed partial class RejectedItemVm : ObservableObject
+{
+    public RejectedItemVm(RejectedPlugin rejected, PluginEntry? entry, bool installing)
+    {
+        Rejected = rejected;
+        Entry = entry;
+        _installing = installing;
+    }
+
+    public RejectedPlugin Rejected { get; }
+    public PluginEntry? Entry { get; }
+
+    public string Name => Entry?.Name ?? Rejected.FileName;
+    public string Message => "核验失败，可能文件损坏";
+    public bool CanReinstall => Entry is { CanDownload: true };
+
+    [ObservableProperty] private bool _installing;
+    public bool CanAct => CanReinstall && !Installing;
+
+    partial void OnInstallingChanged(bool value) => OnPropertyChanged(nameof(CanAct));
+}
+
 /// <summary>
 /// 扩展中心瀑布里的一张卡片。两种来源：仓库清单条目（有安装/更新/卸载），
 /// 或者本地已加载但清单里没有的插件（只展示，注明"本地插件"）。
@@ -58,6 +81,9 @@ public sealed partial class PluginItemVm : ObservableObject
     /// <summary>仓库安全策略认定本地版本过低时填入，卡片据此显示“必须更新”。</summary>
     public BlockedPlugin? SecurityBlock { get; init; }
 
+    /// <summary>本地文件核验没过：卡片状态改成核验失败，按钮换成重新下载安装。</summary>
+    public bool IsRejected { get; init; }
+
     public bool IsMandatoryUpdate => SecurityBlock is not null;
 
     public string MandatoryTooltip => SecurityBlock is { } blocked
@@ -81,13 +107,12 @@ public sealed partial class PluginItemVm : ObservableObject
         "wallpaper" => "\uE714",
         "work" => "\uE8F1",
         "lyrics" => "\uE8D6",
-        "theme" => "\uE790",
         "runtime" or "tool" => "\uE90F",
         _ => "\uEA86"
     };
 
     /// <summary>安装或更新时用强调色主按钮，卸载用轻量次按钮。</summary>
-    public bool IsPrimaryAction => IsMandatoryUpdate || !Installed || UpdateAvailable;
+    public bool IsPrimaryAction => IsRejected || IsMandatoryUpdate || !Installed || UpdateAvailable;
 
     public bool HasHomepage => !string.IsNullOrWhiteSpace(Entry.Homepage);
 
@@ -129,6 +154,7 @@ public sealed partial class PluginItemVm : ObservableObject
         ? "已加载"
         : Installing
             ? "处理中…"
+            : IsRejected ? "核验失败"
             : IsMandatoryUpdate ? "必须更新"
             : UpdateAvailable ? "有更新"
             : Installed ? "已安装"
@@ -136,6 +162,7 @@ public sealed partial class PluginItemVm : ObservableObject
 
     public string ActionText => Installing
         ? "处理中…"
+        : IsRejected ? "尝试重新安装"
         : IsMandatoryUpdate ? "立即更新"
         : UpdateAvailable ? "更新"
         : Installed ? "卸载"
@@ -217,7 +244,12 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
 
     private void SyncRejected(IReadOnlyList<RejectedPlugin> rejected)
     {
-        Rejected = rejected;
+        Rejected = rejected.Select(item =>
+        {
+            var entry = Plugins.FirstOrDefault(plugin =>
+                plugin.HasFile && string.Equals(plugin.File, item.FileName, StringComparison.OrdinalIgnoreCase));
+            return new RejectedItemVm(item, entry, entry is not null && _busyPluginIds.Contains(entry.Id));
+        }).ToArray();
         HasRejected = rejected.Count > 0;
 
         // 拒绝列表内容变了（比如新冒出报错）才重新显示横幅；用户叉掉之后不反复弹。
@@ -254,8 +286,8 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             : null;
     }
 
-    /// <summary>本地没通过校验的文件，界面要列出来并标记禁止载入。</summary>
-    [ObservableProperty] private IReadOnlyList<RejectedPlugin> _rejected = [];
+    /// <summary>本地没通过校验的文件，界面列出来并给重新安装入口。</summary>
+    [ObservableProperty] private IReadOnlyList<RejectedItemVm> _rejected = [];
 
     [ObservableProperty] private bool _hasRejected;
     [ObservableProperty] private bool _rejectedDismissed;
@@ -263,7 +295,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
 
     public bool ShowRejectedBanner => HasRejected && !RejectedDismissed;
 
-    public string RejectedSummary => $"有 {Rejected.Count} 个插件文件未通过检查（已禁止载入）";
+    public string RejectedSummary => $"有 {Rejected.Count} 个插件核验失败";
 
     public string RejectedToggleText => RejectedExpanded ? "收起" : "查看详情";
 
@@ -279,6 +311,35 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
     {
         RejectedDismissed = true;
         RejectedExpanded = false;
+    }
+
+    [RelayCommand]
+    private async Task ReinstallRejectedAsync(RejectedItemVm? item)
+    {
+        if (item?.Entry is not { CanDownload: true } entry) return;
+        if (item.Installing || _busyPluginIds.Contains(entry.Id)) return;
+        if (!_busyPluginIds.Add(entry.Id)) return;
+
+        item.Installing = true;
+        RefreshRejectedBusy();
+        ApplyFilter();
+        try
+        {
+            await InstallFromRepositoryAsync(entry, entry.Name);
+        }
+        finally
+        {
+            _busyPluginIds.Remove(entry.Id);
+            item.Installing = false;
+            RefreshRejectedBusy();
+            ApplyFilter();
+        }
+    }
+
+    private void RefreshRejectedBusy()
+    {
+        foreach (var item in Rejected)
+            item.Installing = item.Entry is not null && _busyPluginIds.Contains(item.Entry.Id);
     }
 
     /// <summary>开发者选项：开着时扩展中心常驻提示，来源校验是关着的。</summary>
@@ -405,7 +466,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _searchText = string.Empty;
     [ObservableProperty] private string _kindFilter = "全部";
 
-    public IReadOnlyList<string> Kinds { get; } = ["全部", "已安装", "壁纸源", "作品源", "歌词源", "样式包", "扩展功能"];
+    public IReadOnlyList<string> Kinds { get; } = ["全部", "已安装", "壁纸源", "作品源", "歌词源", "扩展功能"];
 
     partial void OnSearchTextChanged(string value) => ApplyFilter();
 
@@ -450,6 +511,10 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             ? Plugins.Concat([builtinPack]).ToArray()
             : Plugins.ToArray();
 
+        var rejectedFiles = _host.Rejected
+            .Select(item => item.FileName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         var cards = allEntries
             .Select(plugin =>
             {
@@ -460,6 +525,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
                 return new PluginItemVm(plugin, installed, updateAvailable)
                 {
                     Installing = _busyPluginIds.Contains(plugin.Id),
+                    IsRejected = plugin.HasFile && rejectedFiles.Contains(plugin.File!),
                     License = plugin.License ?? string.Empty,
                     SecurityBlock = _host.SecurityBlockFor(plugin.Id),
                     LoadedPluginId = installed ? FindConfigurablePluginId(plugin) : null,
@@ -495,9 +561,11 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
         var updates = Displayed.Count(item => item.UpdateAvailable || item.IsMandatoryUpdate);
         var blocked = _host.SecurityBlocked.Count;
 
-        SecurityBannerText = blocked == 0
-            ? string.Empty
-            : $"有 {blocked} 个扩展低于最低安全版本，已停止加载；请立即更新后再继续使用。";
+        SecurityBannerText = _host.SafeMode
+            ? "安全模式：上次异常退出，本次未加载扩展"
+            : blocked == 0
+                ? string.Empty
+                : $"有 {blocked} 个扩展低于最低安全版本，已停止加载；请立即更新后再继续使用。";
 
         StatusText = HasPlugins
             ? Displayed.Count == total
@@ -531,6 +599,14 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
 
     private static bool IsBuiltinWorkPack(PluginEntry entry) =>
         string.Equals(entry.DownloadUrl, "builtin:classic-acgn.json", StringComparison.Ordinal);
+
+    /// <summary>libmpv 已内置，仓库里的旧 mpv 运行时条目只留给没更新的老客户端。</summary>
+    private static bool IsBundledRuntime(PluginEntry entry) =>
+        entry.Kind == "runtime" && string.Equals(entry.Id, "mpv", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>样式包已迁移到「设置 → 外观」，扩展中心不再展示。</summary>
+    private static bool IsThemePackage(PluginEntry entry) =>
+        string.Equals(entry.Kind, "theme", StringComparison.OrdinalIgnoreCase);
 
     private static PluginEntry? CreateBuiltinClassicWorkPack()
     {
@@ -652,6 +728,31 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
 
         item.Installing = true;
 
+        // 核验失败的卡片点按钮就是重新下载同一条清单条目，覆盖本地那份有问题的文件。
+        if (item.IsRejected)
+        {
+            RefreshRejectedBusy();
+            try
+            {
+                if (!item.Entry.CanDownload)
+                {
+                    if (!string.IsNullOrWhiteSpace(item.Entry.Homepage)) Shell.OpenUrl(item.Entry.Homepage);
+                    return;
+                }
+
+                await InstallFromRepositoryAsync(item.Entry, item.Name);
+            }
+            finally
+            {
+                _busyPluginIds.Remove(item.Entry.Id);
+                item.Installing = false;
+                RefreshRejectedBusy();
+                ApplyFilter();
+            }
+
+            return;
+        }
+
         // 内置经典 ACGN 曲目识别包：已安装且无更新时执行安全卸载，否则增量安装/更新。
         if (IsBuiltinWorkPack(item.Entry))
         {
@@ -717,7 +818,22 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             return;
         }
 
-        var task = _downloads.Begin($"{(item.UpdateAvailable ? "更新" : "安装")}「{item.Name}」");
+        try
+        {
+            await InstallFromRepositoryAsync(item.Entry, item.Name);
+        }
+        finally
+        {
+            _busyPluginIds.Remove(item.Entry.Id);
+            item.Installing = false;
+            ApplyFilter();
+        }
+    }
+
+    /// <summary>从仓库重新下载并安装一条清单条目；界面上的忙碌状态由调用方管。</summary>
+    private async Task InstallFromRepositoryAsync(PluginEntry entry, string name)
+    {
+        var task = _downloads.Begin($"安装「{name}」");
 
         try
         {
@@ -725,10 +841,10 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             {
                 if (!task.IsFinished && !task.Token.IsCancellationRequested) task.Progress = value;
             });
-            await _host.InstallAsync(item.Entry, progress, task.Token);
+            await _host.InstallAsync(entry, progress, task.Token);
 
-            // 装的是 libmpv，直接接上壁纸后端，不用重启也不用再找地方点检测。
-            if (item.Entry.Kind == "runtime") _runtime.RefreshWallpaperBackend();
+            // 装的是运行时组件，直接接上壁纸后端，不用重启也不用再找地方点检测。
+            if (entry.Kind == "runtime") _runtime.RefreshWallpaperBackend();
 
             _downloads.Finish(task, "完成");
         }
@@ -738,26 +854,20 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
         }
         catch (PluginInstallException exception)
         {
-            RadioLog.Warn($"插件安装失败：{item.Name} — {exception.Message}");
+            RadioLog.Warn($"插件安装失败：{name} — {exception.Message}");
             _downloads.Finish(task, "失败", failed: true);
-            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{item.Name}」没有装成", exception.Message);
+            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{name}」没有装成", exception.Message);
         }
         catch (UnauthorizedAccessException)
         {
             _downloads.Finish(task, "失败", failed: true);
-            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{item.Name}」没有卸掉",
-                "删除失败，重启程序后再试。");
+            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{name}」没有装成",
+                "文件被占用，退出程序后再试。");
         }
         catch (Exception exception)
         {
-            RadioLog.Warn($"插件安装失败：{item.Name}", exception);
+            RadioLog.Warn($"插件安装失败：{name}", exception);
             _downloads.Finish(task, "失败", failed: true);
-        }
-        finally
-        {
-            _busyPluginIds.Remove(item.Entry.Id);
-            item.Installing = false;
-            ApplyFilter();
         }
     }
 
@@ -818,13 +928,16 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             // 安全策略单独在后台拉，不挡仓库清单；拉回来后会通过宿主 Changed 刷新卡片。
             _ = RefreshSecurityPolicyAsync();
 
-            var plugins = await new PluginCatalog(mirror).FetchAsync();
+            var plugins = (await new PluginCatalog(mirror).FetchAsync())
+                .Where(entry => !IsBundledRuntime(entry) && !IsThemePackage(entry))
+                .ToList();
 
             // 清单里新出现的文件先登记进信任表；已经登记过的不会被覆盖，
             // 本地装的是什么以本地为准，升级由安装流程按真实文件重新登记。
             if (_host.Trust(plugins)) _host.Reload();
 
             Plugins = new ObservableCollection<PluginEntry>(plugins);
+            SyncRejected(_host.Rejected);
             ApplyFilter();
 
             if (Displayed.Count == 0)
@@ -838,6 +951,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
         {
             // 仓库拉取失败时仍保留本地已加载扩展供查看与调节设置，不让用户离线时改不了配置。
             Plugins = [];
+            SyncRejected(_host.Rejected);
             ApplyFilter();
             OfflineBannerText = $"扩展仓库暂不可用（{exception.Message}），已展示本地已装扩展";
             if (!HasPlugins)

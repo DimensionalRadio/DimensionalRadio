@@ -59,7 +59,7 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
             for (var i = first; i <= last; i++)
             {
                 var item = items[i];
-                if (item.Thumbnail is not null && !string.IsNullOrEmpty(item.Resolution)) continue;
+                if (item.Thumbnail is not null && (item.IsWeb || !string.IsNullOrEmpty(item.Resolution))) continue;
                 if (item.MetadataLoading || item.MetadataAttempted) continue;
 
                 item.MetadataLoading = true;
@@ -127,16 +127,30 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
 
             ImageSource? thumb = null;
             string? resolution = null;
+            string? duration = null;
             try
             {
-                if (item.FirstSceneId is { } sceneId)
+                if (item.IsWeb)
                 {
-                    var sceneThumb = Path.Combine(AppPaths.ThumbnailDirectory, $"scene-{sceneId}.jpg");
-                    if (File.Exists(sceneThumb)) thumb = LoadBitmap(sceneThumb);
+                    if (!string.IsNullOrEmpty(item.PreviewPath))
+                        thumb = LoadBitmap(item.PreviewPath, 480);
                 }
+                else
+                {
+                    if (item.FirstSceneId is { } sceneId)
+                    {
+                        var sceneThumb = Path.Combine(AppPaths.ThumbnailDirectory, $"scene-{sceneId}.jpg");
+                        if (File.Exists(sceneThumb)) thumb = LoadBitmap(sceneThumb);
+                    }
 
-                thumb ??= ShellVideoInfo.TryGetThumbnail(item.FullPath);
-                if (job.LoadResolution) resolution = ShellVideoInfo.TryGetResolution(item.FullPath);
+                    thumb ??= ShellVideoInfo.TryGetThumbnail(item.FullPath);
+                    if (job.LoadResolution || string.IsNullOrEmpty(item.Duration))
+                    {
+                        var info = ShellVideoInfo.TryGetMediaInfo(item.FullPath);
+                        resolution = info.Resolution;
+                        duration = info.Duration;
+                    }
+                }
             }
             catch (Exception exception)
             {
@@ -149,12 +163,13 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
 
             var thumbResult = thumb;
             var resolutionResult = resolution;
+            var durationResult = duration;
             _dispatcher.BeginInvoke(new Action(() =>
-                ApplyResult(item, job.Generation, thumbResult, resolutionResult)));
+                ApplyResult(item, job.Generation, thumbResult, resolutionResult, durationResult)));
         }
     }
 
-    private void ApplyResult(VideoItemVm item, int generation, ImageSource? thumb, string? resolution)
+    private void ApplyResult(VideoItemVm item, int generation, ImageSource? thumb, string? resolution, string? duration)
     {
         if (_disposed) return;
         if (Volatile.Read(ref item.MetadataGeneration) != generation) return;
@@ -162,6 +177,7 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
         item.MetadataLoading = false;
         if (thumb is not null) item.Thumbnail = thumb;
         if (!string.IsNullOrEmpty(resolution)) item.Resolution = resolution;
+        if (!string.IsNullOrEmpty(duration)) item.Duration = duration;
     }
 
     private static void ReleaseItem(VideoItemVm item)
@@ -172,7 +188,7 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
         if (item.Thumbnail is not null) item.Thumbnail = null;
     }
 
-    private static BitmapImage? LoadBitmap(string path)
+    private static BitmapImage? LoadBitmap(string path, int decodeWidth = 240)
     {
         try
         {
@@ -180,7 +196,7 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
             bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            bmp.DecodePixelWidth = 240;
+            bmp.DecodePixelWidth = decodeWidth;
             bmp.UriSource = new Uri(path);
             bmp.EndInit();
             bmp.Freeze();

@@ -177,16 +177,16 @@
         <views:ShowEffectLayer x:Name="ShowEffectsLayer" IsHitTestVisible="False" />
 
         <!-- 曲目彩蛋：每首歌一套常驻微粒加两句短词触发，切歌整层重建。 -->
-        <views:SongEmblemEffects IsHitTestVisible="False" />
+        <views:SongEmblemEffects x:Name="SongEmblemFxLayer" IsHitTestVisible="False" />
 
         <!-- 「時を刻む唄」专属粒子层，别的歌不进场。 -->
-        <views:ClockSongEffects IsHitTestVisible="False" />
+        <views:ClockSongEffects x:Name="ClockFxLayer" IsHitTestVisible="False" />
 
         <!-- 「一番の宝物」专属四段推进，Yui ver. 与 Original ver. 共用，别的歌不进场。 -->
-        <views:TreasureSongEffects IsHitTestVisible="False" />
+        <views:TreasureSongEffects x:Name="TreasureFxLayer" IsHitTestVisible="False" />
 
         <!-- 「Philosophyz」专属五段推进，常驻星尘随段落换色温，别的歌不进场。 -->
-        <views:RewriteSongEffects IsHitTestVisible="False" />
+        <views:RewriteSongEffects x:Name="RewriteFxLayer" IsHitTestVisible="False" />
 
         <!-- 星轨：封面周围的低亮度轨道和上方掠过的一条星尘 -->
         <Canvas x:Name="StarOrbit" IsHitTestVisible="False" ClipToBounds="True" Opacity="0.9">
@@ -914,6 +914,16 @@
                     </Grid>
                 </StackPanel>
             </Grid>
+        </Grid>
+
+        <!-- 自定义版式：元素位置全部来自 ShowScene，编辑器里怎么摆这里就怎么画。 -->
+        <Grid x:Name="CustomContent" Visibility="Collapsed" Width="1600" Height="900"
+              HorizontalAlignment="Center" VerticalAlignment="Center"
+              RenderTransformOrigin="0.5,0.5" ClipToBounds="False">
+            <Grid.RenderTransform>
+                <ScaleTransform ScaleX="{Binding ContentScale}" ScaleY="{Binding ContentScale}" />
+            </Grid.RenderTransform>
+            <views:ShowSceneView x:Name="CustomScene" Width="1600" Height="900" IsHitTestVisible="False" />
         </Grid>
 
         <!-- 唱片：方形封面压住唱片左缘，右侧完整交给歌词面板插件。 -->

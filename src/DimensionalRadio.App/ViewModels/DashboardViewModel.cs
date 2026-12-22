@@ -12,6 +12,7 @@ using DimensionalRadio.App.Views;
 using DimensionalRadio.Core;
 using DimensionalRadio.Core.Models;
 using DimensionalRadio.Core.Storage;
+using DimensionalRadio.Core.Wallpaper;
 using DimensionalRadio.Plugins;
 
 namespace DimensionalRadio.App.ViewModels;
@@ -134,13 +135,31 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _trackToastSummary = string.Empty;
     [ObservableProperty] private bool _wallpaperAudioEnabled;
     [ObservableProperty] private string _wallpaperAudioSummary = string.Empty;
+    [ObservableProperty] private bool _lightingTakeoverEnabled;
+    [ObservableProperty] private string _lightingSummary = string.Empty;
+    [ObservableProperty] private bool _taskbarControllerEnabled;
+    [ObservableProperty] private string _taskbarControllerSummary = string.Empty;
 
     public ObservableCollection<DesktopWidgetToggle> DesktopWidgets { get; } = [];
-    [ObservableProperty] private bool _hasDesktopWidgets;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NoDesktopWidgets))]
+    private bool _hasDesktopWidgets;
+    public bool NoDesktopWidgets => !HasDesktopWidgets;
     [ObservableProperty] private string _widgetsSummary = string.Empty;
     [ObservableProperty] private bool _panelsHidden;
     [ObservableProperty] private bool _canToggleWidgetsLock;
     [ObservableProperty] private bool _allWidgetsLocked;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowOverviewTab))]
+    private bool _showWidgetsTab = true;
+    public bool ShowOverviewTab => !ShowWidgetsTab;
+
+    [RelayCommand]
+    private void SelectWidgetsTab() => ShowWidgetsTab = true;
+
+    [RelayCommand]
+    private void SelectOverviewTab() => ShowWidgetsTab = false;
 
     public ObservableCollection<QuickSceneCard> QuickScenes { get; } = [];
     [ObservableProperty] private bool _hasQuickScenes;
@@ -172,6 +191,15 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
     {
         if (!string.IsNullOrWhiteSpace(section))
             SettingsSectionRequested?.Invoke(this, section);
+    }
+
+    [RelayCommand]
+    private void OpenListeningStats()
+    {
+        var window = new Views.ListeningStatsWindow(_runtime.Library, Cover);
+        if (Application.Current.MainWindow is { } owner) window.Owner = owner;
+        else window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        window.ShowDialog();
     }
 
     [RelayCommand]
@@ -231,6 +259,22 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
         if (_syncingControls) return;
         var updated = _runtime.Settings.Clone();
         updated.WallpaperAudioEnabled = value;
+        _runtime.UpdateSettings(updated);
+    }
+
+    partial void OnLightingTakeoverEnabledChanged(bool value)
+    {
+        if (_syncingControls) return;
+        var updated = _runtime.Settings.Clone();
+        updated.LightingTakeoverEnabled = value;
+        _runtime.UpdateSettings(updated);
+    }
+
+    partial void OnTaskbarControllerEnabledChanged(bool value)
+    {
+        if (_syncingControls) return;
+        var updated = _runtime.Settings.Clone();
+        updated.TaskbarControllerEnabled = value;
         _runtime.UpdateSettings(updated);
     }
 
@@ -321,6 +365,16 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
             WallpaperAudioSummary = settings.WallpaperAudioEnabled
                 ? $"音量 {settings.WallpaperVolume:0}%"
                 : "已静音";
+
+            LightingTakeoverEnabled = settings.LightingTakeoverEnabled;
+            LightingSummary = !settings.LightingTakeoverEnabled
+                ? "已关闭"
+                : settings.WallpaperLightingAutoOff ? "已开启 · 自动息灯" : "已开启";
+
+            TaskbarControllerEnabled = settings.TaskbarControllerEnabled;
+            TaskbarControllerSummary = !settings.TaskbarControllerEnabled
+                ? "已关闭"
+                : settings.TaskbarControllerShowLyrics ? "歌词与播控" : "迷你播控";
         }
         finally
         {
@@ -428,6 +482,21 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
             return;
         }
 
+        if (scene.ResourceType == SceneResourceType.Web)
+        {
+            // 快捷场景里的网页壁纸先用已截好的图或项目自带预览图顶着；
+            // 真正跑起来后首页预览会被桌面实时截图覆盖。
+            var webThumbPath = ThumbnailCachePath(scene.ResourcePath);
+            if (File.Exists(webThumbPath) && TryLoadBitmap(webThumbPath) is { } webShot)
+            {
+                card.Thumbnail = webShot;
+                return;
+            }
+            var previewPath = WeWebProject.TryLoad(scene.ResourcePath)?.PreviewFullPath;
+            if (previewPath is not null && TryLoadBitmap(previewPath) is { } webPreview) card.Thumbnail = webPreview;
+            return;
+        }
+
         if (scene.ResourceType != SceneResourceType.Video) return;
 
         var thumbPath = ThumbnailCachePath(scene.ResourcePath);
@@ -471,9 +540,16 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
     }
 
     private int _previewToken;
+    private string? _previewKey;
 
     private void UpdatePreview(Scene? scene)
     {
+        var previewKey = scene is null
+            ? null
+            : $"{scene.Id}|{scene.ResourceType}|{scene.ResourcePath}";
+        if (previewKey == _previewKey) return;
+        _previewKey = previewKey;
+
         _previewToken++;
         var token = _previewToken;
 
@@ -483,10 +559,16 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
         var resourcePath = scene?.ResourcePath;
         if (scene is null || string.IsNullOrWhiteSpace(resourcePath)) return;
 
-        // 图片直接读；视频让它趁正在桌面播的时候抓一帧，存下来以后一直复用。
+        // 图片直接读；视频和网页趁正在桌面播的时候抓画面，存下来以后一直复用。
         if (scene.ResourceType == SceneResourceType.Image)
         {
             LoadPreview(resourcePath, token);
+            return;
+        }
+
+        if (scene.ResourceType == SceneResourceType.Web)
+        {
+            UpdateWebPreview(resourcePath, token);
             return;
         }
 
@@ -518,6 +600,53 @@ public partial class DashboardViewModel : ObservableObject, IRefreshable
         };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+    }
+
+    private void UpdateWebPreview(string resourcePath, int token)
+    {
+        var thumbPath = ThumbnailCachePath(resourcePath);
+        var hadCache = File.Exists(thumbPath);
+        if (hadCache) LoadPreview(thumbPath, token);
+        else
+        {
+            // 截图出来之前先用项目自带预览图占位，别让首页空一块。
+            var placeholder = WeWebProject.TryLoad(resourcePath)?.PreviewFullPath;
+            if (placeholder is not null) LoadPreview(placeholder, token);
+        }
+
+        _ = Task.Run(async () =>
+        {
+            // 刚切过去页面还没铺出第一帧，等一会儿再截，避免截到白屏；失败再补一次。
+            await Task.Delay(1100);
+            if (token != _previewToken) return;
+
+            var captured = _runtime.TryCaptureWallpaperFrame(resourcePath, thumbPath);
+            if (!captured)
+            {
+                await Task.Delay(1200);
+                if (token != _previewToken) return;
+                captured = _runtime.TryCaptureWallpaperFrame(resourcePath, thumbPath);
+            }
+
+            if (captured)
+            {
+                Application.Current?.Dispatcher.BeginInvoke(() =>
+                {
+                    if (token != _previewToken) return;
+                    LoadPreview(thumbPath, token);
+                });
+                return;
+            }
+
+            if (hadCache) return;
+            var previewPath = WeWebProject.TryLoad(resourcePath)?.PreviewFullPath;
+            if (string.IsNullOrEmpty(previewPath)) return;
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (token != _previewToken) return;
+                LoadPreview(previewPath, token);
+            });
+        });
     }
 
     private static string ThumbnailCachePath(string resourcePath)

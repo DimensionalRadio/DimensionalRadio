@@ -1,11 +1,12 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <!--
       只依赖 Windows SDK 投影，不引 WPF：Core 是能独立测试的业务库，界面怎么画跟它无关。
       Only the Windows SDK projection is referenced, no WPF: Core is a testable business library and knows nothing about UI.
     -->
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>DimensionalRadio.Core</RootNamespace>
@@ -13,12 +14,14 @@
     <Product>Dimensional Radio</Product>
     <Version>0.1.0</Version>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- 与 AF Media Bar 相同的 SMTC 接入库，见 THIRD-PARTY-NOTICES.md。 -->
     <PackageReference Include="Dubya.WindowsMediaController" Version="2.5.6" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <!-- 繁简归一：库里写「平野綾」、播放器给「平野绫」时不能让它们变成两首歌。与 AF 用的是同一个库。 -->
     <PackageReference Include="OpenccNetLib" Version="1.7.0" ExcludeAssets="contentFiles" />
     <!-- OpenccNetLib 带进来的 8.0.0 有已知漏洞，显式抬到当前版本。 -->
@@ -36,5 +39,13 @@
     <!-- 光玉联动的官方曲目识别表（tracks.v1.json），随程序打包，不联网拉 -->
     <EmbeddedResource Include="Media\Notes\tracks.v1.json" LogicalName="DimensionalRadio.Core.Media.Notes.tracks.v1.json" />
   </ItemGroup>
+
+  <!-- WebView2 包默认把 WPF/WinForms 包装程序集也塞给 Core，Core 只用 CoreWebView2，去掉免得拉进 WindowsBase 5.0 冲突。 -->
+  <Target Name="TrimWebView2DesktopReferences" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <_WebView2DesktopReference Include="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf' Or '%(Filename)' == 'Microsoft.Web.WebView2.WinForms'" />
+      <Reference Remove="@(_WebView2DesktopReference)" />
+    </ItemGroup>
+  </Target>
 
 </Project>

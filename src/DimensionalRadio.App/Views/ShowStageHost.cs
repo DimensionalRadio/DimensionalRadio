@@ -47,11 +47,13 @@ internal sealed class ShowStageHost : IDisposable
     private const int Halftone = 4;
     private const uint SrcCopy = 0x00CC0020;
 
-    private static ShowStageHost? _current;
+    // 每块屏一个舞台实例，窗口过程按 hwnd 找对应实例来画。
+    private static readonly Dictionary<IntPtr, ShowStageHost> Instances = new();
     private static bool _classRegistered;
     private static readonly WndProcDelegate WindowProcedure = WindowProc;
 
     private readonly ShowViewModel _viewModel;
+    private readonly int _monitorIndex;
     private readonly DispatcherTimer _renderTimer;
     private readonly Thread _beatThread;
     private readonly object _compositionLock = new();
@@ -94,9 +96,10 @@ internal sealed class ShowStageHost : IDisposable
     private readonly float[] _spectrumScratch = new float[16];
     private static readonly float[] _silenceScratch = new float[16];
 
-    public ShowStageHost(ShowViewModel viewModel)
+    public ShowStageHost(ShowViewModel viewModel, int monitorIndex)
     {
         _viewModel = viewModel;
+        _monitorIndex = monitorIndex;
 
         _renderTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
@@ -220,7 +223,7 @@ internal sealed class ShowStageHost : IDisposable
             return false;
         }
 
-        var monitor = Monitors.Of(_viewModel.MonitorIndex);
+        var monitor = Monitors.Of(_monitorIndex);
         _desktopHost = progman;
         _desktopInsertAfter = defView;
 
@@ -238,13 +241,17 @@ internal sealed class ShowStageHost : IDisposable
             return false;
         }
 
+        Instances[_handle] = this;
         SetParent(_handle, _desktopHost);
+        var attachError = Marshal.GetLastWin32Error();
+        var actualParent = GetAncestor(_handle, 1);
+        if (actualParent != _desktopHost)
+            RadioLog.Warn($"演出层 SetParent(Progman 0x{_desktopHost.ToInt64():X}) 未生效，actual=0x{actualParent.ToInt64():X}, err={attachError}");
         var style = GetWindowLongPtr(_handle, -16).ToInt64();
         SetWindowLongPtr(_handle, -16,
             (IntPtr)((style & ~(long)WS_POPUP) | WS_CHILD | WS_VISIBLE |
                      WS_CLIPSIBLINGS | WS_CLIPCHILDREN));
 
-        _current = this;
         SetLayeredWindowAttributes(_handle, ColorKey, 0, LwaColorKey);
         AttachToDesktop(monitor);
 
@@ -268,7 +275,7 @@ internal sealed class ShowStageHost : IDisposable
     {
         if (_handle == IntPtr.Zero) return;
 
-        var monitor = Monitors.Of(_viewModel.MonitorIndex);
+        var monitor = Monitors.Of(_monitorIndex);
 
         // Hide 会释放源窗口、合成层和 GDI 缓冲；再次显示时按首次挂载的同一条路径重建：
         // 先恢复 GDI 兜底，源窗口就绪后再升级到 DirectComposition。
@@ -285,7 +292,7 @@ internal sealed class ShowStageHost : IDisposable
         _visible = true;
         _beatActive = true;
         _source?.Show();
-        PlaceToMonitor(_viewModel.MonitorIndex);
+        PlaceToMonitor(_monitorIndex);
         if (!_gpuActive)
         {
             RenderFrame();
@@ -746,7 +753,7 @@ internal sealed class ShowStageHost : IDisposable
 
         if (msg == WmPaint)
         {
-            _current?.Paint(hwnd);
+            if (Instances.TryGetValue(hwnd, out var host)) host.Paint(hwnd);
             return IntPtr.Zero;
         }
 
@@ -890,6 +897,7 @@ internal sealed class ShowStageHost : IDisposable
             IsPlaying = _viewModel.IsPlaying,
             IsVinyl = _viewModel.IsVinyl,
             Layout = _viewModel.Layout,
+            Scene = _viewModel.Scene,
             SpectrumStyle = _viewModel.SpectrumStyle,
             BlockDesktop = _viewModel.BlockDesktop,
             ShowLyrics = _viewModel.ShowLyrics,
@@ -959,7 +967,7 @@ internal sealed class ShowStageHost : IDisposable
 
         if (_handle != IntPtr.Zero)
         {
-            _current = null;
+            Instances.Remove(_handle);
             DestroyWindow(_handle);
             _handle = IntPtr.Zero;
         }
@@ -1067,8 +1075,11 @@ internal sealed class ShowStageHost : IDisposable
     [DllImport("user32.dll")]
     private static extern bool DestroyWindow(IntPtr hwnd);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);

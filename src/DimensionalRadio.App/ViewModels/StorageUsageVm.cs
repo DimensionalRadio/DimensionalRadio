@@ -183,7 +183,7 @@ public static class StorageAnalyzer
         {
             new(CategoryApp, "主程序", "次元电台程序本体与运行库", "#818CF8", appBytes, 0, false, string.Empty),
             new(CategoryVideos, "下载视频", videoDesc, "#38BDF8", videoTotal, videoUnused, videoCount > 0, "管理视频"),
-            new(CategoryRuntime, "组件与插件", "libmpv、插件与配色包", "#A78BFA", runtimeBytes, 0, true, "扩展中心"),
+            new(CategoryRuntime, "组件与插件", "插件、样式包与旧版运行时", "#A78BFA", runtimeBytes, 0, true, "扩展中心"),
             new(CategoryCache, "预览缓存", cacheDesc, "#34D399", cacheBytes, cacheBytes, cacheBytes > 0, "清理缓存"),
             new(CategoryLogs, "运行日志", logDesc, "#FBBF24", logBytes, logBytes, logBytes > 0, "清理日志"),
             new(CategoryData, "曲库与配置", "曲库数据库、设置与插件状态", "#F472B6", dataBytes, 0, false, string.Empty)

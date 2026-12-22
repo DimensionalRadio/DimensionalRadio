@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>次元电台 · 专辑律动台</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 全屏流光与粒子背景 -->
+  <canvas id="bgCanvas" aria-hidden="true"></canvas>
+  <img id="bgImage" class="bg-media" alt="" aria-hidden="true">
+  <video id="bgVideo" class="bg-media" autoplay loop playsinline aria-hidden="true"></video>
+  <div id="vignetteLayer" aria-hidden="true"></div>
+
+  <!-- 桌面时钟 -->
+  <div id="clockWidget" class="clock pos-top-right">
+    <div id="clockTime" class="clock-time">00:00</div>
+    <div id="clockDate" class="clock-date">12月20日 星期日</div>
+  </div>
+
+  <!-- 主舞台 -->
+  <main class="stage">
+    <section id="playerCard" class="player-card mode-full">
+      <button id="settingsBtn" class="icon-btn settings-trigger" type="button" title="壁纸设置" aria-label="壁纸设置">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3.2"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+
+      <!-- 专辑封面 + 黑胶唱片 -->
+      <div id="coverWrap" class="cover-wrap">
+        <div id="vinylDisc" class="vinyl-disc" aria-hidden="true">
+          <div class="vinyl-grooves"></div>
+          <div class="vinyl-sheen"></div>
+          <div class="vinyl-label">
+            <img id="vinylLabelImg" alt="">
+          </div>
+          <div class="vinyl-hole"></div>
+        </div>
+        <div id="coverBox" class="cover-box">
+          <img id="coverImg" alt="专辑封面">
+          <div class="cover-placeholder">
+            <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"></circle>
+              <circle cx="12" cy="12" r="2.6"></circle>
+              <path d="M12 3a9 9 0 0 1 6.36 2.64"></path>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- 曲目信息与进度 -->
+      <div class="meta">
+        <div class="status-row">
+          <span id="statusDot" class="status-dot"></span>
+          <span id="statusLabel" class="status-label">次元电台</span>
+          <span id="workBadge" class="work-badge" hidden></span>
+        </div>
+        <h1 id="trackTitle" class="track-title">等待播放曲目</h1>
+        <div id="trackArtist" class="track-artist">次元电台 · 专辑律动台</div>
+        <div id="trackAlbum" class="track-album">官方网页壁纸示例</div>
+
+        <div class="progress-wrap">
+          <div id="progressTrack" class="progress-track" title="点击跳转播放进度">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+          <div class="time-row">
+            <span id="timeCurrent">00:00</span>
+            <span id="timeDuration">00:00</span>
+          </div>
+        </div>
+
+        <div class="controls-row">
+          <button id="prevBtn" class="ctrl-btn" type="button" title="上一首" aria-label="上一首">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+              <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"></path>
+            </svg>
+          </button>
+          <button id="playPauseBtn" class="ctrl-btn primary" type="button" title="播放 / 暂停" aria-label="播放 / 暂停">
+            <svg id="playPauseIcon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+              <path d="M8 5v14l11-7z"></path>
+            </svg>
+          </button>
+          <button id="nextBtn" class="ctrl-btn" type="button" title="下一首" aria-label="下一首">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+              <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"></path>
+            </svg>
+          </button>
+        </div>
+
+        <div id="lyricsBox" class="lyrics-box">
+          <div id="lyricRoma" class="lyric-roma" hidden></div>
+          <div id="lyricLine" class="lyric-line"></div>
+          <div id="lyricTrans" class="lyric-trans"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 隐藏播放器时的角落设置按钮 -->
+    <button id="floatingSettingsBtn" class="icon-btn floating-settings" type="button" title="壁纸设置" aria-label="壁纸设置">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3.2"></circle>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+      </svg>
+    </button>
+  </main>
+
+  <!-- 实时音频频谱 -->
+  <canvas id="spectrumCanvas" aria-hidden="true"></canvas>
+
+  <!-- 桌面内嵌悬浮设置面板 -->
+  <aside id="settingsPanel" class="settings-panel" hidden>
+    <div class="panel-header">
+      <div class="panel-title">壁纸设置</div>
+      <div class="panel-header-actions">
+        <button id="resetAllBtn" class="text-btn" type="button">全部重置</button>
+        <button id="closeSettingsBtn" class="icon-btn small" type="button" aria-label="关闭设置">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="panel-tabs" role="tablist">
+      <button class="tab-btn active" type="button" data-tab="bg">背景</button>
+      <button class="tab-btn" type="button" data-tab="player">播放器</button>
+      <button class="tab-btn" type="button" data-tab="spectrum">频谱</button>
+      <button class="tab-btn" type="button" data-tab="extra">时钟与联动</button>
+    </div>
+
+    <div id="panelBody" class="panel-body"></div>
+
+    <div class="panel-footer">
+      <button id="resetTabBtn" class="text-btn" type="button">重置当前页</button>
+      <span id="panelVersion" class="panel-version">次元电台示例</span>
+    </div>
+  </aside>
+
+  <script src="app.js"></script>
+</body>
+</html>

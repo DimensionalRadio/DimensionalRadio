@@ -69,7 +69,7 @@ internal sealed class GpuOverloadGuard : IDisposable
             return;
         }
 
-        if (_runtime.Settings.PauseOnFullscreen && FullscreenDetector.IsForegroundFullscreen())
+        if (FullscreenDetector.ShouldAutoPause(_runtime.Settings, out _))
         {
             _consecutiveHigh = 0;
             return;
@@ -78,7 +78,7 @@ internal sealed class GpuOverloadGuard : IDisposable
         // CPU / 整机 GPU / 内存按同样的 2 秒节奏采样，触发时拿最近一拍上报，不做额外阻塞。
         _lastLoad = _load.Sample();
 
-        var usage = _monitor.SamplePercent();
+        var usage = _monitor.SamplePercent(_runtime.GetWallpaperProcessIds());
         if (usage >= ThresholdPercent)
         {
             _consecutiveHigh++;
@@ -196,8 +196,8 @@ internal sealed class GpuOverloadGuard : IDisposable
         {
             var video = wallpaperActive &&
                         scene?.ResourceType == SceneResourceType.Video &&
-                        _runtime.Wallpaper is MpvWallpaperProvider mpv
-                ? mpv.GetVideoParameters()
+                        _runtime.Wallpaper is WallpaperEngine engine
+                ? engine.GetVideoParameters()
                 : null;
 
             var load = _lastLoad;
