@@ -27,7 +27,7 @@
                 <StackPanel Grid.Column="0">
                     <TextBlock Text="不校验插件来源" FontSize="{StaticResource Fs14}" />
                     <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0"
-                               Text="目录里的 DLL 不查登记和 SHA-256，直接加载。" />
+                               Text="目录里的 DLL 不查登记和 SHA-256 直接加载，且异常退出时不触发安全模式。" />
                 </StackPanel>
                 <CheckBox Grid.Column="1" VerticalAlignment="Center"
                           IsChecked="{Binding AllowUnverifiedPlugins}" />

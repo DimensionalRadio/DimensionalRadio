@@ -42,6 +42,17 @@ internal sealed class LyricsBoard
     private string? _activeSource;
     private string _preferredAutoSource = "QQ 音乐";
     private LyricDocument? _current;
+    // 异步晚到的高优先级歌词源不强行顶掉正在唱的这一句，先暂存到这里，等下一句切入时平滑替换。
+    private LyricDocument? _pendingCurrent;
+    private int _pendingSwitchAfterIndex = -1;
+    private double _pendingSwitchAt;
+
+    private void ClearPendingSwitch()
+    {
+        _pendingCurrent = null;
+        _pendingSwitchAfterIndex = -1;
+        _pendingSwitchAt = 0;
+    }
     private string _trackKey = string.Empty;
     // 当前曲目的网易云歌曲 ID：网易云播放时来自播放器内存，其他播放器来自网易云歌词源的搜索匹配。
     // 歌词页下方的信息框按它直查对应评论区；切歌时随新一轮广播换掉。
@@ -168,6 +179,7 @@ internal sealed class LyricsBoard
         _current = source is null
             ? _documents.OrderByDescending(item => SourceRank(item.Source)).FirstOrDefault()
             : _documents.FirstOrDefault(item => string.Equals(item.Source, source, StringComparison.Ordinal));
+        ClearPendingSwitch();
         _scanLine = null;
         _lastShown = null;
         SourcesChanged?.Invoke();
@@ -209,6 +221,7 @@ internal sealed class LyricsBoard
 
         _documents.Clear();
         _current = null;
+        ClearPendingSwitch();
         _activeSource = null;
         _scanLine = null;
         _lastShown = null;
@@ -313,6 +326,7 @@ internal sealed class LyricsBoard
             _activeSource = null;
             _documents.Clear();
             _current = null;
+            ClearPendingSwitch();
             // 旧歌的关键词命中跟着一起作废，新歌由随后的 Broadcast 重算；两首都是麻枝准也得重新通知一次。
             _keyWishMatched = false;
             SourcesChanged?.Invoke();
@@ -331,11 +345,24 @@ internal sealed class LyricsBoard
             _durationRetried = true;
             _documents.Clear();
             _current = null;
+            ClearPendingSwitch();
             SourcesChanged?.Invoke();
             Broadcast(playback);
         }
 
         var (lineIndex, line) = LineAt(position);
+
+        if (_pendingCurrent is not null && (lineIndex != _pendingSwitchAfterIndex || position >= _pendingSwitchAt))
+        {
+            var nextSource = _pendingCurrent.Source;
+            _current = _pendingCurrent;
+            ClearPendingSwitch();
+            _scanLine = null;
+            _lastShown = null;
+            SourcesChanged?.Invoke();
+            (lineIndex, line) = LineAt(position);
+            RadioLog.Info($"[歌词换歌] 已在下一句平滑切换至 {nextSource}");
+        }
 
         if (line is null)
         {
@@ -436,6 +463,12 @@ internal sealed class LyricsBoard
 
         if (_current is not null)
             _current = _documents.FirstOrDefault(item => string.Equals(item.Source, _current.Source, StringComparison.Ordinal));
+
+        if (_pendingCurrent is not null)
+        {
+            _pendingCurrent = _documents.FirstOrDefault(item => string.Equals(item.Source, _pendingCurrent.Source, StringComparison.Ordinal));
+            _pendingSwitchAt += delta;
+        }
 
         _scanLine = null;
         _lastShown = null;
@@ -655,11 +688,34 @@ internal sealed class LyricsBoard
               SourceRank(document.Source) > SourceRank(_current.Source)
             : string.Equals(_activeSource, document.Source, StringComparison.Ordinal);
 
+        var deferred = false;
         if (shouldAdopt)
         {
-            _current = document;
-            _scanLine = null;
-            _lastShown = null;
+            var position = PlaybackClock.EstimatePosition(_runtime.State.Playback, DateTimeOffset.Now);
+            var (currentIndex, currentLine) = LineAt(position);
+
+            if (_activeSource is null && _current is not null && currentLine is not null)
+            {
+                if (_pendingCurrent is null ||
+                    SourceRank(document.Source) >= SourceRank(_pendingCurrent.Source))
+                {
+                    _pendingCurrent = document;
+                    _pendingSwitchAfterIndex = currentIndex;
+                    _pendingSwitchAt = currentLine.End > currentLine.Start
+                        ? currentLine.End
+                        : (currentIndex >= 0 && currentIndex + 1 < _current.Lines.Count
+                            ? _current.Lines[currentIndex + 1].Start
+                            : double.PositiveInfinity);
+                    deferred = true;
+                }
+            }
+            else
+            {
+                _current = document;
+                ClearPendingSwitch();
+                _scanLine = null;
+                _lastShown = null;
+            }
         }
 
         _status = string.Empty;
@@ -674,7 +730,8 @@ internal sealed class LyricsBoard
         SourcesChanged?.Invoke();
 
         RadioLog.Info($"[歌词换歌] “{title}” ← {document.Source} 交来 {document.Lines.Count} 行，" +
-            $"耗时 {(DateTimeOffset.Now - requested).TotalMilliseconds:0} ms（{_documents.Count} 个来源在手）");
+            $"耗时 {(DateTimeOffset.Now - requested).TotalMilliseconds:0} ms（{_documents.Count} 个来源在手）" +
+            (deferred ? "（将在下一句平滑切换）" : string.Empty));
     }
 
     /// <summary>广播时发给每个歌词源的提交通道，投递回 UI 线程落地。</summary>
@@ -713,6 +770,7 @@ internal sealed class LyricsBoard
             _documents.Add(document);
             _activeSource = document.Source;
             _current = document;
+            ClearPendingSwitch();
             _scanLine = null;
             _lastShown = null;
             _status = string.Empty;

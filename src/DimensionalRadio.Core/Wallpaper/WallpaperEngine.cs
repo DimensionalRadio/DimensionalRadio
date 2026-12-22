@@ -24,6 +24,8 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
     private double _audioVolume = 70;
     private WallpaperScaleMode _scaleMode = WallpaperScaleMode.Fill;
     private WallpaperVideoLoadMode _loadMode = WallpaperVideoLoadMode.MemoryCache;
+    private WallpaperTransitionStyle _transitionStyle = WallpaperTransitionStyle.Fade;
+    private WallpaperTransitionOverlay? _activeTransition;
     private WallpaperSpectrumReader? _spectrumReader;
     private WallpaperMediaState? _media;
     private JsonObject? _webProperties;
@@ -86,6 +88,15 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
         if (!File.Exists(resourcePath)) throw new WallpaperException($"壁纸文件不存在：{resourcePath}");
 
         var previousType = _activeType;
+        var previousHandles = previousType is not null && _transitionStyle != WallpaperTransitionStyle.None
+            ? GetActiveWindowHandles(previousType.Value)
+            : [];
+        CancelActiveTransition();
+        WallpaperTransitionOverlay? transition = previousHandles.Count > 0
+            ? WallpaperTransitionOverlay.TryCaptureAndCover(previousHandles)
+            : null;
+        _activeTransition = transition;
+
         _activeType = null;
         _activePath = null;
         if (previousType == SceneResourceType.Web) WebActivityChanged?.Invoke(false);
@@ -111,9 +122,11 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
             _activeType = resourceType;
             _activePath = resourcePath;
             if (resourceType == SceneResourceType.Web && _playing) WebActivityChanged?.Invoke(true);
+            transition?.StartReveal(_transitionStyle, resourceType == SceneResourceType.Web ? 260 : 120);
         }
         catch
         {
+            CancelActiveTransition();
             // 旧后端在切换前已经收起，失败后桌面就是空的，别把状态还记成上一个场景。
             _activeType = null;
             _activePath = null;
@@ -137,6 +150,7 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
 
     public async Task CloseAsync(CancellationToken cancellationToken = default)
     {
+        CancelActiveTransition();
         var wasWeb = _activeType == SceneResourceType.Web;
         await CloseWebBackendAsync(cancellationToken);
         await CloseMpvBackendAsync(cancellationToken);
@@ -178,6 +192,19 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
     {
         _loadMode = mode;
         _mpvBackend?.UpdateVideoLoadMode(mode);
+    }
+
+    public void UpdateTransition(WallpaperTransitionStyle style) => _transitionStyle = style;
+
+    private IReadOnlyList<IntPtr> GetActiveWindowHandles(SceneResourceType activeType) =>
+        activeType == SceneResourceType.Web
+            ? (_webBackend?.GetWindowHandles() ?? [])
+            : (_mpvBackend?.GetWindowHandles() ?? []);
+
+    private void CancelActiveTransition()
+    {
+        var old = Interlocked.Exchange(ref _activeTransition, null);
+        old?.Cancel();
     }
 
     public void UpdateSpectrumReader(WallpaperSpectrumReader? reader)
@@ -292,6 +319,7 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        CancelActiveTransition();
         WebActivityChanged?.Invoke(false);
 
         try

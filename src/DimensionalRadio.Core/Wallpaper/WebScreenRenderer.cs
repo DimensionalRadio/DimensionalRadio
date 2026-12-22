@@ -52,6 +52,8 @@ internal sealed class WebScreenRenderer : IDisposable
 
     public bool IsAvailable => WebViewEnvironment.IsRuntimeAvailable();
 
+    public IntPtr WindowHandle => _window is { IsAlive: true } window ? window.Handle : IntPtr.Zero;
+
     public bool ContainsPoint(int x, int y)
     {
         if (!_interactive) return false;

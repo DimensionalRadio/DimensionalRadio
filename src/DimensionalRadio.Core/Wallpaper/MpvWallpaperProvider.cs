@@ -95,6 +95,17 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider, IDisposable
         return null;
     }
 
+    public IReadOnlyList<IntPtr> GetWindowHandles()
+    {
+        var handles = new List<IntPtr>(_screens.Count);
+        foreach (var screen in _screens)
+        {
+            var handle = screen.WindowHandle;
+            if (handle != IntPtr.Zero) handles.Add(handle);
+        }
+        return handles;
+    }
+
     public bool TryCaptureFrame(string resourcePath, string imagePath)
     {
         foreach (var screen in _screens)

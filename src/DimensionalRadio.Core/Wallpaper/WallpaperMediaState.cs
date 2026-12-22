@@ -15,7 +15,9 @@ public sealed record WallpaperMediaState(
     double DurationSeconds,
     byte[]? Artwork,
     string? WorkName = null,
-    string? WorkKind = null);
+    string? WorkKind = null,
+    bool CanSeek = false,
+    bool CanSeekBackward = false);
 
 /// <summary>单行歌词时间轴数据，供网页壁纸构建整首滚动歌词。</summary>
 public sealed record WallpaperLyricLine(

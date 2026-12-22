@@ -89,14 +89,18 @@ public partial class App : Application
             }
 
             AppPaths.EnsureCreated();
-            var safeMode = CrashSession.Begin();
+            var abnormalExit = CrashSession.Begin();
             _sessionStarted = true;
-            if (safeMode) RadioLog.Warn("检测到上次异常退出，本次以安全模式启动：跳过扩展加载");
             SongTitleNormalizer.WarmUp();
 
             var settings = new SettingsStore();
             settings.Load();
             _settings = settings;
+            var safeMode = abnormalExit && !settings.Current.AllowUnverifiedPlugins;
+            if (safeMode)
+                RadioLog.Warn("检测到上次异常退出，本次以安全模式启动：跳过扩展加载");
+            else if (abnormalExit)
+                RadioLog.Info("检测到上次异常退出，但已开启开发者模式，本次不进入安全模式");
             WpfColorManagement.Enabled = settings.Current.EnableIccColorManagement;
             ApplyColorScheme(settings.Current.ColorScheme);
 

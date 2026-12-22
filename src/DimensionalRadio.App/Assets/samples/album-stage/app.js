@@ -113,6 +113,8 @@
     secondaryHex: "",
     workName: "",
     playing: false,
+    canSeek: false,
+    canSeekBackward: false,
     position: 0,
     duration: 0,
     lastSyncMs: performance.now()
@@ -383,6 +385,11 @@
       pos = Math.min(dur, pos + (performance.now() - media.lastSyncMs) / 1000);
     }
     progressFill.style.width = dur > 0 ? `${clamp((pos / dur) * 100, 0, 100)}%` : "0%";
+    const canSeek = Boolean(media.canSeek) && dur > 0;
+    progressTrack.classList.toggle("seek-disabled", !canSeek);
+    progressTrack.title = canSeek
+      ? (media.canSeekBackward ? "点击跳转播放进度" : "点击向前跳转播放进度（当前播放器不支持回跳）")
+      : "当前播放器不支持拖动进度";
     timeCurrent.textContent = formatTime(pos);
     timeDuration.textContent = formatTime(dur);
 
@@ -939,10 +946,15 @@
   });
   progressTrack.addEventListener("click", (e) => {
     const dur = Math.max(0, Number(media.duration) || 0);
-    if (dur <= 0 || !window.dradio || !window.dradio.playback) return;
+    if (dur <= 0 || !media.canSeek || !window.dradio || !window.dradio.playback) return;
     const rect = progressTrack.getBoundingClientRect();
     const ratio = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
-    window.dradio.playback.seek(ratio * dur);
+    const target = ratio * dur;
+    const currentPos = typeof window.dradio.getPosition === "function"
+      ? Math.max(0, Number(window.dradio.getPosition()) || 0)
+      : Math.max(0, Number(media.position) || 0);
+    if (target < currentPos && !media.canSeekBackward) return;
+    window.dradio.playback.seek(target);
   });
 
   // 接入次元电台 window.dradio 桥（普通浏览器打开也能正常运行）
@@ -981,6 +993,8 @@
       media.secondaryHex = (m.colors && m.colors.secondary) || "";
       media.workName = (m.work && m.work.name) || "";
       media.playing = Boolean(m.playing);
+      media.canSeek = Boolean(m.canSeek);
+      media.canSeekBackward = Boolean(m.canSeekBackward);
       media.position = Number(m.position) || 0;
       media.duration = Number(m.duration) || 0;
       media.lastSyncMs = performance.now();

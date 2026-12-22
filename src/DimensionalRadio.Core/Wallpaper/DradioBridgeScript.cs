@@ -68,6 +68,8 @@ internal static class DradioBridgeScript
                     colors: { primary: '', secondary: '', tertiary: '', text: '', highContrast: '' },
                     playbackState: 0,
                     playing: false,
+                    canSeek: false,
+                    canSeekBackward: false,
                     position: 0,
                     duration: 0,
                     positionMs: 0,
@@ -381,6 +383,8 @@ internal static class DradioBridgeScript
                             case 'playback':
                                 media.playbackState = typeof data.state === 'number' ? data.state : 0;
                                 media.playing = media.playbackState === 1;
+                                media.canSeek = !!data.canSeek;
+                                media.canSeekBackward = !!data.canSeekBackward;
                                 break;
                             case 'timeline':
                                 media.position = Number(data.position) || 0;
@@ -396,6 +400,13 @@ internal static class DradioBridgeScript
                         emitMedia();
                     });
                 }
+
+                const getCurrentPosition = () => {
+                    if (media.playing && !paused && media.duration > 0 && lastTimelinePerf > 0) {
+                        return Math.min(media.duration, media.position + Math.max(0, (performance.now() - lastTimelinePerf) / 1000));
+                    }
+                    return media.position;
+                };
 
                 const api = {
                     version: '1.3.0',
@@ -418,12 +429,7 @@ internal static class DradioBridgeScript
                         return off;
                     },
                     getMedia: () => mediaSnapshot(),
-                    getPosition: () => {
-                        if (media.playing && !paused && media.duration > 0 && lastTimelinePerf > 0) {
-                            return Math.min(media.duration, media.position + Math.max(0, (performance.now() - lastTimelinePerf) / 1000));
-                        }
-                        return media.position;
-                    },
+                    getPosition: () => getCurrentPosition(),
                     onMedia: (callback) => {
                         if (typeof callback !== 'function') return () => {};
                         const off = subscribe(mediaListeners, callback);
@@ -458,6 +464,8 @@ internal static class DradioBridgeScript
                         seek: (seconds) => {
                             const value = Number(seconds);
                             if (!Number.isFinite(value) || value < 0) return;
+                            if (!media.canSeek) return;
+                            if (value < getCurrentPosition() && !media.canSeekBackward) return;
                             send({ type: 'dradio.bridge.playback', action: 'seek', seconds: value });
                         }
                     }),

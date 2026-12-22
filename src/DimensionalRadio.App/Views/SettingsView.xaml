@@ -749,6 +749,19 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
+                                    <TextBlock Text="切换动画" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" Style="{StaticResource Dropdown}" MinWidth="156"
+                                              ItemsSource="{Binding WallpaperTransitions}"
+                                              SelectedItem="{Binding SelectedWallpaperTransition}" />
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock Text="视频加载方式" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Content="按需缓存" Command="{Binding SelectWallpaperVideoLoadModeCommand}"

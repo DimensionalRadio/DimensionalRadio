@@ -95,6 +95,8 @@ internal sealed class MpvScreenRenderer : IWallpaperProvider
     public string ProviderName => "libmpv 壁纸";
     public bool IsAvailable { get; }
 
+    public IntPtr WindowHandle => _window is { IsAlive: true } window ? window.Handle : IntPtr.Zero;
+
     public void UpdateQuality(MpvQualityOptions quality)
     {
         lock (_gate)

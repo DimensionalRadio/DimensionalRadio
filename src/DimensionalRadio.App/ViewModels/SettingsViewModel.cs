@@ -54,6 +54,11 @@ public sealed record WallpaperScaleModeOption(WallpaperScaleMode Value, string L
     public override string ToString() => Label;
 }
 
+public sealed record WallpaperTransitionOption(WallpaperTransitionStyle Value, string Label)
+{
+    public override string ToString() => Label;
+}
+
 public sealed record WallpaperVideoLoadModeOption(WallpaperVideoLoadMode Value, string Label)
 {
     public override string ToString() => Label;
@@ -336,6 +341,19 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         new(WallpaperScaleMode.Stretch, "拉伸"),
         new(WallpaperScaleMode.Center, "居中")
     ];
+
+    public IReadOnlyList<WallpaperTransitionOption> WallpaperTransitions { get; } =
+    [
+        new(WallpaperTransitionStyle.None, "无"),
+        new(WallpaperTransitionStyle.Fade, "淡入淡出"),
+        new(WallpaperTransitionStyle.SlideLeft, "左滑覆盖"),
+        new(WallpaperTransitionStyle.SlideUp, "上滑覆盖"),
+        new(WallpaperTransitionStyle.ZoomFade, "缩放淡出"),
+        new(WallpaperTransitionStyle.WipeRight, "横向擦除"),
+        new(WallpaperTransitionStyle.Random, "随机")
+    ];
+
+    [ObservableProperty] private WallpaperTransitionOption _selectedWallpaperTransition = new(WallpaperTransitionStyle.Fade, "淡入淡出");
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsWallpaperVideoLoadMemory))]
@@ -1774,6 +1792,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.WallpaperMonitors = wallpaperMonitors;
         settings.WallpaperMonitor = wallpaperMonitors[0];
         settings.WallpaperScaleMode = SelectedWallpaperScaleMode?.Value ?? WallpaperScaleMode.Fill;
+        settings.WallpaperTransition = SelectedWallpaperTransition?.Value ?? WallpaperTransitionStyle.Fade;
         settings.WallpaperVideoLoadMode = SelectedWallpaperVideoLoadMode?.Value ?? WallpaperVideoLoadMode.MemoryCache;
         settings.WallpaperDisableWindowsTransition = WallpaperDisableWindowsTransition;
         settings.WallpaperOverrideDesktop = WallpaperOverrideDesktop;
@@ -2003,6 +2022,8 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
             WallpaperMonitorOptions[0].IsSelected = true;
         SelectedWallpaperScaleMode = WallpaperScaleModes.FirstOrDefault(m => m.Value == settings.WallpaperScaleMode)
             ?? WallpaperScaleModes[0];
+        SelectedWallpaperTransition = WallpaperTransitions.FirstOrDefault(m => m.Value == settings.WallpaperTransition)
+            ?? WallpaperTransitions[1];
         SelectedWallpaperVideoLoadMode = WallpaperVideoLoadModes.FirstOrDefault(m => m.Value == settings.WallpaperVideoLoadMode)
             ?? WallpaperVideoLoadModes[0];
         WallpaperDisableWindowsTransition = settings.WallpaperDisableWindowsTransition;
@@ -2539,6 +2560,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ScheduleSave();
     }
     partial void OnSelectedWallpaperScaleModeChanged(WallpaperScaleModeOption value) => ScheduleSave();
+    partial void OnSelectedWallpaperTransitionChanged(WallpaperTransitionOption value) => ScheduleSave();
     partial void OnSelectedWallpaperVideoLoadModeChanged(WallpaperVideoLoadModeOption value) => ScheduleSave();
     partial void OnWallpaperDisableWindowsTransitionChanged(bool value) => ScheduleSave();
     partial void OnWallpaperOverrideDesktopChanged(bool value) => ScheduleSave();

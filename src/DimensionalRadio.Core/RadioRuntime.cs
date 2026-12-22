@@ -189,6 +189,7 @@ public sealed class RadioRuntime : IDisposable
         engine.UpdateAudio(settings.WallpaperAudioEnabled, settings.WallpaperVolume);
         engine.UpdateScaleMode(settings.WallpaperScaleMode);
         engine.UpdateVideoLoadMode(settings.WallpaperVideoLoadMode);
+        engine.UpdateTransition(settings.WallpaperTransition);
         engine.UpdateSpectrumReader(_audioSpectrumReader);
         engine.UpdateMedia(BuildWallpaperMedia(_state));
 
@@ -223,7 +224,9 @@ public sealed class RadioRuntime : IDisposable
             playback.DurationSeconds,
             playback.Artwork,
             state.Match.Work?.Name,
-            state.Match.Kind == MatchKind.None ? null : state.Match.Kind.ToString());
+            state.Match.Kind == MatchKind.None ? null : state.Match.Kind.ToString(),
+            playback.CanSeek,
+            playback.CanSeekBackward);
     }
 
     private async Task HandleWebPlaybackCommandAsync(WebPlaybackCommand command)
@@ -236,7 +239,12 @@ public sealed class RadioRuntime : IDisposable
                 case "playPause": await TryPlayPauseAsync().ConfigureAwait(false); break;
                 case "next": await TryNextAsync().ConfigureAwait(false); break;
                 case "previous": await TryPreviousAsync().ConfigureAwait(false); break;
-                case "seek": await TrySeekAsync(command.Value).ConfigureAwait(false); break;
+                case "seek":
+                    if (!_state.Playback.CanSeek) break;
+                    var currentPos = PlaybackClock.EstimatePosition(_state.Playback, DateTimeOffset.Now);
+                    if (command.Value < currentPos && !_state.Playback.CanSeekBackward) break;
+                    await TrySeekAsync(command.Value).ConfigureAwait(false);
+                    break;
             }
         }
         catch (Exception exception)
@@ -2003,6 +2011,7 @@ public sealed class RadioRuntime : IDisposable
                 engine.UpdateQuality(MpvQualityOptions.FromSettings(settings));
             }
             DesktopWallpaperWindow.DisableTransitions = settings.WallpaperDisableWindowsTransition;
+            engine.UpdateTransition(settings.WallpaperTransition);
 
             if (videoLoadModeChanged)
             {

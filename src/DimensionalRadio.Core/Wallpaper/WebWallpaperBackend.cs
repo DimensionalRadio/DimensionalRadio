@@ -487,7 +487,12 @@ internal sealed class WebWallpaperBackend : IDisposable
                 workName = media?.WorkName ?? string.Empty,
                 workKind = media?.WorkKind ?? string.Empty
             },
-            "playback" => new { state = media is null || !media.Enabled ? 0 : media.IsPlaying ? 1 : 2 },
+            "playback" => new
+            {
+                state = media is null || !media.Enabled ? 0 : media.IsPlaying ? 1 : 2,
+                canSeek = media?.CanSeek == true,
+                canSeekBackward = media?.CanSeekBackward == true
+            },
             "timeline" => new
             {
                 position = Math.Round(Math.Max(0, media?.PositionSeconds ?? 0), 3),
@@ -743,6 +748,18 @@ internal sealed class WebWallpaperBackend : IDisposable
         {
             // 正常退出。
         }
+    }
+
+    public IReadOnlyList<IntPtr> GetWindowHandles()
+    {
+        if (_disposed) return [];
+        var handles = new List<IntPtr>(_screens.Count);
+        foreach (var screen in _screens)
+        {
+            var handle = screen.WindowHandle;
+            if (handle != IntPtr.Zero) handles.Add(handle);
+        }
+        return handles;
     }
 
     /// <summary>抓当前网页画面存成图，首页拿去当场景预览；优先第一块屏。</summary>

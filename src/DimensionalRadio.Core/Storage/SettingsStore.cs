@@ -145,6 +145,9 @@ public sealed class RadioSettings
     /// <summary>移除壁纸窗口的 Windows 默认淡入淡出过渡动画。</summary>
     public bool WallpaperDisableWindowsTransition { get; set; } = false;
 
+    /// <summary>切换壁纸时的转场动画样式。</summary>
+    public WallpaperTransitionStyle WallpaperTransition { get; set; } = WallpaperTransitionStyle.Fade;
+
     /// <summary>切壁纸时同步替换 Windows 静态桌面背景图片。</summary>
     public bool WallpaperOverrideDesktop { get; set; } = false;
 
@@ -591,6 +594,18 @@ public enum WallpaperScaleMode
     Fit,
     Stretch,
     Center
+}
+
+/// <summary>视频/图片/网页壁纸切换时的转场动画样式。数值按存盘用，只能追加不能重排。</summary>
+public enum WallpaperTransitionStyle
+{
+    None,
+    Fade,
+    SlideLeft,
+    SlideUp,
+    ZoomFade,
+    WipeRight,
+    Random
 }
 
 /// <summary>视频壁纸加载方式。数值按存盘用，只能追加不能重排。</summary>

@@ -1,9 +1,9 @@
 ﻿; 次元电台（Dimensional Radio）Windows 安装程序脚本（Inno Setup 6）
 ; 本地或 GitHub Actions 调用示例：
-;   iscc /DMyAppVersion=1.3.0 /DSourceDir=..\dist\publish /DOutputDir=..\dist installer\DimensionalRadio.iss
+;   iscc /DMyAppVersion=1.3.1 /DSourceDir=..\dist\publish /DOutputDir=..\dist installer\DimensionalRadio.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.3.0"
+  #define MyAppVersion "1.3.1"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist\publish"
