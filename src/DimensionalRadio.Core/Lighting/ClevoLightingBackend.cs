@@ -548,6 +548,7 @@ public sealed class ClevoLightingBackend : IDisposable
         private readonly WriteAppSettingsDelegate? _writeAppSettings;
         private LedColor? _lastColor;
         private bool _loggedFirstStatus;
+        private bool _loggedPushError;
 
         public string DllPath { get; }
 
@@ -645,11 +646,16 @@ public sealed class ClevoLightingBackend : IDisposable
                 }
 
                 _lastColor = color;
+                _loggedPushError = false;
                 return true;
             }
             catch (Exception ex)
             {
-                RadioLog.Warn($"{LogTag}：InsydeDCHU 调用异常：{ex.Message}");
+                if (!_loggedPushError)
+                {
+                    _loggedPushError = true;
+                    RadioLog.Warn($"{LogTag}：InsydeDCHU 调用异常：{ex.Message}");
+                }
                 return false;
             }
         }

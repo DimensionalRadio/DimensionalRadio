@@ -17,6 +17,7 @@ public sealed class CorsairLightingBackend : IDisposable
 {
     private const string LogTag = "iCUE 灯效";
     private const int DeviceIdLength = 128;
+    private const int MaxRepeatedFailureLogs = 2;
 
     private readonly object _gate = new();
     private IntPtr _library;
@@ -29,6 +30,8 @@ public sealed class CorsairLightingBackend : IDisposable
     private bool _disposed;
     private long _nextRetryAt;
     private int _layerPriority = -1;
+    private string? _failureLogKey;
+    private int _failureLogCount;
     private readonly List<Device> _devices = [];
 
     // ---- v4 导出 ----
@@ -80,10 +83,12 @@ public sealed class CorsairLightingBackend : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
+            var wasEnabled = _enabled;
             _enabled = enabled;
             if (enabled)
             {
                 _nextRetryAt = 0;
+                if (!wasEnabled) ResetFailureLog();
                 return;
             }
 
@@ -97,6 +102,7 @@ public sealed class CorsairLightingBackend : IDisposable
             _connected = false;
             _layerPriority = -1;
             _nextRetryAt = 0;
+            ResetFailureLog();
         }
     }
 
@@ -376,7 +382,7 @@ public sealed class CorsairLightingBackend : IDisposable
         }
         catch (Exception exception)
         {
-            RadioLog.Warn($"{LogTag}：v4 发送灯效失败", exception);
+            LogRepeatedFailure("v4-send", "v4 发送灯效失败", exception);
         }
     }
 
@@ -409,12 +415,16 @@ public sealed class CorsairLightingBackend : IDisposable
             fixed (V3LedColor* ptr = colors)
             {
                 var sent = _v3SetLedColors(colors.Length, ptr, V3AsyncCallbackPtr, IntPtr.Zero);
-                if (!sent) RadioLog.Warn($"{LogTag}：v3 发送灯效返回失败（错误码 {ReadV3LastError()}）");
+                if (!sent)
+                {
+                    var sendError = ReadV3LastError();
+                    LogRepeatedFailure($"v3-send-{sendError}", $"v3 发送灯效返回失败（错误码 {sendError}）");
+                }
             }
         }
         catch (Exception exception)
         {
-            RadioLog.Warn($"{LogTag}：v3 发送灯效失败", exception);
+            LogRepeatedFailure("v3-send", "v3 发送灯效失败", exception);
         }
     }
 
@@ -430,6 +440,7 @@ public sealed class CorsairLightingBackend : IDisposable
             _layerPriority = -1;
             ApplyLayerPriority(0);
             EnumerateV4();
+            ResetFailureLog();
             return true;
         }
 
@@ -452,13 +463,14 @@ public sealed class CorsairLightingBackend : IDisposable
         var path = FindLibrary();
         if (path is null)
         {
+            LogRepeatedFailure("missing-sdk", "未找到 iCUE SDK，稍后自动重试");
             _nextRetryAt = Environment.TickCount64 + 15000;
             return false;
         }
 
         if (!NativeLibrary.TryLoad(path, out var library))
         {
-            RadioLog.Warn($"{LogTag}：加载 {path} 失败");
+            LogRepeatedFailure($"load-{path}", $"加载 {path} 失败");
             _nextRetryAt = Environment.TickCount64 + 30000;
             return false;
         }
@@ -481,7 +493,7 @@ public sealed class CorsairLightingBackend : IDisposable
             return true;
         }
 
-        RadioLog.Warn($"{LogTag}：{Path.GetFileName(path)} 没有可用的 iCUE 导出函数");
+        LogRepeatedFailure($"exports-{path}", $"{Path.GetFileName(path)} 没有可用的 iCUE 导出函数");
         NativeLibrary.Free(library);
         _library = IntPtr.Zero;
         _api = 0;
@@ -547,7 +559,7 @@ public sealed class CorsairLightingBackend : IDisposable
             if (error != 0 && error != 1)
             {
                 _v4ConnectCalled = false;
-                RadioLog.Warn($"{LogTag}：连接 iCUE 失败（错误码 {error}）");
+                LogRepeatedFailure($"v4-connect-{error}", $"连接 iCUE 失败（错误码 {error}）");
                 _nextRetryAt = Environment.TickCount64 + 10000;
                 return;
             }
@@ -561,8 +573,10 @@ public sealed class CorsairLightingBackend : IDisposable
                 Thread.Sleep(25);
             }
 
-            if (Volatile.Read(ref _v4SessionState) != 6)
+            var sessionState = Volatile.Read(ref _v4SessionState);
+            if (sessionState != 6)
             {
+                LogRepeatedFailure($"v4-session-{sessionState}", $"未连接到 iCUE 服务（会话状态 {sessionState}）");
                 _nextRetryAt = Environment.TickCount64 + 10000;
                 return;
             }
@@ -571,11 +585,12 @@ public sealed class CorsairLightingBackend : IDisposable
             _layerPriority = -1;
             ApplyLayerPriority(0);
             EnumerateV4();
+            ResetFailureLog();
             RadioLog.Info($"{LogTag}：已连接 iCUE（v4），识别到 {_devices.Count} 台设备");
         }
         catch (Exception exception)
         {
-            RadioLog.Warn($"{LogTag}：连接 iCUE v4 时出错", exception);
+            LogRepeatedFailure("v4-connect-ex", "连接 iCUE v4 时出错", exception);
             _nextRetryAt = Environment.TickCount64 + 10000;
         }
     }
@@ -595,7 +610,7 @@ public sealed class CorsairLightingBackend : IDisposable
                 var error = _v4GetDevices(&filter, infos.Length, infoPtr, &count);
                 if (error != 0)
                 {
-                    RadioLog.Warn($"{LogTag}：枚举 iCUE 设备失败（错误码 {error}）");
+                    LogRepeatedFailure($"v4-enum-{error}", $"枚举 iCUE 设备失败（错误码 {error}）");
                     HandleRuntimeError(error);
                     return;
                 }
@@ -641,7 +656,7 @@ public sealed class CorsairLightingBackend : IDisposable
         }
         catch (Exception exception)
         {
-            RadioLog.Warn($"{LogTag}：枚举 v4 设备时出错", exception);
+            LogRepeatedFailure("v4-enum-ex", "枚举 v4 设备时出错", exception);
         }
     }
 
@@ -656,6 +671,7 @@ public sealed class CorsairLightingBackend : IDisposable
             _v3Protocol = _v3Handshake();
             if (_v3Protocol.ServerProtocolVersion == 0)
             {
+                LogRepeatedFailure("v3-handshake", "未连接到 iCUE 服务");
                 _nextRetryAt = Environment.TickCount64 + 10000;
                 return;
             }
@@ -717,11 +733,12 @@ public sealed class CorsairLightingBackend : IDisposable
             }
 
             _connected = true;
+            ResetFailureLog();
             RadioLog.Info($"{LogTag}：已连接 iCUE（v3），识别到 {_devices.Count} 台设备");
         }
         catch (Exception exception)
         {
-            RadioLog.Warn($"{LogTag}：连接 iCUE v3 时出错", exception);
+            LogRepeatedFailure("v3-connect-ex", "连接 iCUE v3 时出错", exception);
             _nextRetryAt = Environment.TickCount64 + 10000;
         }
     }
@@ -761,8 +778,28 @@ public sealed class CorsairLightingBackend : IDisposable
         }
         catch (Exception exception)
         {
-            RadioLog.Warn($"{LogTag}：设置灯效层级失败", exception);
+            LogRepeatedFailure("layer-priority", "设置灯效层级失败", exception);
         }
+    }
+
+    private void LogRepeatedFailure(string key, string message, Exception? exception = null)
+    {
+        if (!string.Equals(_failureLogKey, key, StringComparison.Ordinal))
+        {
+            _failureLogKey = key;
+            _failureLogCount = 0;
+        }
+
+        if (_failureLogCount >= MaxRepeatedFailureLogs) return;
+        _failureLogCount++;
+        if (exception is null) RadioLog.Warn($"{LogTag}：{message}");
+        else RadioLog.Warn($"{LogTag}：{message}", exception);
+    }
+
+    private void ResetFailureLog()
+    {
+        _failureLogKey = null;
+        _failureLogCount = 0;
     }
 
     private void HandleRuntimeError(int error)
