@@ -7,8 +7,8 @@ using DimensionalRadio.Plugins;
 namespace DimensionalRadio.App.Views;
 
 /// <summary>
-/// 扫下载目录里的视频，并标注它绑定到了哪个作品的哪个场景。
-/// 设置页的空间管理只要视频；壁纸中心的本地页还要把网页壁纸和已导入的外部网页项目一起列出来。
+/// 扫本地壁纸目录里的视频和网页壁纸，并标注它绑定到了哪个作品的哪个场景。
+/// 空间管理和壁纸中心本地页共用这一份扫描，网页项目会顺带把桌面上正在用的外部项目收进来。
 /// </summary>
 internal static class VideoDirectoryScanner
 {
@@ -90,11 +90,17 @@ internal static class VideoDirectoryScanner
             var displayName = project is null
                 ? WallpaperSource.ResolveDisplayTitle(fullPath)
                 : string.IsNullOrWhiteSpace(project.Title) ? null : project.Title;
-            result.Add(new VideoItemVm(fullPath, 0, modified,
+            var copyRoot = project?.RootDirectory ?? fullPath;
+            var inVideoDirectory = IsUnder(copyRoot, dir);
+            var canDelete = inVideoDirectory || IsUnder(copyRoot, AppPaths.WebWallpapersDirectory);
+            var bytes = project is not null ? GetDirectorySize(project.RootDirectory) : FileSize(fullPath);
+            result.Add(new VideoItemVm(fullPath, bytes, modified,
                 bound.Names ?? [], bound.FirstSceneId, false,
                 displayName: displayName,
                 resourceType: SceneResourceType.Web,
-                webProject: project));
+                webProject: project,
+                canDelete: canDelete,
+                isInVideoDirectory: inVideoDirectory));
         }
 
         if (Directory.Exists(dir))
@@ -197,6 +203,44 @@ internal static class VideoDirectoryScanner
     /// <summary>WE 网页项目按项目根目录归并：选 html 还是 project.json 都算同一个壁纸。</summary>
     private static string SceneKey(string fullPath) =>
         WeWebProject.TryLoad(fullPath)?.RootDirectory ?? fullPath;
+
+    private static bool IsUnder(string path, string directory)
+    {
+        try
+        {
+            var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var full = Path.GetFullPath(path);
+            return full.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static long GetDirectorySize(string directory)
+    {
+        try
+        {
+            long total = 0;
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                try { total += new FileInfo(file).Length; }
+                catch { }
+            }
+            return total;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static long FileSize(string path)
+    {
+        try { return File.Exists(path) ? new FileInfo(path).Length : 0; }
+        catch { return 0; }
+    }
 
     private static IEnumerable<string> SafeEnumerateFiles(string dir)
     {

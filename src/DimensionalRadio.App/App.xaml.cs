@@ -29,6 +29,7 @@ public partial class App : Application
     private GpuOverloadGuard? _gpuGuard;
     private bool _topologyCheckRunning;
     private bool _sessionStarted;
+    private CancellationTokenSource? _displayChangeDebounce;
     private static ResourceDictionary? _paletteSlot;
 
     /// <summary>占用住这个命名互斥体，一个用户会话里就只能有一份在跑。</summary>
@@ -54,6 +55,13 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // 提权唤起助手：带专用参数启动时只跑本机管道循环，不进入正常界面和单实例流程。
+        if (ElevatedActivationHelper.TryRunAsHelper(e.Args))
+        {
+            Shutdown();
+            return;
+        }
 
         // 一个用户只开一个：再点一次就把已经开着的叫到前台，自己退掉。
         var launchPackPath = ExtractPackArgument(e.Args);
@@ -166,6 +174,7 @@ public partial class App : Application
             };
             Microsoft.Win32.SystemEvents.SessionSwitch += OnSystemSessionSwitch;
             Microsoft.Win32.SystemEvents.PowerModeChanged += OnSystemPowerModeChanged;
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnSystemDisplaySettingsChanged;
 
             // 用户可能在程序关着的时候手动删了视频：启动先按文件系统把壁纸记忆对一遍。
             _ = _runtime.ReconcileVideoMemoriesAsync();
@@ -185,6 +194,10 @@ public partial class App : Application
                     if (deleted.Count > 0) library.DeleteVideoMemories(deleted);
                 });
             }
+
+            // 运行日志只留最近三天，启动时清掉更早的，免得日志目录越攒越大。
+            if (settings.Current.CleanOldLogs)
+                _ = Task.Run(() => StorageAnalyzer.CleanOldLogs(TimeSpan.FromDays(3)));
 
             // 插件统一安装在用户数据目录（%LocalAppData%\DimensionalRadio\plugins），不随主程序打包内置。
             var pluginDirectory = AppPaths.PluginDirectory;
@@ -1105,10 +1118,40 @@ public partial class App : Application
             _runtime?.SetLightingPowerSuspended(false);
     }
 
+    /// <summary>拔插屏、改分辨率、改刷新率时系统会连续发好几次事件，等一秒半稳定后只重建一次壁纸后端。</summary>
+    private void OnSystemDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        _displayChangeDebounce?.Cancel();
+        _displayChangeDebounce?.Dispose();
+        var cancellation = new CancellationTokenSource();
+        _displayChangeDebounce = cancellation;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(1500, cancellation.Token);
+                if (cancellation.IsCancellationRequested || _runtime is null) return;
+                await _runtime.HandleDisplayChangedAsync();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn("响应显示配置变化失败", exception);
+            }
+        });
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSystemSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnSystemDisplaySettingsChanged;
+        _displayChangeDebounce?.Cancel();
+        _displayChangeDebounce?.Dispose();
+        _displayChangeDebounce = null;
         if (_sessionStarted) CrashSession.EndCleanly();
         _gpuGuard?.Dispose();
         _hotkeys?.Dispose();

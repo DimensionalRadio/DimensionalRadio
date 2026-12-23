@@ -18,7 +18,54 @@ public partial class LibraryView : UserControl
         InitializeComponent();
         _ = new ListWaterfallReveal(WorkList);
         DataContextChanged += OnDataContextChanged;
-        Unloaded += (_, _) => Unhook();
+        // 缩略图只给有容器的行（可见行加缓存页）解码，其余行放掉。
+        WorkList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => ScheduleThumbnails()));
+        WorkList.ItemContainerGenerator.ItemsChanged += (_, _) => ScheduleThumbnails();
+        Loaded += (_, _) => ScheduleThumbnails();
+        Unloaded += (_, _) =>
+        {
+            Unhook();
+            ReleaseAllThumbnails();
+        };
+    }
+
+    private bool _thumbnailsScheduled;
+
+    private void ScheduleThumbnails()
+    {
+        if (_thumbnailsScheduled) return;
+        _thumbnailsScheduled = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            _thumbnailsScheduled = false;
+            SyncThumbnails();
+        });
+    }
+
+    private void SyncThumbnails()
+    {
+        if (!IsLoaded) return;
+
+        var generator = WorkList.ItemContainerGenerator;
+        foreach (var entry in WorkList.Items)
+        {
+            if (entry is not WorkListItem item) continue;
+
+            if (generator.ContainerFromItem(item) is null)
+            {
+                item.Thumbnail = null;
+            }
+            else if (item.Thumbnail is null && item.ThumbnailPath is { } path)
+            {
+                item.Thumbnail = LibraryViewModel.LoadWorkThumbnail(path);
+            }
+        }
+    }
+
+    private void ReleaseAllThumbnails()
+    {
+        foreach (var entry in WorkList.Items)
+            if (entry is WorkListItem item) item.Thumbnail = null;
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)

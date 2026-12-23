@@ -1,6 +1,5 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -23,8 +22,6 @@ internal sealed record MonitorWidgetConfig(
     bool Topmost,
     bool Locked,
     bool ClickThrough);
-
-internal sealed record MonitorWindowMemory(double Left, double Top, bool Manual);
 
 /// <summary>
 /// 现代 CPU / GPU 性能监视桌面挂件窗口：
@@ -839,22 +836,13 @@ internal sealed class SystemMonitorWindow : Window, IManagedPanelWindow
 
     private void RestorePosition()
     {
-        try
+        var slot = PanelPlacement.Restore(PanelPlacement.Read(MemoryPath), this, 360, 200);
+        if (slot is not null)
         {
-            if (File.Exists(MemoryPath))
-            {
-                var mem = JsonSerializer.Deserialize<MonitorWindowMemory>(File.ReadAllText(MemoryPath));
-                if (mem is not null && mem.Manual)
-                {
-                    Left = mem.Left;
-                    Top = mem.Top;
-                    _manualMoved = true;
-                    return;
-                }
-            }
-        }
-        catch
-        {
+            Left = slot.Left;
+            Top = slot.Top;
+            _manualMoved = true;
+            return;
         }
 
         var area = SystemParameters.WorkArea;
@@ -862,17 +850,8 @@ internal sealed class SystemMonitorWindow : Window, IManagedPanelWindow
         Top = area.Top + 310;
     }
 
-    private void SavePosition()
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(MemoryPath)!);
-            File.WriteAllText(MemoryPath, JsonSerializer.Serialize(new MonitorWindowMemory(Left, Top, _manualMoved)));
-        }
-        catch
-        {
-        }
-    }
+    private void SavePosition() =>
+        PanelPlacement.Remember(MemoryPath, this, Left, Top, manual: _manualMoved);
 
     protected override void OnClosed(EventArgs e)
     {

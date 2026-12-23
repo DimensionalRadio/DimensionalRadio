@@ -10,6 +10,7 @@
              PreviewKeyDown="OnEditorPreviewKeyDown">
 
     <UserControl.Resources>
+        <views:ContrastBorderConverter x:Key="ContrastBorder" />
         <Style x:Key="EditorSectionTitle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="{StaticResource Fs11_5}" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -175,6 +176,24 @@
             </Setter>
         </Style>
 
+        <Style x:Key="ColorPickButton" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="6,0">
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="ColorSwatchButton" TargetType="Button">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Width" Value="26" />
@@ -185,7 +204,9 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Ring" CornerRadius="13" BorderBrush="Transparent" BorderThickness="2" Padding="2">
-                            <Border CornerRadius="9" Background="{Binding Background, RelativeSource={RelativeSource TemplatedParent}}" />
+                            <Border CornerRadius="9" BorderThickness="1.5"
+                                    Background="{Binding Background, RelativeSource={RelativeSource TemplatedParent}}"
+                                    BorderBrush="{Binding Background, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource ContrastBorder}}" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -236,6 +257,14 @@
 
                 <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="{Binding SaveStatus}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,16,0" />
+                    <Button Style="{StaticResource GhostButton}" Padding="9,5" Margin="0,0,6,0"
+                            Command="{Binding UndoCommand}" ToolTip="撤销（Ctrl+Z）">
+                        <TextBlock Text="撤销" FontSize="{StaticResource Fs11_5}" />
+                    </Button>
+                    <Button Style="{StaticResource GhostButton}" Padding="9,5" Margin="0,0,12,0"
+                            Command="{Binding RedoCommand}" ToolTip="重做（Ctrl+Y）">
+                        <TextBlock Text="重做" FontSize="{StaticResource Fs11_5}" />
+                    </Button>
 
                     <Button Style="{StaticResource GhostButton}" Padding="9,5" Click="OnZoomOutClick" ToolTip="缩小画布">
                         <TextBlock Text="&#xE738;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10_5}" />
@@ -298,6 +327,12 @@
                                     <TextBlock Text="歌曲标题" FontSize="{StaticResource Fs10_5}" HorizontalAlignment="Center" Margin="0,4,0,0" />
                                 </StackPanel>
                             </Button>
+                            <Button Style="{StaticResource AddComponentButton}" Command="{Binding AddElementCommand}" CommandParameter="MediaText" ToolTip="选歌曲标题、专辑、剩余时长等字段">
+                                <StackPanel>
+                                    <TextBlock Text="&#xE8D2;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs15}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="媒体文本" FontSize="{StaticResource Fs10_5}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Button>
                             <Button Style="{StaticResource AddComponentButton}" Command="{Binding AddElementCommand}" CommandParameter="Artist" ToolTip="歌手">
                                 <StackPanel>
                                     <TextBlock Text="&#xE77B;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs15}" HorizontalAlignment="Center" />
@@ -322,10 +357,16 @@
                                     <TextBlock Text="频谱" FontSize="{StaticResource Fs10_5}" HorizontalAlignment="Center" Margin="0,4,0,0" />
                                 </StackPanel>
                             </Button>
-                            <Button Style="{StaticResource AddComponentButton}" Command="{Binding AddElementCommand}" CommandParameter="Header" ToolTip="演出名、歌曲信息与播放状态">
+                            <Button Style="{StaticResource AddComponentButton}" Command="{Binding AddElementCommand}" CommandParameter="ShowTitle" ToolTip="当前演出的名字">
                                 <StackPanel>
                                     <TextBlock Text="&#xE7C3;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs15}" HorizontalAlignment="Center" />
-                                    <TextBlock Text="标题与状态" FontSize="{StaticResource Fs10_5}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                    <TextBlock Text="演出标题" FontSize="{StaticResource Fs10_5}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource AddComponentButton}" Command="{Binding AddElementCommand}" CommandParameter="PlaybackStatus" ToolTip="正在播放、暂停或待机">
+                                <StackPanel>
+                                    <TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs15}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="播放状态" FontSize="{StaticResource Fs10_5}" HorizontalAlignment="Center" Margin="0,4,0,0" />
                                 </StackPanel>
                             </Button>
                             <Button Style="{StaticResource AddComponentButton}" Command="{Binding AddElementCommand}" CommandParameter="Text" ToolTip="自定义文字，可换行">
@@ -364,7 +405,7 @@
                                     <TextBlock Text="歌词面板" FontSize="{StaticResource Fs10_5}" HorizontalAlignment="Center" Margin="0,4,0,0" />
                                 </StackPanel>
                             </Button>
-                            <Button Style="{StaticResource AddComponentButton}" Command="{Binding AddElementCommand}" CommandParameter="VinylRecord" ToolTip="随播放旋转的黑胶唱片，圆标取当前专辑封面">
+                            <Button Style="{StaticResource AddComponentButton}" Command="{Binding AddElementCommand}" CommandParameter="VinylRecord" ToolTip="随播放旋转的唱片，圆标取当前专辑封面，盘面颜色可自定">
                                 <StackPanel>
                                     <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs15}" HorizontalAlignment="Center" />
                                     <TextBlock Text="唱片" FontSize="{StaticResource Fs10_5}" HorizontalAlignment="Center" Margin="0,4,0,0" />
@@ -386,6 +427,12 @@
                                 <StackPanel>
                                     <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs15}" HorizontalAlignment="Center" />
                                     <TextBlock Text="警戒条" FontSize="{StaticResource Fs10_5}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource AddComponentButton}" Command="{Binding AddElementCommand}" CommandParameter="SealTape" ToolTip="纯色封条，中间写字，可以斜着贴">
+                                <StackPanel>
+                                    <TextBlock Text="&#xE8EC;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs15}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="封条" FontSize="{StaticResource Fs10_5}" HorizontalAlignment="Center" Margin="0,4,0,0" />
                                 </StackPanel>
                             </Button>
                         </UniformGrid>
@@ -483,7 +530,7 @@
                 <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16,0,0,14"
                         Background="#990A0D16" CornerRadius="{StaticResource R8}" Padding="10,5"
                         Visibility="{Binding IsEditing, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="拖动移动 · 角点缩放 · 顶部圆点旋转 · Ctrl 关闭吸附" FontSize="{StaticResource Fs10_5}" Foreground="#CCFFFFFF" />
+                    <TextBlock Text="拖动移动 · Ctrl 多选 · 角点缩放 · 顶部圆点旋转 · Ctrl 拖动关闭吸附" FontSize="{StaticResource Fs10_5}" Foreground="#CCFFFFFF" />
                 </Border>
 
                 <!-- 悬浮图层面板：像 PS 一样在画布内自由拖动，支持折叠，预览模式自动隐藏 -->
@@ -541,6 +588,7 @@
                             <ListBox Style="{StaticResource PlainList}" MaxHeight="350"
                                      ItemsSource="{Binding Elements}"
                                      SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+                                     PreviewMouseLeftButtonDown="OnLayerPreviewMouseDown"
                                      Visibility="{Binding IsNotEmpty, Converter={StaticResource BoolToVisibility}}">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
@@ -615,11 +663,52 @@
 
                             <TextBlock Text="快捷键" Style="{StaticResource EditorSectionTitle}" />
                             <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="21"
-                                       Text="Ctrl + 拖动：临时关闭吸附&#x0a;Shift + 缩放：锁定宽高比&#x0a;Shift + 旋转：每 15° 吸附&#x0a;Ctrl + D：复制元素&#x0a;Delete：删除元素&#x0a;方向键：微调位置（Shift 加速）&#x0a;滚轮 / 按钮：缩放画布" />
+                                       Text="Ctrl + 点击：多选&#x0a;Ctrl + A：全选&#x0a;Ctrl + 拖动：临时关闭吸附&#x0a;Shift + 缩放：锁定宽高比&#x0a;Shift + 旋转：每 15° 吸附&#x0a;Ctrl + D：复制元素&#x0a;Ctrl + Z：撤销&#x0a;Ctrl + Y：重做&#x0a;Delete：删除元素&#x0a;方向键：微调位置（Shift 加速）&#x0a;滚轮 / 按钮：缩放画布" />
+                        </StackPanel>
+
+                        <!-- 多选：对齐和分布 -->
+                        <StackPanel Visibility="{Binding HasMultiSelection, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="对齐" Style="{StaticResource EditorSectionTitle}" />
+                            <UniformGrid Columns="3" Margin="0,0,0,8">
+                                <Button Style="{StaticResource GhostButton}" Command="{Binding AlignSelectionCommand}" CommandParameter="Left" Margin="0,0,6,8">
+                                    <TextBlock Text="左对齐" FontSize="{StaticResource Fs11_5}" />
+                                </Button>
+                                <Button Style="{StaticResource GhostButton}" Command="{Binding AlignSelectionCommand}" CommandParameter="Center" Margin="0,0,6,8">
+                                    <TextBlock Text="水平居中" FontSize="{StaticResource Fs11_5}" />
+                                </Button>
+                                <Button Style="{StaticResource GhostButton}" Command="{Binding AlignSelectionCommand}" CommandParameter="Right" Margin="0,0,0,8">
+                                    <TextBlock Text="右对齐" FontSize="{StaticResource Fs11_5}" />
+                                </Button>
+                                <Button Style="{StaticResource GhostButton}" Command="{Binding AlignSelectionCommand}" CommandParameter="Top" Margin="0,0,6,0">
+                                    <TextBlock Text="顶对齐" FontSize="{StaticResource Fs11_5}" />
+                                </Button>
+                                <Button Style="{StaticResource GhostButton}" Command="{Binding AlignSelectionCommand}" CommandParameter="Middle" Margin="0,0,6,0">
+                                    <TextBlock Text="垂直居中" FontSize="{StaticResource Fs11_5}" />
+                                </Button>
+                                <Button Style="{StaticResource GhostButton}" Command="{Binding AlignSelectionCommand}" CommandParameter="Bottom">
+                                    <TextBlock Text="底对齐" FontSize="{StaticResource Fs11_5}" />
+                                </Button>
+                            </UniformGrid>
+                            <UniformGrid Columns="2" Margin="0,0,0,14">
+                                <Button Style="{StaticResource GhostButton}" Command="{Binding DistributeSelectionCommand}" CommandParameter="Horizontal" Margin="0,0,6,0" ToolTip="至少选中三个未锁定元素">
+                                    <TextBlock Text="水平分布" FontSize="{StaticResource Fs11_5}" />
+                                </Button>
+                                <Button Style="{StaticResource GhostButton}" Command="{Binding DistributeSelectionCommand}" CommandParameter="Vertical" ToolTip="至少选中三个未锁定元素">
+                                    <TextBlock Text="垂直分布" FontSize="{StaticResource Fs11_5}" />
+                                </Button>
+                            </UniformGrid>
+                            <UniformGrid Columns="2" Margin="0,0,0,8">
+                                <Button Style="{StaticResource GhostButton}" Command="{Binding DuplicateSelectedCommand}" Margin="0,0,6,0" ToolTip="复制选中元素（Ctrl+D）">
+                                    <TextBlock Text="复制" FontSize="{StaticResource Fs11_5}" />
+                                </Button>
+                                <Button Style="{StaticResource DangerButton}" Command="{Binding DeleteSelectedCommand}" ToolTip="删除选中元素（Delete）">
+                                    <TextBlock Text="删除" FontSize="{StaticResource Fs11_5}" />
+                                </Button>
+                            </UniformGrid>
                         </StackPanel>
 
                         <!-- 选中元素：元素属性 -->
-                        <StackPanel Visibility="{Binding HasSelection, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel Visibility="{Binding HasSingleSelection, Converter={StaticResource BoolToVisibility}}">
                             <TextBlock Text="名称" Style="{StaticResource EditorFieldLabel}" />
                             <TextBox Style="{StaticResource EditorTextBox}" Height="32" VerticalContentAlignment="Center" FontSize="{StaticResource Fs12}"
                                      Text="{Binding SelectedItem.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,14" />
@@ -628,6 +717,13 @@
                                 <TextBlock Text="文字内容" Style="{StaticResource EditorFieldLabel}" />
                                 <TextBox Style="{StaticResource EditorMultilineTextBox}" Margin="0,0,0,14"
                                          Text="{Binding SelectedItem.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+
+                            <StackPanel Visibility="{Binding IsMediaTextSelected, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="显示字段" Style="{StaticResource EditorFieldLabel}" />
+                                <ComboBox Style="{StaticResource Dropdown}" Height="32" FontSize="{StaticResource Fs12}" Margin="0,0,0,14"
+                                          ItemsSource="{Binding MediaFieldLabels}"
+                                          SelectedItem="{Binding SelectedItem.MediaFieldLabel, Mode=TwoWay}" />
                             </StackPanel>
 
                             <TextBlock Text="位置与尺寸" Style="{StaticResource EditorSectionTitle}" />
@@ -698,16 +794,15 @@
                                 </ComboBox>
 
                                 <TextBlock Text="颜色" Style="{StaticResource EditorFieldLabel}" />
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FFFFFF" Tag="#FFFFFF" Command="{Binding SetColorCommand}" CommandParameter="#FFFFFF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#7FB6FF" Command="{Binding SetColorCommand}" CommandParameter="#7FB6FF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FFD166" Command="{Binding SetColorCommand}" CommandParameter="#FFD166" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FF7AA2" Command="{Binding SetColorCommand}" CommandParameter="#FF7AA2" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#8DE1C4" Command="{Binding SetColorCommand}" CommandParameter="#8DE1C4" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#C3A6FF" Command="{Binding SetColorCommand}" CommandParameter="#C3A6FF" />
-                                </StackPanel>
-                                <TextBox Style="{StaticResource EditorTextBox}" Height="30" VerticalContentAlignment="Center" FontSize="{StaticResource Fs12}"
-                                         Text="{Binding SelectedItem.Color, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button Style="{StaticResource ColorPickButton}" Click="OnPickElementColor" Tag="Color" ToolTip="打开取色器">
+                                    <DockPanel>
+                                        <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedItem.ColorBrush}"
+                                                BorderThickness="1.5"
+                                                BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource ContrastBorder}}" />
+                                        <TextBlock Text="{Binding SelectedItem.Color}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource Fs12}" Foreground="{DynamicResource TextBrush}" />
+                                    </DockPanel>
+                                </Button>
 
                                 <StackPanel Visibility="{Binding IsClockSelected, Converter={StaticResource BoolToVisibility}}" Margin="0,12,0,0">
                                     <CheckBox Style="{StaticResource Check}" Content="显示秒" IsChecked="{Binding SelectedItem.ShowSeconds, Mode=TwoWay}"
@@ -737,19 +832,36 @@
                                     <ComboBoxItem Style="{StaticResource ComboItem}" Content="右对齐" Tag="Right" />
                                 </ComboBox>
                                 <TextBlock Text="颜色" Style="{StaticResource EditorFieldLabel}" />
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FFFFFF" Command="{Binding SetColorCommand}" CommandParameter="#FFFFFF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#7FB6FF" Command="{Binding SetColorCommand}" CommandParameter="#7FB6FF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FFD166" Command="{Binding SetColorCommand}" CommandParameter="#FFD166" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FF7AA2" Command="{Binding SetColorCommand}" CommandParameter="#FF7AA2" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#8DE1C4" Command="{Binding SetColorCommand}" CommandParameter="#8DE1C4" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#C3A6FF" Command="{Binding SetColorCommand}" CommandParameter="#C3A6FF" />
-                                </StackPanel>
-                                <TextBox Style="{StaticResource EditorTextBox}" Height="30" VerticalContentAlignment="Center" FontSize="{StaticResource Fs12}"
-                                         Text="{Binding SelectedItem.Color, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,12" />
+                                <Button Style="{StaticResource ColorPickButton}" Click="OnPickElementColor" Tag="Color" Margin="0,0,0,12" ToolTip="打开取色器">
+                                    <DockPanel>
+                                        <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedItem.ColorBrush}"
+                                                BorderThickness="1.5"
+                                                BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource ContrastBorder}}" />
+                                        <TextBlock Text="{Binding SelectedItem.Color}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource Fs12}" Foreground="{DynamicResource TextBrush}" />
+                                    </DockPanel>
+                                </Button>
                                 <CheckBox Style="{StaticResource Check}" Content="显示翻译" IsChecked="{Binding SelectedItem.ShowTranslation, Mode=TwoWay}"
                                           FontSize="{StaticResource Fs12}" Margin="0,0,0,8" />
                                 <CheckBox Style="{StaticResource Check}" Content="显示罗马音" IsChecked="{Binding SelectedItem.ShowRomanization, Mode=TwoWay}"
+                                          FontSize="{StaticResource Fs12}" />
+                            </StackPanel>
+
+                            <!-- 歌词面板专属 -->
+                            <StackPanel Visibility="{Binding IsLyricsPanelSelected, Converter={StaticResource BoolToVisibility}}">
+                                <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,2,0,14" />
+                                <TextBlock Text="对齐" Style="{StaticResource EditorFieldLabel}" />
+                                <ComboBox Style="{StaticResource Dropdown}" Height="32" FontSize="{StaticResource Fs12}" Margin="0,0,0,12"
+                                          SelectedValuePath="Tag" SelectedValue="{Binding SelectedItem.Alignment, Mode=TwoWay}">
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="左对齐" Tag="Left" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="居中" Tag="Center" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="右对齐" Tag="Right" />
+                                </ComboBox>
+                                <CheckBox Style="{StaticResource Check}" Content="显示翻译" IsChecked="{Binding SelectedItem.ShowTranslation, Mode=TwoWay}"
+                                          FontSize="{StaticResource Fs12}" Margin="0,0,0,8" />
+                                <CheckBox Style="{StaticResource Check}" Content="显示罗马音" IsChecked="{Binding SelectedItem.ShowRomanization, Mode=TwoWay}"
+                                          FontSize="{StaticResource Fs12}" Margin="0,0,0,8" />
+                                <CheckBox Style="{StaticResource Check}" Content="显示和声" IsChecked="{Binding SelectedItem.ShowBackground, Mode=TwoWay}"
                                           FontSize="{StaticResource Fs12}" />
                             </StackPanel>
 
@@ -757,13 +869,22 @@
                             <StackPanel Visibility="{Binding IsProgressSelected, Converter={StaticResource BoolToVisibility}}">
                                 <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,2,0,14" />
                                 <TextBlock Text="颜色" Style="{StaticResource EditorFieldLabel}" />
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#7FB6FF" Command="{Binding SetColorCommand}" CommandParameter="#7FB6FF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FFFFFF" Command="{Binding SetColorCommand}" CommandParameter="#FFFFFF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FFD166" Command="{Binding SetColorCommand}" CommandParameter="#FFD166" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FF7AA2" Command="{Binding SetColorCommand}" CommandParameter="#FF7AA2" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#8DE1C4" Command="{Binding SetColorCommand}" CommandParameter="#8DE1C4" />
-                                </StackPanel>
+                                <Button Style="{StaticResource ColorPickButton}" Click="OnPickElementColor" Tag="Color" Margin="0,0,0,12" ToolTip="打开取色器">
+                                    <DockPanel>
+                                        <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedItem.ColorBrush}"
+                                                BorderThickness="1.5"
+                                                BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource ContrastBorder}}" />
+                                        <TextBlock Text="{Binding SelectedItem.Color}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource Fs12}" Foreground="{DynamicResource TextBrush}" />
+                                    </DockPanel>
+                                </Button>
+                                <TextBlock Text="样式" Style="{StaticResource EditorFieldLabel}" />
+                                <ComboBox Style="{StaticResource Dropdown}" Height="32" FontSize="{StaticResource Fs12}" Margin="0,0,0,12"
+                                          SelectedValuePath="Tag" SelectedValue="{Binding SelectedItem.CoverStyle, Mode=TwoWay}">
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="圆角细条" Tag="Rounded" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="方形细条" Tag="Square" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="圆角粗条" Tag="Thick" />
+                                </ComboBox>
                                 <CheckBox Style="{StaticResource Check}" Content="显示左右时间" IsChecked="{Binding SelectedItem.ShowTimes, Mode=TwoWay}"
                                           FontSize="{StaticResource Fs12}" />
                             </StackPanel>
@@ -776,43 +897,55 @@
                                           ItemsSource="{Binding SpectrumStyleNames}"
                                           SelectedItem="{Binding SelectedItem.SpectrumStyle, Mode=TwoWay}" />
                                 <TextBlock Text="颜色" Style="{StaticResource EditorFieldLabel}" />
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#7FB6FF" Command="{Binding SetColorCommand}" CommandParameter="#7FB6FF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FFFFFF" Command="{Binding SetColorCommand}" CommandParameter="#FFFFFF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FFD166" Command="{Binding SetColorCommand}" CommandParameter="#FFD166" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FF7AA2" Command="{Binding SetColorCommand}" CommandParameter="#FF7AA2" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#8DE1C4" Command="{Binding SetColorCommand}" CommandParameter="#8DE1C4" />
-                                </StackPanel>
-                                <TextBox Style="{StaticResource EditorTextBox}" Height="30" VerticalContentAlignment="Center" FontSize="{StaticResource Fs12}"
-                                         Text="{Binding SelectedItem.Color, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button Style="{StaticResource ColorPickButton}" Click="OnPickElementColor" Tag="Color" ToolTip="打开取色器">
+                                    <DockPanel>
+                                        <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedItem.ColorBrush}"
+                                                BorderThickness="1.5"
+                                                BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource ContrastBorder}}" />
+                                        <TextBlock Text="{Binding SelectedItem.Color}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource Fs12}" Foreground="{DynamicResource TextBrush}" />
+                                    </DockPanel>
+                                </Button>
                             </StackPanel>
 
                             <!-- 封面专属 -->
                             <StackPanel Visibility="{Binding IsCoverSelected, Converter={StaticResource BoolToVisibility}}">
                                 <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,2,0,14" />
-                                <Grid Margin="0,0,0,8">
-                                    <TextBlock Text="圆角" Style="{StaticResource EditorFieldLabel}" />
-                                    <TextBlock Text="{Binding SelectedItem.CornerRadius, StringFormat={}{0:0}}" Style="{StaticResource Caption}"
-                                               HorizontalAlignment="Right" />
-                                </Grid>
-                                <Slider Style="{StaticResource SliderStyle}" Minimum="0" Maximum="160"
-                                        Value="{Binding SelectedItem.CornerRadius, Mode=TwoWay}" />
+                                <TextBlock Text="样式" Style="{StaticResource EditorFieldLabel}" />
+                                <ComboBox Style="{StaticResource Dropdown}" Height="32" FontSize="{StaticResource Fs12}" Margin="0,0,0,12"
+                                          SelectedValuePath="Tag" SelectedValue="{Binding SelectedItem.CoverStyle, Mode=TwoWay}">
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="方形" Tag="Square" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="方形四角框" Tag="Frame" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="圆角" Tag="Rounded" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="圆角四角框" Tag="RoundedFrame" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="圆形" Tag="Circle" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="圆形框" Tag="CircleFrame" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="相纸边" Tag="Polaroid" />
+                                </ComboBox>
+                                <StackPanel Visibility="{Binding SelectedItem.IsRoundedCover, Converter={StaticResource BoolToVisibility}}">
+                                    <Grid Margin="0,0,0,8">
+                                        <TextBlock Text="圆角" Style="{StaticResource EditorFieldLabel}" />
+                                        <TextBlock Text="{Binding SelectedItem.CornerRadius, StringFormat={}{0:0}}" Style="{StaticResource Caption}"
+                                                   HorizontalAlignment="Right" />
+                                    </Grid>
+                                    <Slider Style="{StaticResource SliderStyle}" Minimum="0" Maximum="160"
+                                            Value="{Binding SelectedItem.CornerRadius, Mode=TwoWay}" />
+                                </StackPanel>
                             </StackPanel>
 
                             <!-- 色块专属 -->
                             <StackPanel Visibility="{Binding IsRectangleSelected, Converter={StaticResource BoolToVisibility}}">
                                 <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,2,0,14" />
                                 <TextBlock Text="颜色" Style="{StaticResource EditorFieldLabel}" />
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#7FB6FF" Command="{Binding SetColorCommand}" CommandParameter="#7FB6FF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FFFFFF" Command="{Binding SetColorCommand}" CommandParameter="#FFFFFF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FFD166" Command="{Binding SetColorCommand}" CommandParameter="#FFD166" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FF7AA2" Command="{Binding SetColorCommand}" CommandParameter="#FF7AA2" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#8DE1C4" Command="{Binding SetColorCommand}" CommandParameter="#8DE1C4" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#C3A6FF" Command="{Binding SetColorCommand}" CommandParameter="#C3A6FF" />
-                                </StackPanel>
-                                <TextBox Style="{StaticResource EditorTextBox}" Height="30" VerticalContentAlignment="Center" FontSize="{StaticResource Fs12}"
-                                         Text="{Binding SelectedItem.Color, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,12" />
+                                <Button Style="{StaticResource ColorPickButton}" Click="OnPickElementColor" Tag="Color" Margin="0,0,0,12" ToolTip="打开取色器">
+                                    <DockPanel>
+                                        <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedItem.ColorBrush}"
+                                                BorderThickness="1.5"
+                                                BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource ContrastBorder}}" />
+                                        <TextBlock Text="{Binding SelectedItem.Color}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource Fs12}" Foreground="{DynamicResource TextBrush}" />
+                                    </DockPanel>
+                                </Button>
                                 <Grid Margin="0,0,0,8">
                                     <TextBlock Text="圆角" Style="{StaticResource EditorFieldLabel}" />
                                     <TextBlock Text="{Binding SelectedItem.CornerRadius, StringFormat={}{0:0}}" Style="{StaticResource Caption}"
@@ -838,29 +971,143 @@
                                     <ComboBoxItem Content="完整显示" Tag="Fit" />
                                     <ComboBoxItem Content="拉伸铺满" Tag="Stretch" />
                                 </ComboBox>
-                                <Grid Margin="0,0,0,8">
-                                    <TextBlock Text="圆角" Style="{StaticResource EditorFieldLabel}" />
-                                    <TextBlock Text="{Binding SelectedItem.CornerRadius, StringFormat={}{0:0}}" Style="{StaticResource Caption}"
-                                               HorizontalAlignment="Right" />
-                                </Grid>
-                                <Slider Style="{StaticResource SliderStyle}" Minimum="0" Maximum="160"
-                                        Value="{Binding SelectedItem.CornerRadius, Mode=TwoWay}" />
+                                <TextBlock Text="外形" Style="{StaticResource EditorFieldLabel}" />
+                                <ComboBox Style="{StaticResource Dropdown}" Height="32" FontSize="{StaticResource Fs12}" Margin="0,0,0,12"
+                                          SelectedValuePath="Tag" SelectedValue="{Binding SelectedItem.CoverStyle, Mode=TwoWay}">
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="方形" Tag="Square" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="方形四角框" Tag="Frame" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="圆角" Tag="Rounded" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="圆角四角框" Tag="RoundedFrame" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="圆形" Tag="Circle" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="圆形框" Tag="CircleFrame" />
+                                    <ComboBoxItem Style="{StaticResource ComboItem}" Content="相纸边" Tag="Polaroid" />
+                                </ComboBox>
+                                <StackPanel Visibility="{Binding SelectedItem.IsRoundedCover, Converter={StaticResource BoolToVisibility}}">
+                                    <Grid Margin="0,0,0,8">
+                                        <TextBlock Text="圆角" Style="{StaticResource EditorFieldLabel}" />
+                                        <TextBlock Text="{Binding SelectedItem.CornerRadius, StringFormat={}{0:0}}" Style="{StaticResource Caption}"
+                                                   HorizontalAlignment="Right" />
+                                    </Grid>
+                                    <Slider Style="{StaticResource SliderStyle}" Minimum="0" Maximum="160"
+                                            Value="{Binding SelectedItem.CornerRadius, Mode=TwoWay}" />
+                                </StackPanel>
                             </StackPanel>
 
-                            <!-- 光环 / 光晕 / 警戒条：共用一份颜色设置 -->
+                            <!-- 唱片专属 -->
+                            <StackPanel Visibility="{Binding IsVinylSelected, Converter={StaticResource BoolToVisibility}}">
+                                <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,2,0,14" />
+                                <TextBlock Text="盘面颜色" Style="{StaticResource EditorFieldLabel}" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#F1EDF6" Command="{Binding SetColorCommand}" CommandParameter="#F1EDF6" ToolTip="白胶" />
+                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#1C1C22" Command="{Binding SetColorCommand}" CommandParameter="#1C1C22" ToolTip="黑胶" />
+                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#2F5FBF" Command="{Binding SetColorCommand}" CommandParameter="#2F5FBF" ToolTip="蓝胶" />
+                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#B4333A" Command="{Binding SetColorCommand}" CommandParameter="#B4333A" ToolTip="红胶" />
+                                </StackPanel>
+                                <Button Style="{StaticResource ColorPickButton}" Click="OnPickElementColor" Tag="Color" ToolTip="打开取色器">
+                                    <DockPanel>
+                                        <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedItem.ColorBrush}"
+                                                BorderThickness="1.5"
+                                                BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource ContrastBorder}}" />
+                                        <TextBlock Text="{Binding SelectedItem.Color}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource Fs12}" Foreground="{DynamicResource TextBrush}" />
+                                    </DockPanel>
+                                </Button>
+                            </StackPanel>
+
+                            <!-- 光环 / 光晕 / 警戒条 / 封条 / 封面四角框：共用一份颜色设置 -->
                             <StackPanel Visibility="{Binding IsDecorColorSelected, Converter={StaticResource BoolToVisibility}}">
                                 <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,2,0,14" />
                                 <TextBlock Text="颜色" Style="{StaticResource EditorFieldLabel}" />
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#7FB6FF" Command="{Binding SetColorCommand}" CommandParameter="#7FB6FF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#B9AEFF" Command="{Binding SetColorCommand}" CommandParameter="#B9AEFF" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FFD166" Command="{Binding SetColorCommand}" CommandParameter="#FFD166" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#F5C800" Command="{Binding SetColorCommand}" CommandParameter="#F5C800" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#FF7AA2" Command="{Binding SetColorCommand}" CommandParameter="#FF7AA2" />
-                                    <Button Style="{StaticResource ColorSwatchButton}" Background="#8DE1C4" Command="{Binding SetColorCommand}" CommandParameter="#8DE1C4" />
-                                </StackPanel>
-                                <TextBox Style="{StaticResource EditorTextBox}" Height="30" VerticalContentAlignment="Center" FontSize="{StaticResource Fs12}"
-                                         Text="{Binding SelectedItem.Color, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button Style="{StaticResource ColorPickButton}" Click="OnPickElementColor" Tag="Color" ToolTip="打开取色器">
+                                    <DockPanel>
+                                        <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedItem.ColorBrush}"
+                                                BorderThickness="1.5"
+                                                BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource ContrastBorder}}" />
+                                        <TextBlock Text="{Binding SelectedItem.Color}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource Fs12}" Foreground="{DynamicResource TextBrush}" />
+                                    </DockPanel>
+                                </Button>
+                            </StackPanel>
+
+                            <StackPanel Visibility="{Binding IsFontSelected, Converter={StaticResource BoolToVisibility}}">
+                                <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,2,0,14" />
+                                <TextBlock Text="字体" Style="{StaticResource EditorFieldLabel}" />
+                                <ComboBox Style="{StaticResource Dropdown}" Height="32" FontSize="{StaticResource Fs12}" Margin="0,0,0,12"
+                                          MaxDropDownHeight="280"
+                                          VirtualizingPanel.IsVirtualizing="True"
+                                          VirtualizingPanel.VirtualizationMode="Recycling"
+                                          ScrollViewer.CanContentScroll="True"
+                                          ItemsSource="{Binding FontFamilyNames}"
+                                          SelectedItem="{Binding SelectedItem.FontFamily, Mode=TwoWay}">
+                                    <ComboBox.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <VirtualizingStackPanel />
+                                        </ItemsPanelTemplate>
+                                    </ComboBox.ItemsPanel>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,2,0,14" />
+                            <TextBlock Text="外观" Style="{StaticResource EditorSectionTitle}" />
+                            <CheckBox Style="{StaticResource Check}" Content="投影" IsChecked="{Binding SelectedItem.ShadowEnabled, Mode=TwoWay}"
+                                      FontSize="{StaticResource Fs12}" Margin="0,0,0,8" />
+                            <StackPanel Visibility="{Binding SelectedItem.ShadowEnabled, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,10">
+                                <TextBlock Text="投影颜色" Style="{StaticResource EditorFieldLabel}" />
+                                <Button Style="{StaticResource ColorPickButton}" Click="OnPickElementColor" Tag="ShadowColor" Margin="0,0,0,8" ToolTip="打开取色器">
+                                    <DockPanel>
+                                        <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedItem.ShadowColorBrush}"
+                                                BorderThickness="1.5"
+                                                BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource ContrastBorder}}" />
+                                        <TextBlock Text="{Binding SelectedItem.ShadowColor}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource Fs12}" Foreground="{DynamicResource TextBrush}" />
+                                    </DockPanel>
+                                </Button>
+                                <TextBlock Text="投影模糊" Style="{StaticResource EditorFieldLabel}" />
+                                <Slider Style="{StaticResource SliderStyle}" Minimum="0" Maximum="80"
+                                        Value="{Binding SelectedItem.ShadowBlur, Mode=TwoWay}" Margin="0,0,0,8" />
+                                <TextBlock Text="投影透明度" Style="{StaticResource EditorFieldLabel}" />
+                                <Slider Style="{StaticResource SliderStyle}" Minimum="0" Maximum="1"
+                                        Value="{Binding SelectedItem.ShadowOpacity, Mode=TwoWay}" Margin="0,0,0,8" />
+                                <TextBlock Text="水平偏移" Style="{StaticResource EditorFieldLabel}" />
+                                <Slider Style="{StaticResource SliderStyle}" Minimum="-40" Maximum="40"
+                                        Value="{Binding SelectedItem.ShadowOffsetX, Mode=TwoWay}" Margin="0,0,0,8" />
+                                <TextBlock Text="垂直偏移" Style="{StaticResource EditorFieldLabel}" />
+                                <Slider Style="{StaticResource SliderStyle}" Minimum="-40" Maximum="40"
+                                        Value="{Binding SelectedItem.ShadowOffsetY, Mode=TwoWay}" />
+                            </StackPanel>
+                            <CheckBox Style="{StaticResource Check}" Content="文字描边" IsChecked="{Binding SelectedItem.StrokeEnabled, Mode=TwoWay}"
+                                      FontSize="{StaticResource Fs12}" Margin="0,0,0,8" />
+                            <StackPanel Visibility="{Binding SelectedItem.StrokeEnabled, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,10">
+                                <TextBlock Text="描边颜色" Style="{StaticResource EditorFieldLabel}" />
+                                <Button Style="{StaticResource ColorPickButton}" Click="OnPickElementColor" Tag="StrokeColor" Margin="0,0,0,8" ToolTip="打开取色器">
+                                    <DockPanel>
+                                        <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedItem.StrokeColorBrush}"
+                                                BorderThickness="1.5"
+                                                BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource ContrastBorder}}" />
+                                        <TextBlock Text="{Binding SelectedItem.StrokeColor}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource Fs12}" Foreground="{DynamicResource TextBrush}" />
+                                    </DockPanel>
+                                </Button>
+                                <TextBlock Text="描边粗细" Style="{StaticResource EditorFieldLabel}" />
+                                <Slider Style="{StaticResource SliderStyle}" Minimum="0.5" Maximum="16"
+                                        Value="{Binding SelectedItem.StrokeThickness, Mode=TwoWay}" />
+                            </StackPanel>
+                            <CheckBox Style="{StaticResource Check}" Content="边框" IsChecked="{Binding SelectedItem.BorderEnabled, Mode=TwoWay}"
+                                      FontSize="{StaticResource Fs12}" Margin="0,0,0,8" />
+                            <StackPanel Visibility="{Binding SelectedItem.BorderEnabled, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,10">
+                                <TextBlock Text="边框颜色" Style="{StaticResource EditorFieldLabel}" />
+                                <Button Style="{StaticResource ColorPickButton}" Click="OnPickElementColor" Tag="BorderColor" Margin="0,0,0,8" ToolTip="打开取色器">
+                                    <DockPanel>
+                                        <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedItem.BorderColorBrush}"
+                                                BorderThickness="1.5"
+                                                BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource ContrastBorder}}" />
+                                        <TextBlock Text="{Binding SelectedItem.BorderColor}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource Fs12}" Foreground="{DynamicResource TextBrush}" />
+                                    </DockPanel>
+                                </Button>
+                                <TextBlock Text="边框粗细" Style="{StaticResource EditorFieldLabel}" />
+                                <Slider Style="{StaticResource SliderStyle}" Minimum="0.5" Maximum="24"
+                                        Value="{Binding SelectedItem.BorderThickness, Mode=TwoWay}" />
                             </StackPanel>
 
                             <!-- 节拍脉冲：封面、频谱和色块可用 -->

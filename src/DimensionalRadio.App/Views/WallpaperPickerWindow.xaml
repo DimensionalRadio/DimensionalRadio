@@ -83,15 +83,21 @@
                                      Checked="OnFilterChanged" />
                         <RadioButton x:Name="FilterWeb" Content="网页" Style="{StaticResource FilterChip}"
                                      Checked="OnFilterChanged" />
+                        <RadioButton x:Name="FilterImage" Content="图片" Style="{StaticResource FilterChip}"
+                                     Checked="OnFilterChanged" />
                     </StackPanel>
                 </Border>
             </Grid>
 
             <!-- 列表区 -->
             <Grid Grid.Row="2">
+                <!-- 虚拟化要求按项滚动；行高一致，可见区间仍按固定行高算。 -->
                 <ListBox x:Name="ItemsList" Style="{StaticResource PlainList}"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
-                         ScrollViewer.CanContentScroll="False"
+                         ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.ScrollUnit="Pixel"
                          ScrollViewer.ScrollChanged="OnListScrollChanged"
                          SelectionChanged="OnSelectionChanged"
                          MouseDoubleClick="OnItemDoubleClick">
@@ -140,7 +146,7 @@
                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"
                                                RenderOptions.BitmapScalingMode="HighQuality" />
-                                        <!-- 右下角时长或网页角标 -->
+                                        <!-- 右下角时长或类型角标 -->
                                         <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="5"
                                                 Background="#CC0B0E14" CornerRadius="{StaticResource R5}" Padding="5,1.5"
                                                 Visibility="{Binding HasDuration, Converter={StaticResource BoolToVisibility}}">
@@ -148,16 +154,29 @@
                                         </Border>
                                         <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="5"
                                                 Background="#CC164E63" CornerRadius="{StaticResource R5}" Padding="5,1.5"
-                                                Visibility="{Binding IsWeb, Converter={StaticResource BoolToVisibility}}">
-                                            <TextBlock Text="网页" FontSize="{StaticResource Fs10}" Foreground="#E0F2FE" />
+                                                Visibility="{Binding ShowKindBadge, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Text="{Binding KindBadgeText}" FontSize="{StaticResource Fs10}" Foreground="#E0F2FE" />
                                         </Border>
                                     </Grid>
                                 </Border>
 
                                 <!-- 右侧名称、清晰度、时长、大小、绑定状态 -->
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding FileName}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
-                                               TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" />
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Right" CornerRadius="{StaticResource R5}" Padding="6,1.5" Margin="8,0,0,0"
+                                                Background="#26F59E0B" VerticalAlignment="Center"
+                                                Visibility="{Binding ShowPendingBadge, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Text="未下载" FontSize="{StaticResource Fs10_5}" Foreground="#FCD34D" FontWeight="SemiBold" />
+                                        </Border>
+                                        <Border DockPanel.Dock="Right" CornerRadius="{StaticResource R5}" Padding="6,1.5" Margin="8,0,0,0"
+                                                Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Center"
+                                                Visibility="{Binding ShowOtherBadge, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Text="{Binding StateBadgeText}" FontSize="{StaticResource Fs10_5}"
+                                                       Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                                        </Border>
+                                        <TextBlock Text="{Binding Title}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" />
+                                    </DockPanel>
 
                                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                                         <Border CornerRadius="{StaticResource R5}" Padding="6,1.5" Margin="0,0,6,0"
@@ -169,12 +188,12 @@
                                         <TextBlock Text="{Binding Duration}" FontSize="{StaticResource Fs11_5}"
                                                    Foreground="{DynamicResource MutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center"
                                                    Visibility="{Binding HasDuration, Converter={StaticResource BoolToVisibility}}" />
-                                        <TextBlock Text="{Binding CardMetaText}" FontSize="{StaticResource Fs11_5}"
+                                        <TextBlock Text="{Binding MetaText}" FontSize="{StaticResource Fs11_5}"
                                                    Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
 
-                                    <TextBlock Text="{Binding BindingText}" FontSize="{StaticResource Fs11}"
+                                    <TextBlock Text="{Binding SubText}" FontSize="{StaticResource Fs11}"
                                                Foreground="{DynamicResource MutedBrush}" Margin="0,5,0,0"
                                                TextTrimming="CharacterEllipsis" Opacity="0.82" />
                                 </StackPanel>
@@ -183,7 +202,7 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
 
-                <TextBlock x:Name="EmptyText" Text="壁纸中心里还没有可选的本地视频或网页壁纸"
+                <TextBlock x:Name="EmptyText" Text="壁纸中心里还没有可选的壁纸"
                            FontSize="{StaticResource Fs13}" Foreground="{DynamicResource MutedBrush}"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
             </Grid>
@@ -194,8 +213,17 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="CountText" FontSize="{StaticResource Fs12}"
-                           Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                <Grid VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="CountText" FontSize="{StaticResource Fs12}"
+                               Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" x:Name="StatusText" FontSize="{StaticResource Fs12}" Margin="12,0,0,0"
+                               Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                </Grid>
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
                     <Button Content="取消" Style="{StaticResource GhostButton}" Click="OnCancelClick" />
                     <Button x:Name="ConfirmButton" Content="选用此壁纸" Style="{StaticResource PrimaryButton}"

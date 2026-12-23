@@ -7,7 +7,7 @@ using System.Reflection;
 namespace DimensionalRadio.Plugins.Lyrics;
 
 /// <summary>
-/// 在线歌词插件：收到换歌广播就去各个源找词，按匹配度挑最像的一份交给宿主。
+/// 在线歌词插件：收到换歌广播就去各个源找词，按总评分把最好的一份交给宿主。
 ///
 /// 设置项都声明在这里，宿主照着画界面 —— 加源、加清洗开关只动这个文件，不用碰主程序。
 /// 所有源都拿不到就什么都不交，界面显示什么由宿主决定。
@@ -23,7 +23,7 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
 
     public string PrivacyPolicy =>
         """
-        - **网络请求**：切歌时将正在播放曲目的歌名、歌手、专辑名与时长发送到你在设置中启用的公开歌词接口（Apple 曲库 / lrc.red、网易云音乐、QQ 音乐、酷狗音乐、LRCLIB）以检索歌词。
+        - **网络请求**：切歌时将正在播放曲目的歌名、歌手、专辑名与时长发送到你在设置中启用的公开歌词接口（Apple 曲库 / lrc.red、网易云音乐、QQ 音乐、酷狗音乐、LRCLIB、次元电台整合源：lrcmux / PetitLyrics）以检索歌词。
         - **数据范围**：请求仅包含曲目元数据，不携带你的个人身份信息；对应请求受各第三方服务商的隐私政策约束。
         """;
 
@@ -54,7 +54,7 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
 
     public string Name => "在线歌词";
 
-    public string Description => "按歌名和歌手找歌词，支持 Apple 逐字、网易云、QQ 音乐、酷狗和 LRCLIB。";
+    public string Description => "按歌名和歌手找歌词，支持 Apple 逐字、网易云、QQ 音乐、酷狗、LRCLIB 和次元电台整合源。";
 
     public string Version => typeof(LyricsPlugin).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
@@ -65,6 +65,7 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
         new("source.qq", "QQ 音乐", "", PluginSettingType.Flag, "1", Group: "歌词源"),
         new("source.kugou", "酷狗", "", PluginSettingType.Flag, "1", Group: "歌词源"),
         new("source.lrclib", "LRCLIB", "", PluginSettingType.Flag, "1", Group: "歌词源"),
+        new("source.integrated", "次元电台整合源", "", PluginSettingType.Flag, "1", Group: "歌词源"),
         new("simplified", "繁体转简体", "", PluginSettingType.Flag, "1", Group: "歌词清洗"),
         new("infoLines", "过滤制作信息", "过滤作词/作曲等署名行", PluginSettingType.Flag, "1", Group: "歌词清洗"),
         new("furigana", "隐藏假名注音", "", PluginSettingType.Flag, "1", Group: "歌词清洗"),
@@ -106,10 +107,10 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
         var cacheKey = CacheKey(request, options, sources);
 
         // A 切 B 切回 A 时上次的词还在，先交缓存，省一轮接口——QQ、Apple 的配额都经不起反复切。
-        if (Replay(cacheKey, request.Title, sink, cancellationToken)) return true;
+        if (Replay(cacheKey, request.Title, sink, request.DurationSeconds, cancellationToken)) return true;
 
         // 开着的源一起发出去，边完成边收；收满一个窗口就走，剩下的当没赶上。
-        // 拿到后按匹配分取最像的一份，不是谁先回来用谁。
+        // 拿到后按总评分（身份匹配 + 逐字/译文/罗马音/时长）挑最好的，来源不参与加分。
         var tasks = sources.Select(source => ProbeAsync(source, request, options, cancellationToken)).ToList();
         var hits = new List<SourceHit>(sources.Count);
 
@@ -130,16 +131,18 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
         // 只有外面主动叫停才算取消；窗口超时不算。
         cancellationToken.ThrowIfCancellationRequested();
 
-        var found = hits.Where(hit => hit.Document is { Lines.Count: > 0 }).OrderByDescending(hit => hit.Score).ToList();
+        var found = hits
+            .Where(hit => hit.Document is { Lines.Count: > 0 })
+            .OrderByDescending(hit => LyricQuality.Evaluate(hit.Document!, request.DurationSeconds).Total)
+            .ToList();
 
         if (found.Count == 0) return false;
 
         Remember(cacheKey, found);
 
         // 每个源的词都交上去，来源标在 Source 上，宿主按来源收着给用户右键挑。
-        // 按匹配分从高到低逐份提：宿主"自动"是先到先用，最高分的那份先到先上屏，
-        // 和以前只交一份的行为一致；其余的只入菜单不上屏。
-        Submit(found, sink, request.Title);
+        // 按总分从高到低逐份提：最高分先交先上屏，低分的只入右键菜单。
+        Submit(found, sink, request.Title, request.DurationSeconds);
 
         return true;
     }
@@ -148,7 +151,7 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
     /// 命中就按原顺序把上次的候选再交一遍；过期、没命中都返回 false 去走真取词。
     /// 文档已经按当时的清洗选项处理过，key 里带了选项，所以不会把旧规则的字端上来。
     /// </summary>
-    private bool Replay(string key, string title, ILyricsSink sink, CancellationToken token)
+    private bool Replay(string key, string title, ILyricsSink sink, double? durationSeconds, CancellationToken token)
     {
         List<SourceHit>? hits = null;
 
@@ -173,7 +176,7 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
         token.ThrowIfCancellationRequested();
 
         _context?.Log($"曲目缓存命中：「{title}」，交回 {hits.Count} 份候选");
-        Submit(hits, sink, null);
+        Submit(hits, sink, null, durationSeconds);
         return true;
     }
 
@@ -194,14 +197,18 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
         }
     }
 
-    private void Submit(IEnumerable<SourceHit> hits, ILyricsSink sink, string? title)
+    private void Submit(IEnumerable<SourceHit> hits, ILyricsSink sink, string? title, double? durationSeconds)
     {
         foreach (var hit in hits)
         {
             if (hit.Document is not { Lines.Count: > 0 } document) continue;
 
             if (title is not null)
-                _context?.Log($"歌词候选：{document.Source}「{title}」（{hit.Score} 分）");
+            {
+                var score = LyricQuality.Evaluate(document, durationSeconds);
+                _context?.Log($"歌词候选：{document.Source}「{title}」总分 {score.Total}" +
+                              $"（身份 {score.Match}→{score.MatchContribution} · 逐字 {score.Words} · 译文 {score.Translation} · 罗马音 {score.Romanization} · 时长 {score.Timeline}）");
+            }
 
             sink.Submit(document);
         }
@@ -238,12 +245,12 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
         }
         catch (OperationCanceledException)
         {
-            return new SourceHit(source, null, 0);
+            return new SourceHit(source, null);
         }
         catch (Exception exception)
         {
             _context?.Log($"{LyricsSources.DisplayName(source)} 取词失败：{exception.Message}");
-            return new SourceHit(source, null, 0);
+            return new SourceHit(source, null);
         }
     }
 
@@ -257,13 +264,14 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
     /// <summary>设置里开着的源，关掉的不查。</summary>
     private List<Source> Enabled()
     {
-        var sources = new List<Source>(5);
+        var sources = new List<Source>(6);
 
         if (On("source.apple")) sources.Add(Source.AppleTtml);
         if (On("source.netease")) sources.Add(Source.Netease);
         if (On("source.qq")) sources.Add(Source.QQMusic);
         if (On("source.kugou")) sources.Add(Source.Kugou);
         if (On("source.lrclib")) sources.Add(Source.Lrclib);
+        if (On("source.integrated")) sources.Add(Source.Integrated);
 
         return sources;
     }

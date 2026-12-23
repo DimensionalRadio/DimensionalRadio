@@ -4,6 +4,7 @@ using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DimensionalRadio.Core;
 using DimensionalRadio.Core.Storage;
+using DimensionalRadio.Core.Wallpaper;
 
 namespace DimensionalRadio.App.ViewModels;
 
@@ -105,24 +106,38 @@ public static class StorageAnalyzer
         var appDir = AppContext.BaseDirectory;
         var appBytes = !AppPaths.IsInside(AppPaths.Root, appDir) ? DirectorySize(appDir) : 0;
 
-        // 1. 下载视频（区分已绑定场景与未绑定可清理）
-        long videoTotal = 0;
-        long videoUnused = 0;
+        // 1. 本地壁纸（视频文件 + 网页项目目录，区分已绑定场景与未绑定可清理）
+        long localTotal = 0;
+        long localUnused = 0;
         var videoCount = 0;
-        var videoUnusedCount = 0;
+        var webCount = 0;
+        var unusedCount = 0;
         if (Directory.Exists(videoDir))
         {
             foreach (var file in SafeEnumerateFiles(videoDir, SearchOption.TopDirectoryOnly))
             {
+                var ext = Path.GetExtension(file).ToLowerInvariant();
+                if (!VideoExtensions.Contains(ext)) continue;
+
                 var size = SafeFileSize(file);
-                videoTotal += size;
+                localTotal += size;
                 videoCount++;
 
-                var ext = Path.GetExtension(file).ToLowerInvariant();
-                if (VideoExtensions.Contains(ext) && !boundPaths.Contains(Path.GetFullPath(file)))
+                if (!boundPaths.Contains(Path.GetFullPath(file)))
                 {
-                    videoUnused += size;
-                    videoUnusedCount++;
+                    localUnused += size;
+                    unusedCount++;
+                }
+            }
+
+            foreach (var web in EnumerateLocalWebProjects(videoDir))
+            {
+                localTotal += web.Bytes;
+                webCount++;
+                if (!IsBoundWebProject(web, boundPaths))
+                {
+                    localUnused += web.Bytes;
+                    unusedCount++;
                 }
             }
         }
@@ -165,11 +180,11 @@ public static class StorageAnalyzer
             }
         }
 
-        var videoDesc = videoCount == 0
-            ? "暂无下载视频"
-            : videoUnusedCount > 0
-                ? $"{videoCount} 个文件，其中 {videoUnusedCount} 个未绑定场景（{StorageCategoryVm.FormatBytes(videoUnused)}）"
-                : $"{videoCount} 个文件，均已绑定场景";
+        var localDesc = videoCount == 0 && webCount == 0
+            ? "暂无本地壁纸"
+            : unusedCount > 0
+                ? $"{videoCount} 个视频 · {webCount} 个网页，其中 {unusedCount} 个未绑定场景（{StorageCategoryVm.FormatBytes(localUnused)}）"
+                : $"{videoCount} 个视频 · {webCount} 个网页，均已绑定场景";
 
         var cacheDesc = cacheCount == 0
             ? "暂无预览缓存"
@@ -182,7 +197,7 @@ public static class StorageAnalyzer
         var categories = new List<StorageCategoryVm>
         {
             new(CategoryApp, "主程序", "次元电台程序本体与运行库", "#818CF8", appBytes, 0, false, string.Empty),
-            new(CategoryVideos, "下载视频", videoDesc, "#38BDF8", videoTotal, videoUnused, videoCount > 0, "管理视频"),
+            new(CategoryVideos, "本地壁纸", localDesc, "#38BDF8", localTotal, localUnused, videoCount + webCount > 0, "管理壁纸"),
             new(CategoryRuntime, "组件与插件", "插件、样式包与旧版运行时", "#A78BFA", runtimeBytes, 0, true, "扩展中心"),
             new(CategoryCache, "预览缓存", cacheDesc, "#34D399", cacheBytes, cacheBytes, cacheBytes > 0, "清理缓存"),
             new(CategoryLogs, "运行日志", logDesc, "#FBBF24", logBytes, logBytes, logBytes > 0, "清理日志"),
@@ -212,27 +227,140 @@ public static class StorageAnalyzer
     /// <summary>按分类执行安全清理，返回本次释放的大致字节数。</summary>
     public static long CleanCategory(RadioRuntime runtime, string categoryId) => categoryId switch
     {
-        CategoryVideos => CleanUnusedVideos(runtime),
+        CategoryVideos => CleanUnusedWallpapersMeasured(runtime),
         CategoryCache => CleanDirectoryFiles(AppPaths.ThumbnailDirectory),
         CategoryLogs => CleanLogs(),
         _ => 0
     };
 
     public static long CleanAll(RadioRuntime runtime) =>
-        CleanUnusedVideos(runtime) +
+        CleanUnusedWallpapersMeasured(runtime) +
         CleanDirectoryFiles(AppPaths.ThumbnailDirectory) +
         CleanLogs();
 
-    private static long CleanUnusedVideos(RadioRuntime runtime)
+    /// <summary>清理所有未绑定场景的本地壁纸副本（视频 + 网页），返回实际删掉的条目路径。</summary>
+    public static IReadOnlyList<string> CleanUnusedWallpapers(RadioRuntime runtime)
+    {
+        var dir = runtime.Settings.VideoDirectory;
+        var deleted = new List<string>();
+        var videoDeleted = DownloadSweeper.Clean(dir, runtime.Library.BoundResourcePaths(),
+            runtime.Library.ReadResourceUsage(), TimeSpan.Zero, runtime.Settings.DefaultScenePath);
+        if (videoDeleted.Count > 0)
+        {
+            runtime.Library.DeleteVideoMemories(videoDeleted);
+            deleted.AddRange(videoDeleted);
+        }
+
+        var boundPaths = runtime.Library.BoundResourcePaths()
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(Path.GetFullPath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(runtime.Settings.DefaultScenePath))
+            boundPaths.Add(Path.GetFullPath(runtime.Settings.DefaultScenePath));
+
+        foreach (var web in EnumerateLocalWebProjects(dir))
+        {
+            if (IsBoundWebProject(web, boundPaths)) continue;
+            try
+            {
+                WallpaperEngineLibrary.DeleteLocalWebWallpaper(web.EntryPath, dir);
+                runtime.ForgetWebWallpaperData(web.EntryPath);
+                deleted.Add(web.EntryPath);
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn($"清理未绑定网页壁纸失败：{web.RootDirectory}", exception);
+            }
+        }
+
+        return deleted;
+    }
+
+    private static long CleanUnusedWallpapersMeasured(RadioRuntime runtime)
     {
         var dir = runtime.Settings.VideoDirectory;
         var before = DirectorySize(dir);
-        var deleted = DownloadSweeper.Clean(dir, runtime.Library.BoundResourcePaths(),
-            runtime.Library.ReadResourceUsage(), TimeSpan.Zero, runtime.Settings.DefaultScenePath);
-        if (deleted.Count > 0)
-            runtime.Library.DeleteVideoMemories(deleted);
-        var after = DirectorySize(dir);
-        return Math.Max(0, before - after);
+        CleanUnusedWallpapers(runtime);
+        return Math.Max(0, before - DirectorySize(dir));
+    }
+
+    private sealed record LocalWebProject(string EntryPath, string RootDirectory, bool IsDirectory, long Bytes);
+
+    /// <summary>本地壁纸目录里能识别的网页壁纸：顶层 html 和带 project.json 的子目录。</summary>
+    private static IEnumerable<LocalWebProject> EnumerateLocalWebProjects(string videoDir)
+    {
+        if (!Directory.Exists(videoDir)) yield break;
+
+        foreach (var file in SafeEnumerateFiles(videoDir, SearchOption.TopDirectoryOnly))
+        {
+            var ext = Path.GetExtension(file).ToLowerInvariant();
+            if (ext is not (".html" or ".htm")) continue;
+            yield return new LocalWebProject(file, file, false, SafeFileSize(file));
+        }
+
+        IEnumerable<string> subDirs;
+        try { subDirs = Directory.EnumerateDirectories(videoDir).ToList(); }
+        catch { yield break; }
+
+        foreach (var subDir in subDirs)
+        {
+            var projectJson = Path.Combine(subDir, "project.json");
+            if (!File.Exists(projectJson) || WeWebProject.TryLoad(projectJson) is null) continue;
+            yield return new LocalWebProject(projectJson, subDir, true, DirectorySize(subDir));
+        }
+    }
+
+    private static bool IsBoundWebProject(LocalWebProject project, HashSet<string> boundPaths)
+    {
+        var entry = Path.GetFullPath(project.EntryPath);
+        if (boundPaths.Contains(entry)) return true;
+        if (!project.IsDirectory) return false;
+
+        var root = Path.GetFullPath(project.RootDirectory)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        foreach (var bound in boundPaths)
+        {
+            if (bound.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>只删超过保留期的日志文件，最近几天的和正在写入的都保留。</summary>
+    public static int CleanOldLogs(TimeSpan retention)
+    {
+        if (retention < TimeSpan.Zero) retention = TimeSpan.Zero;
+        var cutoffUtc = DateTime.UtcNow - retention;
+        var removed = 0;
+
+        foreach (var file in SafeEnumerateFiles(AppPaths.LogDirectory, SearchOption.AllDirectories))
+        {
+            if (!file.EndsWith(".log", StringComparison.OrdinalIgnoreCase)) continue;
+            if (TryDeleteLogOlderThan(file, cutoffUtc)) removed++;
+        }
+
+        var pluginsDataDir = Path.Combine(AppPaths.Root, "plugins-data");
+        foreach (var file in SafeEnumerateFiles(pluginsDataDir, SearchOption.TopDirectoryOnly))
+        {
+            if (!file.EndsWith(".log", StringComparison.OrdinalIgnoreCase)) continue;
+            if (TryDeleteLogOlderThan(file, cutoffUtc)) removed++;
+        }
+
+        return removed;
+    }
+
+    private static bool TryDeleteLogOlderThan(string path, DateTime cutoffUtc)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.LastWriteTimeUtc >= cutoffUtc) return false;
+            info.Delete();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static long CleanLogs()

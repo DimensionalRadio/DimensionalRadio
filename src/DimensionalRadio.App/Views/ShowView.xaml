@@ -7,6 +7,47 @@
              mc:Ignorable="d">
 
     <UserControl.Resources>
+        <views:ContrastBorderConverter x:Key="ContrastBorder" />
+        <Style x:Key="ColorPickButton" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="6,0">
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ColorSwatchButton" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Ring" CornerRadius="13" BorderBrush="Transparent" BorderThickness="2" Padding="2">
+                            <Border CornerRadius="9" BorderThickness="1.5"
+                                    Background="{Binding Background, RelativeSource={RelativeSource TemplatedParent}}"
+                                    BorderBrush="{Binding Background, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource ContrastBorder}}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="PresetCardButton" TargetType="Button">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Background" Value="Transparent" />
@@ -699,6 +740,31 @@
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
+                                </StackPanel>
+
+                                <!-- 唱片盘面颜色：只在唱片套装出现，预览和桌面舞台一起换 -->
+                                <StackPanel Margin="0,10,0,0"
+                                            Visibility="{Binding IsVinyl, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="盘面颜色" Style="{StaticResource SettingLabel}" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <Button Style="{StaticResource ColorSwatchButton}" Background="#F1EDF6"
+                                                Command="{Binding SetVinylColorCommand}" CommandParameter="#F1EDF6" ToolTip="白胶" />
+                                        <Button Style="{StaticResource ColorSwatchButton}" Background="#1C1C22"
+                                                Command="{Binding SetVinylColorCommand}" CommandParameter="#1C1C22" ToolTip="黑胶" />
+                                        <Button Style="{StaticResource ColorSwatchButton}" Background="#2F5FBF"
+                                                Command="{Binding SetVinylColorCommand}" CommandParameter="#2F5FBF" ToolTip="蓝胶" />
+                                        <Button Style="{StaticResource ColorSwatchButton}" Background="#B4333A"
+                                                Command="{Binding SetVinylColorCommand}" CommandParameter="#B4333A" ToolTip="红胶" />
+                                    </StackPanel>
+                                    <Button Style="{StaticResource ColorPickButton}" Click="OnPickVinylColor" ToolTip="打开取色器">
+                                        <DockPanel>
+                                            <Border Width="22" Height="22" CornerRadius="6" Background="{Binding VinylColorBrush}"
+                                                    BorderThickness="1.5"
+                                                    BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource ContrastBorder}}" />
+                                            <TextBlock Text="{Binding VinylColor}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                       FontSize="{StaticResource Fs12}" Foreground="{DynamicResource TextBrush}" />
+                                        </DockPanel>
+                                    </Button>
                                 </StackPanel>
                             </StackPanel>
                         </Grid>

@@ -240,6 +240,12 @@ public interface IPluginContext
     }
 
     void Log(string message);
+
+    /// <summary>
+    /// 这个插件自己的数据目录（%LocalAppData%\DimensionalRadio\plugins-data\{id}），用来放窗口位置、缓存这类本机文件。
+    /// 旧宿主返回 null，插件自己得兜底。
+    /// </summary>
+    string? GetPluginDataDirectory() => null;
 }
 
 /// <summary>主程序当前生效主题的色盘快照，所有颜色均为带 # 的 hex（如 #191B23）。</summary>
@@ -481,6 +487,12 @@ public sealed record LyricDocument(IReadOnlyList<LyricLine> Lines, string Source
     /// 宿主拿它识别创作者，不拿正文乱猜。
     /// </summary>
     public IReadOnlyList<string> Credits { get; init; } = [];
+
+    /// <summary>
+    /// 对当前曲目的身份匹配分（0-100，和 <see cref="LyricMatch.Score"/> 同一把尺子）。
+    /// 宿主按四成折算身份分，再叠加逐字、译文、罗马音和时长质量分，自动模式挑总分最高的一份。
+    /// </summary>
+    public int MatchScore { get; init; } = LyricMatch.MinimumScore;
 }
 
 /// <summary>插件自己的错误，消息直接显示给用户。</summary>
@@ -555,6 +567,16 @@ public interface IShowPanelRefresh : IShowPanel
 public interface ILyricsShowPanel : IShowPanel
 {
     void Render(LyricsPanelFrame frame);
+}
+
+/// <summary>演出里的歌词面板可由版式改显示内容和对齐。alignment 用 Left / Center / Right。</summary>
+public interface ILyricsShowPanelOptions : ILyricsShowPanel
+{
+    void SetDisplay(bool showTranslation, bool showRomanization, string alignment);
+
+    /// <summary>带和声开关的显示设置。旧插件只实现三参数版本时，默认实现会忽略和声这一项。</summary>
+    void SetDisplay(bool showTranslation, bool showRomanization, string alignment, bool showBackground) =>
+        SetDisplay(showTranslation, showRomanization, alignment);
 }
 
 /// <summary>

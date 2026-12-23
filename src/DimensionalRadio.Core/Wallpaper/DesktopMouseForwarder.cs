@@ -7,6 +7,7 @@ internal enum DesktopMouseAction
     Move,
     LeftDown,
     LeftUp,
+    Wheel,
     Leave
 }
 
@@ -21,11 +22,12 @@ internal sealed class DesktopMouseForwarder : IDisposable
     private const int WM_MOUSEMOVE = 0x0200;
     private const int WM_LBUTTONDOWN = 0x0201;
     private const int WM_LBUTTONUP = 0x0202;
+    private const int WM_MOUSEWHEEL = 0x020A;
     private const uint WM_QUIT = 0x0012;
     private const uint PM_NOREMOVE = 0x0000;
 
     private readonly object _gate = new();
-    private readonly Action<DesktopMouseAction, int, int> _handler;
+    private readonly Action<DesktopMouseAction, int, int, int> _handler;
     private readonly HookProcDelegate _hookProc;
     private Thread? _thread;
     private uint _threadId;
@@ -34,7 +36,7 @@ internal sealed class DesktopMouseForwarder : IDisposable
     private long _lastMoveTick;
     private bool _disposed;
 
-    public DesktopMouseForwarder(Action<DesktopMouseAction, int, int> handler)
+    public DesktopMouseForwarder(Action<DesktopMouseAction, int, int, int> handler)
     {
         _handler = handler;
         _hookProc = HookProc;
@@ -122,7 +124,7 @@ internal sealed class DesktopMouseForwarder : IDisposable
             try
             {
                 var message = wParam.ToInt64();
-                if (message is WM_MOUSEMOVE or WM_LBUTTONDOWN or WM_LBUTTONUP)
+                if (message is WM_MOUSEMOVE or WM_LBUTTONDOWN or WM_LBUTTONUP or WM_MOUSEWHEEL)
                 {
                     var now = Environment.TickCount64;
                     if (message == WM_MOUSEMOVE && now - _lastMoveTick < 16)
@@ -131,13 +133,19 @@ internal sealed class DesktopMouseForwarder : IDisposable
                     if (message == WM_MOUSEMOVE) _lastMoveTick = now;
 
                     var info = Marshal.PtrToStructure<MsllHookStruct>(lParam);
-                    if (message == WM_LBUTTONUP)
+                    if (message == WM_MOUSEWHEEL)
+                    {
+                        if (IsDesktopPoint(info.Point))
+                            _handler(DesktopMouseAction.Wheel, info.Point.X, info.Point.Y,
+                                unchecked((short)(info.MouseData >> 16)));
+                    }
+                    else if (message == WM_LBUTTONUP)
                     {
                         // 左键若曾在桌面按下，即便拖到别的窗口上松开也要补发 LeftUp 复位状态。
                         if (_leftDownForwarded)
                         {
                             _leftDownForwarded = false;
-                            _handler(DesktopMouseAction.LeftUp, info.Point.X, info.Point.Y);
+                            _handler(DesktopMouseAction.LeftUp, info.Point.X, info.Point.Y, 0);
                         }
                     }
                     else
@@ -145,13 +153,16 @@ internal sealed class DesktopMouseForwarder : IDisposable
                         var onDesktop = IsDesktopPoint(info.Point);
                         if (message == WM_MOUSEMOVE)
                         {
-                            _handler(onDesktop ? DesktopMouseAction.Move : DesktopMouseAction.Leave,
-                                info.Point.X, info.Point.Y);
+                            // 拖动中鼠标移出桌面区域也要继续送 Move，否则网页里拖拽和 pointer capture 会卡住。
+                            if (onDesktop || _leftDownForwarded)
+                                _handler(DesktopMouseAction.Move, info.Point.X, info.Point.Y, 0);
+                            else
+                                _handler(DesktopMouseAction.Leave, info.Point.X, info.Point.Y, 0);
                         }
                         else if (onDesktop)
                         {
                             _leftDownForwarded = true;
-                            _handler(DesktopMouseAction.LeftDown, info.Point.X, info.Point.Y);
+                            _handler(DesktopMouseAction.LeftDown, info.Point.X, info.Point.Y, 0);
                         }
                     }
                 }

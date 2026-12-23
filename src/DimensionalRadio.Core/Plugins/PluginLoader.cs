@@ -78,6 +78,7 @@ public static class PluginLoader
         EnsureDependencyProbe(directory, trusted, skipVerification);
 
         var plugins = new List<IRadioPlugin>();
+        var seenPluginIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var rejected = new List<RejectedPlugin>();
         var files = Directory.EnumerateFiles(directory, "*.dll").ToList();
 
@@ -156,6 +157,22 @@ public static class PluginLoader
                 foreach (var type in pluginTypes)
                 {
                     if (Activator.CreateInstance(type) is not IRadioPlugin plugin) continue;
+
+                    // 插件 id 是设置、数据目录和停用名单的键：空 id 或撞 id 不能一起放进去，
+                    // 不然两个插件会互相踩数据，出问题也分不清是谁。
+                    if (string.IsNullOrWhiteSpace(plugin.Id) || plugin.Id.IndexOfAny(['/', '\\', '.']) >= 0)
+                    {
+                        rejected.Add(new RejectedPlugin(fileName, $"插件 id“{plugin.Id}”不合法"));
+                        RadioLog.Warn($"插件 {fileName} 的 id“{plugin.Id}”不合法，禁止载入");
+                        continue;
+                    }
+
+                    if (!seenPluginIds.Add(plugin.Id))
+                    {
+                        rejected.Add(new RejectedPlugin(fileName, $"插件 id“{plugin.Id}”和已加载的插件重复"));
+                        RadioLog.Warn($"插件 {fileName} 的 id“{plugin.Id}”重复，禁止载入");
+                        continue;
+                    }
 
                     plugins.Add(plugin);
                     RadioLog.Info($"已加载插件：{plugin.Name} v{plugin.Version}（{plugin.Id}，程序集 v{assembly.GetName().Version}）");

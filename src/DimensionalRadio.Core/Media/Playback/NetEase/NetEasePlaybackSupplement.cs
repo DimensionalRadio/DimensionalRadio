@@ -12,16 +12,14 @@ namespace DimensionalRadio.Core.Media.Playback;
 /// </summary>
 public sealed class NetEasePlaybackSupplement : IPlaybackSupplement, IDisposable
 {
-    private static readonly string[] SourceMarkers = ["cloudmusic", "netease", "163music"];
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(20);
-
     private NetEase? _reader;
     private int _processId;
     private DateTimeOffset _retryAfter = DateTimeOffset.MinValue;
     private bool _disposed;
 
     public bool Matches(string sourceId) =>
-        SourceMarkers.Any(marker => sourceId.Contains(marker, StringComparison.OrdinalIgnoreCase));
+        PlaybackSourceCatalog.Resolve(sourceId).Key == "netease";
 
     public TrackProgress? TryRead(PlaybackSnapshot smtc)
     {

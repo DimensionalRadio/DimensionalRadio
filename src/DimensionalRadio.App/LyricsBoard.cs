@@ -23,7 +23,7 @@ internal sealed record LyricFrame(bool Playing, string Text, string? Translation
 
 /// <summary>
 /// 桌面歌词的数据这半边：跟着系统媒体会话走，换歌时向所有歌词源广播一次，
-/// 谁先交词谁先上屏；平时每 16 毫秒算一次当前该显示哪行。窗口只管把字画出来。
+/// 谁总分最高谁上屏，分数相同先到先用；平时每 16 毫秒算一次当前该显示哪行。窗口只管把字画出来。
 ///
 /// 词只留一首在内存里，切歌直接换，不做磁盘缓存 —— 桌面歌词断网时安静地不显示就行。
 /// </summary>
@@ -36,16 +36,17 @@ internal sealed class LyricsBoard
     private readonly PluginHost _host;
     private readonly DispatcherTimer _timer;
 
-    // 各来源交来的词按到达顺序收着，一首歌最多几个源，线性找就够。
-    // "自动"按优先级挑（本地优先，其次同源直拉/QQ）；用户手动选源只对当前这首歌生效，切歌后回自动。
-    private readonly List<LyricDocument> _documents = [];
+    // 各来源交来的词连总分收着，一首歌最多几个源，线性找就够。
+    // "自动"挑总分最高的一份；用户手动选源只对当前这首歌生效，切歌后回自动。
+    private readonly List<RankedLyric> _documents = [];
     private string? _activeSource;
-    private string _preferredAutoSource = "QQ 音乐";
     private LyricDocument? _current;
-    // 异步晚到的高优先级歌词源不强行顶掉正在唱的这一句，先暂存到这里，等下一句切入时平滑替换。
+    // 异步晚到的更高分歌词源不强行顶掉正在唱的这一句，先暂存到这里，等下一句切入时平滑替换。
     private LyricDocument? _pendingCurrent;
     private int _pendingSwitchAfterIndex = -1;
     private double _pendingSwitchAt;
+
+    private sealed record RankedLyric(LyricDocument Document, LyricScore Score);
 
     private void ClearPendingSwitch()
     {
@@ -128,7 +129,7 @@ internal sealed class LyricsBoard
     /// <summary>按当前曲目信息和手头的歌词重算麻枝准关键词命中；结果变了才通知。</summary>
     private void RefreshKeyWish(PlaybackSnapshot? playback = null)
     {
-        var matched = KeyWishPolicy.Matches(playback ?? _runtime.State.Playback, _documents);
+        var matched = KeyWishPolicy.Matches(playback ?? _runtime.State.Playback, _documents.Select(item => item.Document));
         if (matched == _keyWishMatched) return;
 
         _keyWishMatched = matched;
@@ -145,40 +146,35 @@ internal sealed class LyricsBoard
         NetEaseSongChanged?.Invoke();
     }
 
-    /// <summary>交来词的来源名，按到达先后排，右键菜单拿它列表。</summary>
-    public IReadOnlyList<string> Sources => _documents.Select(item => item.Source).ToArray();
+    /// <summary>交来词的来源名，总分高的排前面，右键菜单拿它列表。</summary>
+    public IReadOnlyList<string> Sources => _documents
+        .OrderByDescending(item => item.Score.Total)
+        .Select(item => item.Document.Source)
+        .ToArray();
 
-    /// <summary>用户锁定的来源；null = 自动（本地优先）。</summary>
+    /// <summary>用户锁定的来源；null = 自动（挑总分最高的一份）。</summary>
     public string? ActiveSource => _activeSource;
 
     /// <summary>当前实际生效的来源名（含自动模式选中的源）。</summary>
     public string? CurrentSource => _current?.Source;
 
-    /// <summary>
-    /// 自动模式首选来源：有内存精确读取到的同源 ID（如网易云 songId）时优先同源直拉结果，
-    /// 否则退回 QQ 音乐（Apple Music 的曲库 ID 并非内存直读，不走同源置顶）。
-    /// </summary>
-    private bool IsPreferredSource(string source) =>
-        string.Equals(source, _preferredAutoSource, StringComparison.Ordinal);
+    private LyricScore ScoreOf(string source) =>
+        _documents.FirstOrDefault(item => string.Equals(item.Document.Source, source, StringComparison.Ordinal))?.Score
+        ?? default;
 
-    private const string LocalSource = "本地歌词";
+    private double? ScoreDuration()
+    {
+        var duration = _broadcastDuration > 0 ? _broadcastDuration : _runtime.State.Playback.DurationSeconds;
+        return duration > 0 ? duration : null;
+    }
 
-    /// <summary>
-    /// 来源优先级：本地歌词是用户自己配的词库，压过在线；在线里同源直拉/QQ 排第二，其余并列最后。
-    /// 同级之间还是先到先用。
-    /// </summary>
-    private int SourceRank(string source) =>
-        string.Equals(source, LocalSource, StringComparison.Ordinal) ? 2
-        : IsPreferredSource(source) ? 1
-        : 0;
-
-    /// <summary>切歌词来源：null 回自动（按优先级挑，同级先到先用），其余按名字认。</summary>
+    /// <summary>切歌词来源：null 回自动（挑总分最高的一份），其余按名字认。</summary>
     public void SetSource(string? source)
     {
         _activeSource = source;
         _current = source is null
-            ? _documents.OrderByDescending(item => SourceRank(item.Source)).FirstOrDefault()
-            : _documents.FirstOrDefault(item => string.Equals(item.Source, source, StringComparison.Ordinal));
+            ? _documents.OrderByDescending(item => item.Score.Total).FirstOrDefault()?.Document
+            : _documents.FirstOrDefault(item => string.Equals(item.Document.Source, source, StringComparison.Ordinal))?.Document;
         ClearPendingSwitch();
         _scanLine = null;
         _lastShown = null;
@@ -190,7 +186,7 @@ internal sealed class LyricsBoard
     {
         var autoLabel = _activeSource is null && _current is not null
             ? $"自动（{_current.Source}）"
-            : "自动（本地优先）";
+            : "自动（最高分）";
 
         var autoItem = new MenuItem { Header = autoLabel, IsChecked = _activeSource is null };
         autoItem.Click += (_, _) => SetSource(null);
@@ -335,12 +331,16 @@ internal sealed class LyricsBoard
             _durationRetried = false;
             Broadcast(playback);
         }
-        else if (!_durationRetried && playback.DurationSeconds > 0 && _broadcastDuration > 0 &&
-                 Math.Abs(playback.DurationSeconds - _broadcastDuration) >= 15)
+        else if (!_durationRetried && playback.DurationSeconds > 0 &&
+                 (_broadcastDuration <= 0 ||
+                  Math.Abs(playback.DurationSeconds - _broadcastDuration) >= 15))
         {
-            // QQ 音乐切歌瞬间常先推新歌名再更新 Timeline，首帧可能错拿了上一首歌的时长；
-            // 一旦真实时长校准回来且差值 ≥15s，用真实时长重搜一次（每首最多一次）。
-            RadioLog.Info($"[歌词换歌] 真实时长校准 {_broadcastDuration:0.#}s → {playback.DurationSeconds:0.#}s，用新时长重搜");
+            // 切歌首帧时长可能是 0（网易云内存补充还没来得及读、QQ 切歌瞬间先报新歌名），
+            // 也可能错拿了上一首歌的时长；等真实时长回来补搜一次，时长不对的版本靠它筛掉（每首最多一次）。
+            var change = _broadcastDuration > 0
+                ? $"校准 {_broadcastDuration:0.#}s → {playback.DurationSeconds:0.#}s"
+                : $"补齐 0s → {playback.DurationSeconds:0.#}s";
+            RadioLog.Info($"[歌词换歌] 真实时长{change}，用新时长重搜");
             _broadcastDuration = playback.DurationSeconds;
             _durationRetried = true;
             _documents.Clear();
@@ -459,14 +459,20 @@ internal sealed class LyricsBoard
         _appliedOffset = offset;
 
         for (var index = 0; index < _documents.Count; index++)
-            _documents[index] = Shift(_documents[index], delta);
+            _documents[index] = _documents[index] with { Document = Shift(_documents[index].Document, delta) };
 
         if (_current is not null)
-            _current = _documents.FirstOrDefault(item => string.Equals(item.Source, _current.Source, StringComparison.Ordinal));
+        {
+            var currentSource = _current.Source;
+            _current = _documents.FirstOrDefault(item =>
+                string.Equals(item.Document.Source, currentSource, StringComparison.Ordinal))?.Document;
+        }
 
         if (_pendingCurrent is not null)
         {
-            _pendingCurrent = _documents.FirstOrDefault(item => string.Equals(item.Source, _pendingCurrent.Source, StringComparison.Ordinal));
+            var pendingSource = _pendingCurrent.Source;
+            _pendingCurrent = _documents.FirstOrDefault(item =>
+                string.Equals(item.Document.Source, pendingSource, StringComparison.Ordinal))?.Document;
             _pendingSwitchAt += delta;
         }
 
@@ -560,10 +566,6 @@ internal sealed class LyricsBoard
     /// </summary>
     private void Broadcast(PlaybackSnapshot playback, bool allowOriginal = true)
     {
-        _preferredAutoSource = !string.IsNullOrWhiteSpace(playback.NetEaseSongId)
-            ? "网易云"
-            : "QQ 音乐";
-
         // 网易云在播时内存里直接有这首的 ID；没装歌词插件也能凭它拉评论，所以放在插件判断前面。
         SetNetEaseSongId(playback.NetEaseSongId);
 
@@ -669,23 +671,26 @@ internal sealed class LyricsBoard
 
     /// <summary>
     /// 收到一份提交：按来源收进列表，右键菜单才有得选；上屏的只有"当前源"那一份。
-    /// 自动 = 本地歌词优先，其次同源直拉/QQ，同级先到先用；锁了源就只认锁的那家。切歌后交到的直接丢弃。
+    /// 自动 = 挑总分最高的一份，分数相同先到先用；锁了源就只认锁的那家。切歌后交到的直接丢弃。
     /// </summary>
     private void Accept(int serial, string title, LyricDocument document, DateTimeOffset requested)
     {
         if (serial != _serial) return;
 
+        // 总评分按交来的原始时间轴算，偏移插件挪的那点时间不算进时长贴合里。
+        var score = LyricQuality.Evaluate(document, ScoreDuration());
+
         // 入库即偏移：交来的词是原始时间轴，先平移到当前偏移，和手上的词保持同一根轴。
         document = Shift(document, _appliedOffset);
 
         // 同一来源重新交词（重试、重新解析）就顶掉自己那份旧的。
-        _documents.RemoveAll(item => string.Equals(item.Source, document.Source, StringComparison.Ordinal));
-        _documents.Add(document);
+        _documents.RemoveAll(item => string.Equals(item.Document.Source, document.Source, StringComparison.Ordinal));
+        _documents.Add(new RankedLyric(document, score));
 
         var shouldAdopt = _activeSource is null
             ? _current is null ||
               string.Equals(_current.Source, document.Source, StringComparison.Ordinal) ||
-              SourceRank(document.Source) > SourceRank(_current.Source)
+              score.Total > ScoreOf(_current.Source).Total
             : string.Equals(_activeSource, document.Source, StringComparison.Ordinal);
 
         var deferred = false;
@@ -697,7 +702,7 @@ internal sealed class LyricsBoard
             if (_activeSource is null && _current is not null && currentLine is not null)
             {
                 if (_pendingCurrent is null ||
-                    SourceRank(document.Source) >= SourceRank(_pendingCurrent.Source))
+                    score.Total >= ScoreOf(_pendingCurrent.Source).Total)
                 {
                     _pendingCurrent = document;
                     _pendingSwitchAfterIndex = currentIndex;
@@ -729,7 +734,8 @@ internal sealed class LyricsBoard
         RefreshKeyWish();
         SourcesChanged?.Invoke();
 
-        RadioLog.Info($"[歌词换歌] “{title}” ← {document.Source} 交来 {document.Lines.Count} 行，" +
+        RadioLog.Info($"[歌词换歌] “{title}” ← {document.Source} 交来 {document.Lines.Count} 行，总分 {score.Total}" +
+            $"（身份 {score.Match}→{score.MatchContribution} · 逐字 {score.Words} · 译文 {score.Translation} · 罗马音 {score.Romanization} · 时长 {score.Timeline}），" +
             $"耗时 {(DateTimeOffset.Now - requested).TotalMilliseconds:0} ms（{_documents.Count} 个来源在手）" +
             (deferred ? "（将在下一句平滑切换）" : string.Empty));
     }
@@ -763,11 +769,13 @@ internal sealed class LyricsBoard
         try
         {
             var requested = DateTimeOffset.Now;
-            var document = Shift(await importer.ParseAsync(path), _appliedOffset);
+            var parsed = await importer.ParseAsync(path);
+            var score = LyricQuality.Evaluate(parsed, ScoreDuration());
+            var document = Shift(parsed, _appliedOffset);
 
             // 导入的这份直接顶上屏并锁定在当前曲目内（切歌自动恢复自动选源），避免被迟到的在线源顶掉。
-            _documents.RemoveAll(item => string.Equals(item.Source, document.Source, StringComparison.Ordinal));
-            _documents.Add(document);
+            _documents.RemoveAll(item => string.Equals(item.Document.Source, document.Source, StringComparison.Ordinal));
+            _documents.Add(new RankedLyric(document, score));
             _activeSource = document.Source;
             _current = document;
             ClearPendingSwitch();

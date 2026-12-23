@@ -111,6 +111,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         // 老设置里存的还是旧样式名（对称柱状、光点……），载入时归到当前名，胶囊才高亮得出来
         SpectrumStyle = SpectrumStyleCatalog.NormalizeName(options.SpectrumStyle);
         SyncSpectrumStyleSelection();
+        VinylColor = ShowVinylColors.Normalize(options.VinylColor);
         EffectOpacity = options.EffectOpacity;
         ActivePresetId = _show.Definition.Id;
         _loading = false;
@@ -125,6 +126,26 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
 
     /// <summary>唱片和警戒线都往舞台里嵌频谱面板，样式下拉这两套都露出来。</summary>
     public bool ShowsSpectrumStyle => IsVinyl || Definition.Layout == StageLayout.Crime;
+
+    public Brush VinylColorBrush
+    {
+        get
+        {
+            try
+            {
+                var color = (Color)ColorConverter.ConvertFromString(ShowVinylColors.Normalize(VinylColor));
+                var brush = new SolidColorBrush(color);
+                brush.Freeze();
+                return brush;
+            }
+            catch
+            {
+                var brush = new SolidColorBrush(Color.FromRgb(0xF1, 0xED, 0xF6));
+                brush.Freeze();
+                return brush;
+            }
+        }
+    }
 
     /// <summary>带 D3D 层的套装才给亮度滑杆，星轨和唱片没有这层可调。</summary>
     public bool ShowsEffectOpacity => Definition.StageFx != StageFx.None;
@@ -292,6 +313,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private double _effectOpacity = 1.0;
     [ObservableProperty] private bool _blockDesktop;
     [ObservableProperty] private string _spectrumStyle = SpectrumStyleCatalog.DefaultShowStyleName;
+    [ObservableProperty] private string _vinylColor = ShowVinylColors.Default;
 
     [ObservableProperty] private ImageSource? _cover;
     [ObservableProperty] private string? _coverAccentHex;
@@ -721,7 +743,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
             EffectOpacity,
             ShowLyricsTranslation,
             ShowLyricsRomanization,
-            ShowStageHeader));
+            ShowStageHeader,
+            VinylColor));
     }
 
     /// <summary>在调用线程创建插件内容。舞台线程和预览线程各自调用，不共享视觉树。</summary>
@@ -743,7 +766,16 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         }
     }
 
-    private void OnPluginsChanged() => SyncShowHosted();
+    private void OnPluginsChanged()
+    {
+        SyncShowHosted();
+        // 装卸频谱或歌词面板插件后，舞台和编辑器要重新决定嵌面板还是显示缺插件提示。
+        ShowPanelsRevision++;
+        OnPropertyChanged(nameof(ShowPanelsRevision));
+    }
+
+    /// <summary>插件装卸一次就变一次，舞台和编辑器靠它知道要重新挂插件面板。</summary>
+    public int ShowPanelsRevision { get; private set; }
 
     /// <summary>
     /// 唱片和警戒线都把插件面板嵌进舞台了，这两块的桌面窗口先收起；
@@ -969,6 +1001,22 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         OnPropertyChanged(nameof(IsVinylSpectrumVisible));
         Persist();
     }
+
+    partial void OnVinylColorChanged(string value)
+    {
+        var normalized = ShowVinylColors.Normalize(value);
+        if (!string.Equals(normalized, value, StringComparison.Ordinal))
+        {
+            VinylColor = normalized;
+            return;
+        }
+
+        OnPropertyChanged(nameof(VinylColorBrush));
+        Persist();
+    }
+
+    [RelayCommand]
+    private void SetVinylColor(string? hex) => VinylColor = ShowVinylColors.Normalize(hex);
 
     /// <summary>胶囊的选中态跟着当前样式名走；构造时载入的样式恰好是默认值也要对一次。</summary>
     private void SyncSpectrumStyleSelection()

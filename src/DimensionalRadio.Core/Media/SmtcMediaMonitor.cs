@@ -1,3 +1,4 @@
+using DimensionalRadio.Core.Media.Playback;
 using DimensionalRadio.Core.Models;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
@@ -147,6 +148,7 @@ public sealed class SmtcMediaMonitor : IDisposable
             var playback = control.GetPlaybackInfo();
             var timeline = control.GetTimelineProperties();
             var sourceId = control.SourceAppUserModelId ?? session.Id ?? string.Empty;
+            var profile = PlaybackSourceCatalog.Resolve(sourceId, DescribeSource(sourceId));
 
             // 有的播放器把起点设成非零（直播、切片），位置要减掉起点才是"从头算起"。
             var start = timeline.StartTime;
@@ -170,7 +172,8 @@ public sealed class SmtcMediaMonitor : IDisposable
                 Artist = properties.Artist ?? string.Empty,
                 Album = properties.AlbumTitle ?? string.Empty,
                 SourceId = sourceId,
-                SourceName = DescribeSource(sourceId),
+                SourceName = profile.DisplayName,
+                Profile = profile,
                 Artwork = await ReadArtworkAsync(sourceId, properties.Title, properties.Artist, properties.Thumbnail, cancellationToken),
                 PositionSeconds = duration > 0 ? Math.Min(position, duration) : position,
                 DurationSeconds = duration,
@@ -437,16 +440,7 @@ public sealed class SmtcMediaMonitor : IDisposable
     }
 
     /// <summary>AUMID 形如 "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"，取包名部分当显示名。</summary>
-    private static string DescribeSource(string sourceId)
-    {
-        if (string.IsNullOrWhiteSpace(sourceId)) return "未知来源";
-
-        var name = sourceId.Split('!')[0];
-        var dot = name.IndexOf('.');
-        if (dot > 0) name = name[..dot];
-
-        return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
-    }
+    private static string DescribeSource(string sourceId) => PlaybackSourceCatalog.DescribeUnknown(sourceId);
 
     private void OnSessionChanged(MediaManager.MediaSession session) => Raise();
 

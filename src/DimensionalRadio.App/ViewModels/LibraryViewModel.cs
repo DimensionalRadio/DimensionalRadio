@@ -18,13 +18,31 @@ using Microsoft.Win32;
 
 namespace DimensionalRadio.App.ViewModels;
 
-/// <summary>左栏作品条目：在 WorkSummary 基础上附带是否已配有效壁纸与微缩封面。</summary>
-public sealed record WorkListItem(WorkSummary Summary, bool HasWallpaper, ImageSource? Thumbnail = null)
+/// <summary>
+/// 左栏作品条目：在 WorkSummary 基础上附带是否已配有效壁纸与微缩封面。
+/// 缩略图只记路径，等这一行滚进列表可见范围再由界面解码，滚远了再放掉。
+/// </summary>
+public sealed partial class WorkListItem : ObservableObject
 {
+    public WorkListItem(WorkSummary summary, bool hasWallpaper, string? thumbnailPath)
+    {
+        Summary = summary;
+        HasWallpaper = hasWallpaper;
+        ThumbnailPath = thumbnailPath;
+    }
+
+    public WorkSummary Summary { get; }
+    public bool HasWallpaper { get; }
+    public string? ThumbnailPath { get; }
     public Work Work => Summary.Work;
     public int TrackCount => Summary.TrackCount;
     public int SceneCount => Summary.SceneCount;
+
+    [ObservableProperty] private ImageSource? _thumbnail;
+
     public bool HasThumbnail => Thumbnail is not null;
+
+    partial void OnThumbnailChanged(ImageSource? value) => OnPropertyChanged(nameof(HasThumbnail));
 }
 
 /// <summary>场景编辑里的一首歌，带一个"是否关联到本场景"的勾，勾选变化即时自动保存。</summary>
@@ -46,6 +64,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     private readonly RadioRuntime _runtime;
     private readonly PluginHost _host;
     private readonly DownloadCenter _downloads;
+    private readonly WallpaperCenterViewModel _wallpaperCenter;
     private readonly DispatcherTimer _nameSaveTimer;
     private readonly DispatcherTimer _workSaveTimer;
     private readonly DispatcherTimer _trackAliasSaveTimer;
@@ -56,11 +75,12 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     private bool _isLoadingWork;
     private bool _isLoadingTrack;
 
-    public LibraryViewModel(RadioRuntime runtime, PluginHost host, DownloadCenter downloads)
+    public LibraryViewModel(RadioRuntime runtime, PluginHost host, DownloadCenter downloads, WallpaperCenterViewModel wallpaperCenter)
     {
         _runtime = runtime;
         _host = host;
         _downloads = downloads;
+        _wallpaperCenter = wallpaperCenter;
         _runtime.StateChanged += OnRuntimeStateChanged;
 
         _nameSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -188,7 +208,10 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 
         // 原地更新当前条目名称，避免重建列表打断输入框光标。
         var updatedWork = SelectedWork.Work with { Name = trimmedName, OriginalName = trimmedOriginal, Aliases = aliases };
-        var updatedItem = SelectedWork with { Summary = SelectedWork.Summary with { Work = updatedWork } };
+        var updatedItem = new WorkListItem(SelectedWork.Summary with { Work = updatedWork }, SelectedWork.HasWallpaper, SelectedWork.ThumbnailPath)
+        {
+            Thumbnail = SelectedWork.Thumbnail
+        };
         _allWorks = _allWorks.Select(w => w.Work.Id == workId ? updatedItem : w).ToArray();
         var idx = Works.IndexOf(SelectedWork);
         if (idx >= 0)
@@ -510,7 +533,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 
         if (choiceWindow.Choice == VideoSourceChoice.WallpaperCenter)
         {
-            var picker = new WallpaperPickerWindow(_runtime, _host);
+            var picker = new WallpaperPickerWindow(_runtime, _host, _wallpaperCenter);
             if (owner is not null) picker.Owner = owner;
             else picker.WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
@@ -613,14 +636,15 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
                     .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.ResourcePath) && File.Exists(s.ResourcePath))
                 : null;
             var hasWallpaper = firstScene is not null;
-            var thumb = firstScene is null ? null : TryLoadWorkThumb(firstScene);
-            items.Add(new WorkListItem(summary, hasWallpaper, thumb));
+            var thumbPath = firstScene is null ? null : FindWorkThumbPath(firstScene);
+            items.Add(new WorkListItem(summary, hasWallpaper, thumbPath));
         }
 
         return items;
     }
 
-    private static ImageSource? TryLoadWorkThumb(Scene scene)
+    /// <summary>只找缩略图文件在哪，不解码；解码留给列表可见行按需做。</summary>
+    private static string? FindWorkThumbPath(Scene scene)
     {
         string? imagePath = null;
         if (scene.ResourceType == SceneResourceType.Image)
@@ -644,14 +668,18 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
             }
         }
 
-        if (imagePath is null || !File.Exists(imagePath)) return null;
+        return imagePath is not null && File.Exists(imagePath) ? imagePath : null;
+    }
 
+    /// <summary>列表可见行调用：按 120 宽解码作品缩略图，失败就留空。</summary>
+    internal static ImageSource? LoadWorkThumbnail(string path)
+    {
         try
         {
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
-            image.UriSource = new Uri(imagePath);
+            image.UriSource = new Uri(path);
             image.DecodePixelWidth = 120;
             image.EndInit();
             image.Freeze();

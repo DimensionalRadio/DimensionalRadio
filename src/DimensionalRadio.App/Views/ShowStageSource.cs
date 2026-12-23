@@ -163,6 +163,7 @@ internal sealed class ShowStageSource : IDisposable
             _snapshot = new StageSnapshot { PanelFactory = _viewModel.CreateShowPanel };
             var view = new ShowStageView
             {
+                PanelSource = _viewModel,
                 DataContext = _snapshot,
                 IsHitTestVisible = false
             };
@@ -282,16 +283,20 @@ internal sealed class StageSceneFrame
     public GridLength CoverColumnWidth { get; init; } = new(0);
     public ImageSource? Cover { get; init; }
     public string? CoverAccentHex { get; init; }
+    public string VinylColor { get; init; } = ShowVinylColors.Default;
     public string Title { get; init; } = "次元电台";
     /// <summary>特效匹配用的歌名：播放器标题 + 原名还原结果，舞台显示仍用 Title。</summary>
     public string EffectTitle { get; init; } = "次元电台";
     public string Artist { get; init; } = "等待音乐开始";
+    public string Album { get; init; } = string.Empty;
+    public string SourceName { get; init; } = string.Empty;
     public string LyricText { get; init; } = string.Empty;
     public string LyricTranslation { get; init; } = string.Empty;
     public string LyricRomanization { get; init; } = string.Empty;
     public double ProgressFraction { get; init; }
     public string ProgressPosition { get; init; } = "0:00";
     public string ProgressDuration { get; init; } = "0:00";
+    public string ProgressRemaining { get; init; } = "0:00";
 }
 
 internal sealed partial class StageSnapshot : ObservableObject
@@ -325,9 +330,12 @@ internal sealed partial class StageSnapshot : ObservableObject
     [ObservableProperty] private GridLength _coverColumnWidth = new(0);
     [ObservableProperty] private ImageSource? _cover;
     [ObservableProperty] private string? _coverAccentHex;
+    [ObservableProperty] private string _vinylColor = ShowVinylColors.Default;
     [ObservableProperty] private string _title = "次元电台";
     [ObservableProperty] private string _effectTitle = "次元电台";
     [ObservableProperty] private string _artist = "等待音乐开始";
+    [ObservableProperty] private string _album = string.Empty;
+    [ObservableProperty] private string _sourceName = string.Empty;
     [ObservableProperty] private string _lyricText = string.Empty;
     [ObservableProperty] private string _lyricTranslation = string.Empty;
     [ObservableProperty] private string _lyricRomanization = string.Empty;
@@ -372,15 +380,19 @@ internal sealed partial class StageSnapshot : ObservableObject
         CoverColumnWidth = frame.CoverColumnWidth;
         Cover = frame.Cover;
         CoverAccentHex = frame.CoverAccentHex;
+        VinylColor = frame.VinylColor;
         Title = frame.Title;
         EffectTitle = frame.EffectTitle;
         Artist = frame.Artist;
+        Album = frame.Album;
+        SourceName = frame.SourceName;
         LyricText = frame.LyricText;
         LyricTranslation = frame.LyricTranslation;
         LyricRomanization = frame.LyricRomanization;
         Progress.Fraction = frame.ProgressFraction;
         Progress.PositionText = frame.ProgressPosition;
         Progress.DurationText = frame.ProgressDuration;
+        Progress.RemainingText = frame.ProgressRemaining;
     }
 }
 
@@ -389,4 +401,5 @@ internal sealed partial class StageProgress : ObservableObject
     [ObservableProperty] private double _fraction;
     [ObservableProperty] private string _positionText = "0:00";
     [ObservableProperty] private string _durationText = "0:00";
+    [ObservableProperty] private string _remainingText = "0:00";
 }

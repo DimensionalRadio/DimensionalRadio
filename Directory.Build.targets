@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    WebView2 包的 build targets 会给所有 .NET 5+ 工程硬塞 WPF/WinForms 包装程序集，
+    我们全程只用 CoreWebView2；留着会把 WindowsBase 5.0 拉进来顶掉 .NET 10 的引用（MSB3277）。
+    放仓库根目录，src 和 tests 一起清掉。
+  -->
+  <Target Name="TrimWebView2DesktopReferences" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <_WebView2DesktopReference Include="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf' Or '%(Filename)' == 'Microsoft.Web.WebView2.WinForms'" />
+      <Reference Remove="@(_WebView2DesktopReference)" />
+    </ItemGroup>
+  </Target>
+</Project>

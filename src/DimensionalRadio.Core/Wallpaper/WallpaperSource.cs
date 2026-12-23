@@ -195,9 +195,16 @@ public sealed class WeWebProject
         {
             if (node is not JsonObject definition) continue;
 
-            var type = ReadString(definition, "type")?.Trim().ToLowerInvariant() ?? string.Empty;
-            var isLayout = type is "group" or "groupend" or "title" or "text" or "divider" or "image";
+            var rawType = ReadString(definition, "type")?.Trim() ?? string.Empty;
             var text = WePropertyText.Resolve(localization, ReadString(definition, "text"), key);
+            // WE 里没写 type 的文本分隔项（常见 key 叫 textline）按普通说明文字处理。
+            if (rawType.Length == 0)
+            {
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                rawType = "text";
+            }
+            var type = rawType.ToLowerInvariant();
+            var isLayout = type is "group" or "groupend" or "title" or "text" or "divider" or "image";
             var order = ReadDouble(definition, "order") ?? ReadDouble(definition, "index") ?? 999999d;
 
             if (isLayout)
@@ -206,7 +213,8 @@ public sealed class WeWebProject
                 {
                     Key = key,
                     Type = type,
-                    Text = text
+                    Text = text,
+                    Condition = ReadString(definition, "condition") ?? string.Empty
                 }));
                 continue;
             }
@@ -221,6 +229,7 @@ public sealed class WeWebProject
                 Key = key,
                 Type = type,
                 Text = text,
+                Condition = ReadString(definition, "condition") ?? string.Empty,
                 Options = ParseOptions(definition, localization),
                 Min = ReadDouble(definition, "min") ?? 0d,
                 Max = ReadDouble(definition, "max") ?? 100d,

@@ -1,8 +1,10 @@
+using Microsoft.Win32;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using DimensionalRadio.Core;
+using DimensionalRadio.Core.Media.Playback;
 
 namespace DimensionalRadio.App;
 
@@ -14,6 +16,7 @@ namespace DimensionalRadio.App;
 public static class PlayerLauncher
 {
     private const int SwRestore = 9;
+    private const int SwShow = 5;
     private const int AppActivationSuppressErrorUi = 0x10;
     private const int GwlExStyle = -20;
     private const int WsExToolWindow = 0x00000080;
@@ -23,7 +26,7 @@ public static class PlayerLauncher
     /// <summary>AUMID → 进程名。激活一次就记住，之后连点不用再激活，直接按名字前置它的窗口。</summary>
     private static readonly ConcurrentDictionary<string, string> PackagedProcessNames = new(StringComparer.OrdinalIgnoreCase);
 
-    public static bool TryActivate(string? sourceId)
+    public static async Task<bool> TryActivateAsync(string? sourceId)
     {
         if (string.IsNullOrWhiteSpace(sourceId))
         {
@@ -31,28 +34,69 @@ public static class PlayerLauncher
             return false;
         }
 
-        var activated = sourceId.Contains('!')
-            ? ActivatePackaged(sourceId)
-            : ActivateDesktop(sourceId) || ActivatePackaged(sourceId);
+        var profile = PlaybackSourceCatalog.Resolve(sourceId);
+        bool activated;
+        string failure;
+        if (profile.Packaged)
+        {
+            activated = ActivatePackaged(sourceId);
+            failure = "没找到窗口";
+        }
+        else
+        {
+            activated = ActivateDesktop(profile, out var window, out var processId);
+            if (!activated && window == IntPtr.Zero)
+            {
+                // 桌面播放器的 SourceId 不是 UWP AUMID，不能丢给 shell:AppsFolder——
+                // 不存在的入口会被 explorer 当成普通导航，直接打开文档文件夹。
+                activated = LaunchDesktopExecutable(profile);
+                if (!activated)
+                {
+                    var shellProcessId = ActivateViaShell(sourceId);
+                    if (shellProcessId > 0)
+                    {
+                        _ = Task.Run(() => RaiseFromActivation(shellProcessId, sourceId));
+                        activated = true;
+                    }
+                }
+                failure = "没找到窗口";
+            }
+            else if (!activated)
+            {
+                // 窗口明明在却拉不到前台，多半是播放器跑在管理员权限下被 UIPI 拦了。
+                // 目标确实提权时才走助手，普通焦点未授权不弹 UAC。
+                activated = await ElevatedActivationHelper.TryActivateAsync(window, processId);
+                failure = "窗口在但没拉到前台（可能以管理员权限运行）";
+            }
+            else
+            {
+                failure = string.Empty;
+            }
+        }
 
-        RadioLog.Info($"[打开播放器] {sourceId} -> {(activated ? "已激活" : "没找到窗口")}");
+        RadioLog.Info($"[打开播放器] {sourceId} -> {(activated ? "已激活" : failure)}");
         return activated;
     }
 
-    private static bool ActivateDesktop(string sourceId)
+    private static bool ActivateDesktop(PlaybackSourceProfile profile, out IntPtr window, out int processId)
     {
-        foreach (var name in CandidateProcessNames(sourceId))
+        window = IntPtr.Zero;
+        processId = 0;
+
+        foreach (var name in profile.ProcessNames)
         {
             foreach (var process in Process.GetProcessesByName(name))
             {
                 using (process)
                 {
-                    var window = FindTopWindow(process.Id);
-                    if (window == IntPtr.Zero) continue;
+                    var candidate = FindTopWindow(process.Id);
+                    if (candidate == IntPtr.Zero) continue;
 
-                    ForceForeground(window);
-                    RadioLog.Info($"[打开播放器] 进程 {name}({process.Id}) 窗口 0x{window:X} 已前置");
-                    return true;
+                    window = candidate;
+                    processId = process.Id;
+                    var raised = ForceForeground(candidate);
+                    RadioLog.Info($"[打开播放器] 进程 {name}({process.Id}) 窗口 0x{candidate:X} {(raised ? "已前置" : "没能拉到前台")}");
+                    return raised;
                 }
             }
         }
@@ -60,51 +104,40 @@ public static class PlayerLauncher
         return false;
     }
 
-    /// <summary>
-    /// AUMID 和进程名经常对不上：QQ 音乐报的是 Tencent.QQMusic，进程叫 QQMusic.exe。
-    /// 先按原名试，再按最后一段、每段拆开试，总能碰上一个。
-    /// </summary>
-    internal static IEnumerable<string> CandidateProcessNames(string sourceId)
-    {
-        var name = Path.GetFileName(sourceId.Trim());
-        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
-        if (name.Length == 0) yield break;
-
-        yield return name;
-
-        var lastDot = name.LastIndexOf('.');
-        if (lastDot > 0 && lastDot < name.Length - 1)
-            yield return name[(lastDot + 1)..];
-
-        foreach (var part in name.Split('.', StringSplitOptions.RemoveEmptyEntries))
-            if (part.Length > 2) yield return part;
-    }
-
-    /// <summary>同一进程可能有一堆隐藏窗、工具窗和弹层，挑面积最大的那个可见顶层窗。</summary>
+    /// <summary>同一进程可能有一堆隐藏窗、工具窗和弹层，挑面积最大的那个可见顶层窗；没有可见窗时退回隐藏的主窗口（例如网易云最小化到托盘）。</summary>
     private static IntPtr FindTopWindow(int processId)
     {
-        var best = IntPtr.Zero;
-        long bestArea = 0;
+        var visible = IntPtr.Zero;
+        var hidden = IntPtr.Zero;
+        long visibleArea = 0;
+        long hiddenArea = 0;
 
         EnumWindows((window, _) =>
         {
             GetWindowThreadProcessId(window, out var owner);
             if (owner != processId) return true;
-            if (!IsWindowVisible(window)) return true;
             if (GetWindow(window, GwOwner) != IntPtr.Zero) return true;
 
             var style = GetWindowLongPtr(window, GwlExStyle).ToInt64();
             if ((style & (WsExToolWindow | WsExNoActivate)) != 0) return true;
 
             var area = MeasureWindowArea(window);
-            if (area <= bestArea) return true;
+            if (IsWindowVisible(window))
+            {
+                if (area <= visibleArea) return true;
+                visibleArea = area;
+                visible = window;
+                return true;
+            }
 
-            bestArea = area;
-            best = window;
+            // 隐藏窗里混着不少 0×0 的消息窗和无名辅助窗，只认有标题、有正常尺寸的那个。
+            if (area < 200 * 120 || GetWindowTextLength(window) == 0 || area <= hiddenArea) return true;
+            hiddenArea = area;
+            hidden = window;
             return true;
         }, IntPtr.Zero);
 
-        return best;
+        return visible != IntPtr.Zero ? visible : hidden;
     }
 
     private static long MeasureWindowArea(IntPtr window)
@@ -125,21 +158,30 @@ public static class PlayerLauncher
             : 0;
     }
 
-    private static void ForceForeground(IntPtr window)
+    /// <summary>
+    /// 抢前台。跨完整性级别时 ShowWindow / SetForegroundWindow / AttachThreadInput 会被 UIPI
+    /// 拦下返回 ACCESS_DENIED，所以不看它们的返回值，最后直接对一下前台窗口是不是它。
+    /// </summary>
+    private static bool ForceForeground(IntPtr window)
     {
+        var wasHidden = !IsWindowVisible(window);
         if (IsIconic(window)) ShowWindow(window, SwRestore);
-        if (SetForegroundWindow(window)) return;
+        else if (wasHidden) ShowWindow(window, SwShow);
+        if (SetForegroundWindow(window)) return true;
 
         // 系统会把前台权判给当前活动线程，先接上目标线程的输入队列再抢一次
         var foreground = GetForegroundWindow();
         var targetThread = GetWindowThreadProcessId(window, out _);
         var foregroundThread = GetWindowThreadProcessId(foreground, out _);
-        if (targetThread == 0 || foregroundThread == 0 || targetThread == foregroundThread) return;
+        if (targetThread != 0 && foregroundThread != 0 && targetThread != foregroundThread)
+        {
+            AttachThreadInput(foregroundThread, targetThread, true);
+            BringWindowToTop(window);
+            SetForegroundWindow(window);
+            AttachThreadInput(foregroundThread, targetThread, false);
+        }
 
-        AttachThreadInput(foregroundThread, targetThread, true);
-        BringWindowToTop(window);
-        SetForegroundWindow(window);
-        AttachThreadInput(foregroundThread, targetThread, false);
+        return GetForegroundWindow() == window;
     }
 
     private static bool ActivatePackaged(string aumid)
@@ -202,9 +244,9 @@ public static class PlayerLauncher
 
         if (best == IntPtr.Zero) return false;
 
-        ForceForeground(best);
-        RadioLog.Info($"[打开播放器] 打包应用 {aumid} → {processName}({bestPid}) 窗口 0x{best:X} 已前置，前台到位={GetForegroundWindow() == best}");
-        return true;
+        var raised = ForceForeground(best);
+        RadioLog.Info($"[打开播放器] 打包应用 {aumid} → {processName}({bestPid}) 窗口 0x{best:X} {(raised ? "已前置" : "没能拉到前台")}");
+        return raised;
     }
 
     private static bool RaiseByProcessId(int processId, string aumid)
@@ -212,9 +254,9 @@ public static class PlayerLauncher
         var window = FindTopWindow(processId);
         if (window == IntPtr.Zero) return false;
 
-        ForceForeground(window);
-        RadioLog.Info($"[打开播放器] 打包应用 {aumid} → 进程 {processId} 窗口 0x{window:X} 已前置，前台到位={GetForegroundWindow() == window}");
-        return true;
+        var raised = ForceForeground(window);
+        RadioLog.Info($"[打开播放器] 打包应用 {aumid} → 进程 {processId} 窗口 0x{window:X} {(raised ? "已前置" : "没能拉到前台")}");
+        return raised;
     }
 
     /// <summary>进程可能已经退了（转发完就退出那种），读不到就返回 null。</summary>
@@ -252,6 +294,62 @@ public static class PlayerLauncher
             RadioLog.Warn($"[打开播放器] 激活打包应用失败：{aumid}", exception);
             return 0;
         }
+    }
+
+    /// <summary>桌面播放器没在跑时按 App Paths 找 exe 直接启动，不借 explorer 跳 AppsFolder。</summary>
+    private static bool LaunchDesktopExecutable(PlaybackSourceProfile profile)
+    {
+        foreach (var exe in profile.ExecutableNames)
+        {
+            var path = FindAppPath(exe);
+            if (path is null) continue;
+
+            try
+            {
+                Process.Start(new ProcessStartInfo(path)
+                {
+                    UseShellExecute = true,
+                    WorkingDirectory = Path.GetDirectoryName(path) ?? string.Empty
+                });
+                RadioLog.Info($"[打开播放器] 未找到窗口，按 App Paths 启动 {path}");
+                return true;
+            }
+            catch (Exception exception)
+            {
+                RadioLog.Warn($"[打开播放器] 启动 {path} 失败", exception);
+            }
+        }
+
+        return false;
+    }
+
+    private static string? FindAppPath(string exeName)
+    {
+        string[] subKeys =
+        [
+            $@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exeName}",
+            $@"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\{exeName}"
+        ];
+
+        foreach (var root in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        {
+            foreach (var subKey in subKeys)
+            {
+                try
+                {
+                    using var key = root.OpenSubKey(subKey);
+                    if (key?.GetValue(null) is not string value) continue;
+                    var path = value.Trim().Trim('"');
+                    if (File.Exists(path)) return path;
+                }
+                catch (Exception)
+                {
+                    // 注册表项坏了就跳过，继续试下一个候选名。
+                }
+            }
+        }
+
+        return null;
     }
 
     private static bool LaunchViaExplorer(string aumid)
@@ -326,6 +424,9 @@ public static class PlayerLauncher
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr hWnd, uint command);

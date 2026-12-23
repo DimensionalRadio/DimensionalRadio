@@ -329,6 +329,7 @@ public sealed class RadioRuntime : IDisposable
         if (project is null || !project.DefaultProperties.ContainsKey(key)) return;
 
         string storeKey;
+        HashSet<string> oldAssets;
         lock (_wallpaperPropertyLock)
         {
             storeKey = NormalizeProjectKey(project.RootDirectory);
@@ -338,10 +339,12 @@ public sealed class RadioRuntime : IDisposable
                 values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 settings.WallpaperPropertyValues[storeKey] = values;
             }
+            oldAssets = WebAssetStore.CollectAssetFileNames(values.Values);
             values[key] = rawJson;
             _settings.Save(settings);
         }
 
+        DeleteUnreferencedWebAssets(oldAssets);
         ApplyPropertyChangeIfActive(project, storeKey, key);
     }
 
@@ -366,6 +369,7 @@ public sealed class RadioRuntime : IDisposable
         if (normalized.Count == 0) return;
 
         var storeKey = NormalizeProjectKey(project.RootDirectory);
+        HashSet<string> oldAssets;
         lock (_wallpaperPropertyLock)
         {
             var settings = Settings.Clone();
@@ -374,6 +378,7 @@ public sealed class RadioRuntime : IDisposable
                 stored = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 settings.WallpaperPropertyValues[storeKey] = stored;
             }
+            oldAssets = WebAssetStore.CollectAssetFileNames(stored.Values);
 
             var effective = project.BuildEffectiveProperties(stored);
             var changed = false;
@@ -399,6 +404,7 @@ public sealed class RadioRuntime : IDisposable
             _settings.Save(settings);
         }
 
+        DeleteUnreferencedWebAssets(oldAssets);
         ApplyPropertyChangeIfActive(project, storeKey, null);
         WallpaperPropertiesChanged?.Invoke(storeKey);
     }
@@ -410,17 +416,70 @@ public sealed class RadioRuntime : IDisposable
         if (project is null) return;
 
         var storeKey = NormalizeProjectKey(project.RootDirectory);
+        var oldAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         lock (_wallpaperPropertyLock)
         {
             if (Settings.WallpaperPropertyValues.ContainsKey(storeKey))
             {
                 var settings = Settings.Clone();
+                if (settings.WallpaperPropertyValues.TryGetValue(storeKey, out var oldValues))
+                    oldAssets = WebAssetStore.CollectAssetFileNames(oldValues.Values);
                 settings.WallpaperPropertyValues.Remove(storeKey);
                 _settings.Save(settings);
             }
         }
 
+        DeleteUnreferencedWebAssets(oldAssets);
         ApplyPropertyChangeIfActive(project, storeKey, null);
+    }
+
+    /// <summary>本地网页壁纸删掉后清掉它的属性存档，并把不再被别的壁纸引用的素材文件一并删掉。</summary>
+    public void ForgetWebWallpaperData(string resourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(resourcePath)) return;
+        string storeKey;
+        try
+        {
+            var full = Path.GetFullPath(resourcePath);
+            var directory = Directory.Exists(full) ? full : Path.GetDirectoryName(full);
+            if (string.IsNullOrWhiteSpace(directory)) return;
+            storeKey = NormalizeProjectKey(directory);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return;
+        }
+
+        var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        lock (_wallpaperPropertyLock)
+        {
+            var settings = Settings.Clone();
+            var matchingKeys = settings.WallpaperPropertyValues.Keys
+                .Where(key => string.Equals(NormalizeProjectKey(key), storeKey, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (matchingKeys.Count == 0) return;
+
+            foreach (var key in matchingKeys)
+            {
+                if (!settings.WallpaperPropertyValues.Remove(key, out var values)) continue;
+                foreach (var fileName in WebAssetStore.CollectAssetFileNames(values.Values))
+                    candidates.Add(fileName);
+            }
+            _settings.Save(settings);
+        }
+
+        DeleteUnreferencedWebAssets(candidates);
+    }
+
+    private void DeleteUnreferencedWebAssets(IEnumerable<string> candidateFileNames)
+    {
+        var candidates = candidateFileNames as IReadOnlyCollection<string> ?? candidateFileNames.ToList();
+        if (candidates.Count == 0) return;
+
+        var referenced = WebAssetStore.CollectAssetFileNames(
+            Settings.WallpaperPropertyValues.Values.SelectMany(values => values.Values));
+        var deleted = WebAssetStore.DeleteUnreferencedAssets(candidates, referenced);
+        if (deleted > 0) RadioLog.Info($"已清理 {deleted} 个不再引用的网页壁纸素材");
     }
 
     private static string NormalizeProjectKey(string path)
@@ -591,14 +650,16 @@ public sealed class RadioRuntime : IDisposable
         if (!ok) return false;
 
         var current = State;
-        Volatile.Write(ref _state, current with
+        var updated = current with
         {
             Playback = current.Playback with
             {
                 PositionSeconds = Math.Clamp(seconds, 0, current.Playback.DurationSeconds),
                 TimelineUpdatedAt = DateTimeOffset.Now
             }
-        });
+        };
+        Volatile.Write(ref _state, updated);
+        SyncWallpaperMedia(updated);
 
         // 用户拖了进度条，新位置是他指定的，不用再按"新歌开头"去验播放器接下来的读数。
         _handoverKey = string.Empty;
@@ -642,6 +703,10 @@ public sealed class RadioRuntime : IDisposable
                     // 时间轴每拍都拉一次真值，拖动和暂停这类插值算不准的地方最多半秒就跟上。
                     // 封面补刷、冷启动补探这些要发请求的活留在三拍档，别跟着涨上来。
                     CalibrateProgress(++_progressTicks);
+
+                    // 网页壁纸的时间轴由宿主推，进度只是悄悄写进快照的话页面收不到；
+                    // 每拍同步一次，位置没变时后端自己会跳过重复消息。
+                    SyncWallpaperMedia(State);
 
                     // 每两拍（约 1 秒）检查一次前台是否进入/退出全屏应用，自动暂停或恢复壁纸。
                     if (_progressTicks % 2 == 0)
@@ -744,7 +809,8 @@ public sealed class RadioRuntime : IDisposable
         // 有内存补充器的播放器在补充器正常工作时以补充器为准；若补充器失效超 3 秒则自动退回 SMTC 兜底。
         if (useSupplement && _supplements.Any(item => item.Matches(current.Playback.SourceId)) && IsSupplementFresh()) return;
 
-        var isApple = AppleMusicOriginalResolver.IsAppleMusic(current.Playback.SourceId);
+        var profile = current.Playback.Profile;
+        var isApple = profile.Timeline == PlaybackTimelineKind.AppleMusicClock;
         if (ReadTimelineBest(isApple && _appleClockPending) is not { } timeline) return;
 
         // 播放器报的位置和真正出声之间隔着输出缓冲，各家的缓冲不一样，只能靠听感补。
@@ -757,7 +823,7 @@ public sealed class RadioRuntime : IDisposable
         // Apple Music 走的是别的进程出声，SMTC 那份位置整秒跳、还比实际晚一秒多。
         // AMPLibraryAgent 里那份 CMTimebase 才是它的播放时钟，读到了就以它为准。
         // 切歌会换时钟对象，这里当场作废旧地址，后台慢慢重新认领，期间用 SMTC 和插值顶着。
-        if (useSupplement && AppleMusicOriginalResolver.IsAppleMusic(current.Playback.SourceId))
+        if (useSupplement && isApple)
         {
             var clockKey = $"{current.Playback.Title}\u0001{current.Playback.Artist}";
             if (!string.Equals(clockKey, _appleClockKey, StringComparison.Ordinal))
@@ -1053,7 +1119,7 @@ public sealed class RadioRuntime : IDisposable
     private double WallpaperSongDuration(PlaybackSnapshot playback)
     {
         var fallback = playback.DurationSeconds;
-        if (fallback <= 0 || !playback.SourceId.Contains("QQMusic", StringComparison.OrdinalIgnoreCase))
+        if (fallback <= 0 || !playback.Profile.PreciseDuration)
             return fallback;
 
         if (!_qqDurations.TryRead(playback.SourceId, fallback, out var precise)) return fallback;
@@ -1714,6 +1780,35 @@ public sealed class RadioRuntime : IDisposable
             _gate.Release();
         }
     }
+
+    /// <summary>显示配置变化后重建壁纸后端并恢复当前场景；和切场景共用一把锁，避免同时动 mpv/WebView2。</summary>
+    public async Task<bool> HandleDisplayChangedAsync()
+    {
+        if (_disposed || _wallpaper is not WallpaperEngine engine) return false;
+
+        await _gate.WaitAsync();
+        try
+        {
+            var recovered = await engine.RefreshDisplaysAsync();
+            if (!recovered) return false;
+
+            _syncedPlaying = null;
+            RadioLog.Info("壁纸：显示配置变化处理完成");
+            return true;
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("处理显示配置变化失败", exception);
+            return false;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public string DescribeWallpaperDisplayStatus() =>
+        _wallpaper is WallpaperEngine engine ? engine.DescribeDisplayStatus() : "当前不是内置壁纸引擎";
 
     /// <summary>
     /// 真正去动壁纸：调后端、记耗时、更新冷却起点。

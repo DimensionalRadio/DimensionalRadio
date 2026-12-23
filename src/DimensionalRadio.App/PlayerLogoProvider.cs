@@ -7,6 +7,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DimensionalRadio.Core;
+using DimensionalRadio.Core.Media.Playback;
 
 namespace DimensionalRadio.App;
 
@@ -68,7 +69,7 @@ public static class PlayerLogoProvider
         var bang = sourceId.IndexOf('!');
         if (bang > 0) return ScanPackageProcess(sourceId[..bang]);
 
-        foreach (var name in PlayerLauncher.CandidateProcessNames(sourceId))
+        foreach (var name in PlaybackSourceCatalog.Resolve(sourceId).ProcessNames)
         {
             foreach (var process in Process.GetProcessesByName(name))
             {

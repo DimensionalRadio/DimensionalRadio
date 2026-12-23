@@ -48,6 +48,7 @@ public partial class ShowEditorView : UserControl
     private Point _dragStartPoint;
     private Rect _dragStartRect;
     private double _dragStartRotation;
+    private readonly Dictionary<ShowElementItem, Point> _dragStarts = [];
     private int _handleIndex = -1;
     private readonly List<double> _guideXs = [];
     private readonly List<double> _guideYs = [];
@@ -113,6 +114,7 @@ public partial class ShowEditorView : UserControl
         _activeItem = null;
         _hover = null;
         _handleIndex = -1;
+        _dragStarts.Clear();
         _guideXs.Clear();
         _guideYs.Clear();
         OverlayCanvas.Children.Clear();
@@ -205,6 +207,43 @@ public partial class ShowEditorView : UserControl
         _vm.SetManualZoom(_vm.Zoom + (e.Delta > 0 ? 0.1 : -0.1));
     }
 
+    private void OnPickElementColor(object sender, RoutedEventArgs e)
+    {
+        if (_vm?.SelectedItem is not { } item) return;
+        if (sender is not FrameworkElement { Tag: string field }) return;
+        if (Window.GetWindow(this) is not { } owner) return;
+
+        var current = field switch
+        {
+            "ShadowColor" => item.ShadowColor,
+            "StrokeColor" => item.StrokeColor,
+            "BorderColor" => item.BorderColor,
+            _ => item.Color
+        };
+
+        var picker = new ColorPickerWindow(current) { Owner = owner };
+        if (picker.ShowDialog() != true) return;
+
+        var next = picker.SelectedHex;
+        switch (field)
+        {
+            case "ShadowColor":
+                item.ShadowColor = next;
+                break;
+            case "StrokeColor":
+                item.StrokeColor = next;
+                break;
+            case "BorderColor":
+                item.BorderColor = next;
+                break;
+            default:
+                item.Color = next;
+                if (item.Kind == DimensionalRadio.Core.Show.ShowElementKind.VinylRecord)
+                    item.CoverStyle = "Custom";
+                break;
+        }
+    }
+
     // ---------- 键盘 ----------
 
     private void OnEditorPreviewKeyDown(object sender, KeyEventArgs e)
@@ -213,7 +252,7 @@ public partial class ShowEditorView : UserControl
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var mods = Keyboard.Modifiers;
 
-        if (key == Key.Escape && _vm.SelectedItem is not null)
+        if (key == Key.Escape && _vm.HasSelection)
         {
             _vm.Select(null);
             e.Handled = true;
@@ -221,6 +260,13 @@ public partial class ShowEditorView : UserControl
         }
 
         if (_vm.IsPreviewMode) return;
+
+        if (key == Key.A && mods.HasFlag(ModifierKeys.Control))
+        {
+            _vm.SelectAll();
+            e.Handled = true;
+            return;
+        }
 
         if (key == Key.Delete && _vm.CanEditSelection)
         {
@@ -236,14 +282,29 @@ public partial class ShowEditorView : UserControl
             return;
         }
 
+        if (key == Key.Z && mods.HasFlag(ModifierKeys.Control) && !mods.HasFlag(ModifierKeys.Shift) && _vm.CanUndo)
+        {
+            _vm.UndoCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (_vm.CanRedo
+            && ((key == Key.Y && mods.HasFlag(ModifierKeys.Control))
+                || (key == Key.Z && mods.HasFlag(ModifierKeys.Control) && mods.HasFlag(ModifierKeys.Shift))))
+        {
+            _vm.RedoCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
         if (key is Key.Left or Key.Right or Key.Up or Key.Down)
         {
-            var item = _vm.SelectedItem;
-            if (item is null || item.IsLocked) return;
+            if (!_vm.HasSelection) return;
             var step = mods.HasFlag(ModifierKeys.Shift) ? 10 : 1;
             var dx = key == Key.Left ? -step : key == Key.Right ? step : 0;
             var dy = key == Key.Up ? -step : key == Key.Down ? step : 0;
-            item.SetGeometry(ClampX(item.X + dx, item.Width), ClampY(item.Y + dy, item.Height), item.Width, item.Height);
+            _vm.NudgeSelection(dx, dy);
             e.Handled = true;
         }
     }
@@ -297,8 +358,15 @@ public partial class ShowEditorView : UserControl
             return;
         }
 
-        _vm.Select(hit);
-        if (!hit.IsLocked)
+        var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        if (ctrl)
+            _vm.Select(hit, additive: true);
+        else if (!_vm.IsSelected(hit))
+            _vm.Select(hit);
+        else
+            _vm.SetPrimary(hit);
+
+        if (!hit.IsLocked && _vm.IsSelected(hit))
         {
             BeginDrag(DragMode.Move, p, hit);
             InputCanvas.CaptureMouse();
@@ -309,12 +377,17 @@ public partial class ShowEditorView : UserControl
 
     private void BeginDrag(DragMode mode, Point p, ShowElementItem item)
     {
+        _vm?.BeginGesture();
         _drag = mode;
         _activeItem = item;
         _dragStartPoint = p;
         _dragStartRect = new Rect(item.X, item.Y, item.Width, item.Height);
         _dragStartRotation = item.Rotation;
         _handleIndex = -1;
+        _dragStarts.Clear();
+        if (_vm is null) return;
+        foreach (var selected in _vm.SelectedItems)
+            _dragStarts[selected] = new Point(selected.X, selected.Y);
     }
 
     private void OnStageMouseMove(object sender, MouseEventArgs e)
@@ -347,8 +420,10 @@ public partial class ShowEditorView : UserControl
     {
         if (_drag == DragMode.None) return;
         _drag = DragMode.None;
+        _vm?.EndGesture();
         _activeItem = null;
         _handleIndex = -1;
+        _dragStarts.Clear();
         _guideXs.Clear();
         _guideYs.Clear();
         if (InputCanvas.IsMouseCaptured) InputCanvas.ReleaseMouseCapture();
@@ -407,6 +482,19 @@ public partial class ShowEditorView : UserControl
         var y = _dragStartRect.Y + (p.Y - _dragStartPoint.Y);
         var snap = !mods.HasFlag(ModifierKeys.Control);
         SnapMove(item, x, y, snap);
+
+        if (_vm is not null && _vm.SelectionCount > 1)
+        {
+            var dx = item.X - _dragStartRect.X;
+            var dy = item.Y - _dragStartRect.Y;
+            foreach (var other in _vm.SelectedItems)
+            {
+                if (ReferenceEquals(other, item) || other.IsLocked) continue;
+                if (!_dragStarts.TryGetValue(other, out var start)) continue;
+                other.SetGeometry(ClampX(start.X + dx, other.Width), ClampY(start.Y + dy, other.Height), other.Width, other.Height);
+            }
+        }
+
         UpdateOverlay();
     }
 
@@ -650,13 +738,15 @@ public partial class ShowEditorView : UserControl
             AddLine(origin.X, origin.Y + gy * s, origin.X + StageW * s, origin.Y + gy * s, _guideBrush, 1);
 
         var selected = _vm.SelectedItem;
-        if (_hover is not null && !ReferenceEquals(_hover, selected) && _hover.IsVisible)
+        if (_hover is not null && !_vm.IsSelected(_hover) && _hover.IsVisible)
             DrawFrame(_hover, origin, s, dashed: true, withHandles: false);
 
-        if (selected is not null)
+        foreach (var item in _vm.SelectedItems)
         {
-            var editable = selected.IsVisible && !selected.IsLocked;
-            DrawFrame(selected, origin, s, dashed: !editable, withHandles: editable);
+            if (!item.IsVisible) continue;
+            var primary = ReferenceEquals(item, selected);
+            var editable = primary && _vm.SelectionCount == 1 && !item.IsLocked;
+            DrawFrame(item, origin, s, dashed: !editable, withHandles: editable);
         }
     }
 
@@ -759,6 +849,19 @@ public partial class ShowEditorView : UserControl
         OverlayCanvas.Children.Add(line);
     }
 
+    private void OnLayerPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_vm is null || !_vm.IsOpen || _vm.IsPreviewMode) return;
+        if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) return;
+        if (e.OriginalSource is not DependencyObject source) return;
+        if (FindAncestor<ToggleButton>(source) is not null) return;
+        if (FindAncestor<ListBoxItem>(source)?.DataContext is not ShowElementItem item) return;
+
+        _vm.Select(item, additive: true);
+        e.Handled = true;
+        UpdateOverlay();
+    }
+
     private void OnLayersPanelMouseWheel(object sender, MouseWheelEventArgs e)
     {
         // 图层列表自己滚动，不把滚轮冒泡给外层画布缩放。
@@ -816,4 +919,28 @@ public partial class ShowEditorView : UserControl
         }
         return null;
     }
+}
+
+/// <summary>色块描边跟自身颜色反着走：深色配浅边，浅色配深边，黑胶不会融进底板。</summary>
+public sealed class ContrastBorderConverter : System.Windows.Data.IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
+    {
+        var color = value switch
+        {
+            SolidColorBrush solidBrush => solidBrush.Color,
+            Color solid => solid,
+            _ => Colors.Gray
+        };
+        var luminance = 0.299 * color.R + 0.587 * color.G + 0.114 * color.B;
+        var edge = luminance < 150
+            ? Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF)
+            : Color.FromArgb(0xB0, 0x12, 0x14, 0x1A);
+        var edgeBrush = new SolidColorBrush(edge);
+        edgeBrush.Freeze();
+        return edgeBrush;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) =>
+        throw new NotSupportedException();
 }

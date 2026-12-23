@@ -22,8 +22,8 @@ internal static class LyricParser
     /// <summary>LRC 里 &lt;mm:ss.xx&gt; 的逐字标记，歌词库会原样留在正文里。</summary>
     private sealed record LrcWord(int StartMs, string Text);
 
-    /// <summary>一行增强型 LRC：行首时间 + 行内 &lt;时间&gt; 切出来的字块。</summary>
-    private sealed record LrcLine(int StartMs, string Text, IReadOnlyList<LrcWord> Words);
+    /// <summary>一行增强型 LRC：行首时间 + 行内 &lt;时间&gt; 切出来的字块，末尾单独的时间标签是行结束。</summary>
+    private sealed record LrcLine(int StartMs, string Text, IReadOnlyList<LrcWord> Words, int? EndMs);
 
     /// <summary>译文/音译先解析成「起始毫秒 → 一行字」，合并时按时间贴回主行。</summary>
     public static SortedDictionary<int, string>? TranslationMap(string? text)
@@ -110,14 +110,16 @@ internal static class LyricParser
         {
             var (info, startMs) = drafts[i];
             var start = startMs / 1000.0;
+            var lrcLine = FindLrcLine(lrcLines, startMs - lrcShift);
 
-            var end = info.EndTime is { } stop && stop > startMs
-                ? stop / 1000.0
-                : NextStart(drafts, i) ?? durationSeconds ?? start + TailSeconds;
+            var end = lrcLine?.EndMs is { } lrcEnd && lrcEnd > startMs
+                ? lrcEnd / 1000.0
+                : info.EndTime is { } stop && stop > startMs
+                    ? stop / 1000.0
+                    : NextStart(drafts, i) ?? durationSeconds ?? start + TailSeconds;
 
             if (end <= start) end = start + 0.01;
 
-            var lrcLine = FindLrcLine(lrcLines, startMs - lrcShift);
             var rawText = lrcLine?.Text ?? StripLrcWordTags(info.Text);
             var translation = Pick(info is IFullLineInfo full ? full.ChineseTranslation : null, translations, startMs, i, drafts.Count);
 
@@ -224,13 +226,13 @@ internal static class LyricParser
             var content = line[index..].Trim();
             if (content.Length == 0 || !content.Contains('<')) continue;
 
-            var words = ParseLrcWords(content, times[0]);
+            var words = ParseLrcWords(content, times[0], out var endMs);
             if (words.Count == 0) continue;
 
             var text = string.Concat(words.Select(word => word.Text));
 
             foreach (var start in times)
-                lines.Add(new LrcLine(start, text, words));
+                lines.Add(new LrcLine(start, text, words, endMs));
         }
 
         if (lines.Count == 0) return null;
@@ -239,13 +241,14 @@ internal static class LyricParser
         return lines;
     }
 
-    private static List<LrcWord> ParseLrcWords(string content, int lineStartMs)
+    private static List<LrcWord> ParseLrcWords(string content, int lineStartMs, out int? endMs)
     {
         var words = new List<LrcWord>();
         var builder = new StringBuilder();
         var start = lineStartMs;
         var tagged = false;
         var index = 0;
+        int? trailingEnd = null;
 
         while (index < content.Length)
         {
@@ -255,19 +258,23 @@ internal static class LyricParser
                 {
                     words.Add(new LrcWord(start, builder.ToString()));
                     builder.Clear();
+                    trailingEnd = null;
                 }
 
                 start = ms;
                 tagged = true;
                 index = end;
+                if (index >= content.Length) trailingEnd = ms;
                 continue;
             }
 
+            trailingEnd = null;
             builder.Append(content[index]);
             index++;
         }
 
         if (builder.Length > 0) words.Add(new LrcWord(start, builder.ToString()));
+        endMs = trailingEnd;
 
         return tagged ? words : [];
     }
@@ -336,6 +343,22 @@ internal static class LyricParser
 
         milliseconds = ((hours * 60 + minutes) * 60 + seconds) * 1000 + fractionMs;
         return true;
+    }
+
+    /// <summary>毫秒转回 LRC 的 [mm:ss.xx] 形式，逐字和行时间共用同一套精度。</summary>
+    internal static string FormatTime(int milliseconds)
+    {
+        var centiseconds = (int)Math.Round(milliseconds / 10.0, MidpointRounding.AwayFromZero);
+        var hours = centiseconds / 360000;
+        centiseconds %= 360000;
+        var minutes = centiseconds / 6000;
+        centiseconds %= 6000;
+        var seconds = centiseconds / 100;
+        var fraction = centiseconds % 100;
+
+        return hours > 0
+            ? $"{hours:00}:{minutes:00}:{seconds:00}.{fraction:00}"
+            : $"{minutes:00}:{seconds:00}.{fraction:00}";
     }
 
     /// <summary>行里没匹配上增强 LRC 时，至少把 &lt;..&gt; 标签从正文里清掉。</summary>

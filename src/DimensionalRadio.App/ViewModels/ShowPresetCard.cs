@@ -79,16 +79,20 @@ public sealed partial class ShowPresetCard : ObservableObject
         foreach (var element in scene.Elements)
         {
             if (!element.IsVisible) continue;
-            var width = Math.Max(2, element.Width * scale);
-            var height = Math.Max(2, element.Height * scale);
+            // 元素可以比舞台更大，缩略图先收进卡片，再算位置；否则 Clamp 的上限会变成负数直接炸掉。
+            var width = Math.Min(216, Math.Max(2, element.Width * scale));
+            var height = Math.Min(121.5, Math.Max(2, element.Height * scale));
             var (r, g, b, alpha) = element.Kind switch
             {
                 ShowElementKind.Cover => (0x7F, 0xB6, 0xFF, 0xC8),
                 ShowElementKind.Title => (0xFF, 0xFF, 0xFF, 0xB8),
                 ShowElementKind.Artist => (0xFF, 0xFF, 0xFF, 0x58),
                 ShowElementKind.Lyrics => (0xFF, 0xFF, 0xFF, 0x70),
+                ShowElementKind.MediaText => (0xFF, 0xFF, 0xFF, 0x80),
                 ShowElementKind.Progress => (0x7F, 0xB6, 0xFF, 0xD8),
                 ShowElementKind.Spectrum => (0x7F, 0xB6, 0xFF, 0x68),
+                ShowElementKind.ShowTitle => (0xFF, 0xFF, 0xFF, 0xB0),
+                ShowElementKind.PlaybackStatus => (0xFF, 0xFF, 0xFF, 0x78),
                 ShowElementKind.Text => (0xFF, 0xFF, 0xFF, 0x78),
                 ShowElementKind.Clock => (0xFF, 0xFF, 0xFF, 0xC8),
                 ShowElementKind.Date => (0xFF, 0xFF, 0xFF, 0x60),
@@ -105,8 +109,8 @@ public sealed partial class ShowPresetCard : ObservableObject
             {
                 Left = Math.Clamp(element.X * scale, 0, 216 - width),
                 Top = Math.Clamp(element.Y * scale, 0, 121.5 - height),
-                Width = Math.Min(width, 216),
-                Height = Math.Min(height, 121.5),
+                Width = width,
+                Height = height,
                 CornerRadius = Math.Min(height, 6) / 2,
                 Fill = Frozen(new SolidColorBrush(Color.FromArgb((byte)alpha, (byte)r, (byte)g, (byte)b)))
             });

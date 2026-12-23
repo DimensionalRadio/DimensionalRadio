@@ -253,7 +253,16 @@ LyricsBoard（App）
    契约不匹配在实例化前拒绝。
 5. `PluginHost` 创建实例、注入 `IPluginContext`、收 `Shutdown`、维护窗口和设置；
    用户卸载/更新时先把 DLL 标记为待删，下次启动再清，避免文件占用。
-6. 开发模式下可以跳过 MD5 校验，加载本地插件目录里的 DLL；正式模式必须走清单。
+6. 开发模式下可以跳过 SHA-256 校验，加载本地插件目录里的 DLL；正式模式必须走清单。
+   开着开发者模式时宿主监听插件目录的 DLL 变化，停稳 1.2 秒后自动重载；
+   开发者选项里也有「打开扩展目录」和「重载扩展」两个手动入口，诊断摘要会写出监听状态。
+7. 插件的 `Id` 必须非空且不含 `/ \ .`，重复 id 的 DLL 直接拒载，避免设置项和数据目录互相覆盖。
+   每个插件用 `IPluginContext.GetPluginDataDirectory()` 取自己的数据目录
+   （`%LocalAppData%\DimensionalRadio\plugins-data\{id}`），别再往公共目录根上堆文件。
+
+隔离边界：插件和宿主同进程，靠可回收 `AssemblyLoadContext` 做加载/卸载隔离，
+同一插件 10 分钟内异常 3 次会被自动停用；原生崩溃、`StackOverflow` 和直接写文件仍拦不住，
+所以只装可信来源的插件。
 
 ### 能力接口
 
@@ -266,6 +275,8 @@ LyricsBoard（App）
 - 桌面面板实现 `IManagedPanelWindow` 后进宿主窗口注册表；「锁定全部/解锁全部」逐窗下发。
 - 桌面挂件共用 `PanelClickThrough` 做锁定命中测试。
 - 官方插件在 `IOpenSourcePlugin` 里声明自己用的第三方库，宿主「开源许可」按插件分组展示。
+- 需要存本机数据的插件实现 `IPluginContext.GetPluginDataDirectory()`（默认方法，旧宿主返回 null），
+  不要自己拼 `AppData` 路径。
 
 完整签名、触发时机和示例见插件仓库的 [`sdk/API.md`](https://github.com/Gorden-86/DimensionalRadio-Plugins/blob/main/sdk/API.md)。
 

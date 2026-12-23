@@ -12,7 +12,9 @@ namespace DimensionalRadio.Core.Wallpaper;
 public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
 {
     private readonly string _mpvDllPath;
+    private readonly List<int> _configuredMonitorIndexes;
     private readonly List<int> _monitorIndexes;
+    private string _displaySignature;
 
     private MpvWallpaperProvider? _mpvBackend;
     private WebWallpaperBackend? _webBackend;
@@ -63,9 +65,16 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
     public WallpaperEngine(string mpvDllPath, IEnumerable<int> monitorIndexes)
     {
         _mpvDllPath = mpvDllPath;
-        _monitorIndexes = monitorIndexes.Distinct().Order().ToList();
-        if (_monitorIndexes.Count == 0) _monitorIndexes.Add(0);
+        _configuredMonitorIndexes = monitorIndexes.Distinct().Order().ToList();
+        if (_configuredMonitorIndexes.Count == 0) _configuredMonitorIndexes.Add(0);
+        _monitorIndexes = [.. DisplayLayout.ResolveMonitorIndexes(_configuredMonitorIndexes, Monitors.All().Count)];
+        _displaySignature = DisplayLayout.Signature(DisplayLayout.Snapshot());
     }
+
+    /// <summary>显示配置变化后的恢复统计，写进诊断包用。</summary>
+    public int DisplayRecoveryAttempts { get; private set; }
+    public int DisplayRecoveryFailures { get; private set; }
+    public DateTimeOffset? LastDisplayRecoveryAt { get; private set; }
 
     public string ProviderName => "内置壁纸引擎";
 
@@ -157,6 +166,87 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
         _activeType = null;
         _activePath = null;
         if (wasWeb) WebActivityChanged?.Invoke(false);
+    }
+
+    /// <summary>
+    /// 显示器布局/分辨率/刷新率变了就重建后端，并把当前场景按新布局重新铺上去。
+    /// 双屏恢复时 mpv 退出或 WebView2 IPC 超时也靠这条路兜底。
+    /// </summary>
+    public async Task<bool> RefreshDisplaysAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed) return false;
+
+        var layout = DisplayLayout.Snapshot();
+        var signature = DisplayLayout.Signature(layout);
+        if (string.Equals(signature, _displaySignature, StringComparison.Ordinal)) return false;
+
+        var oldSignature = _displaySignature;
+        _displaySignature = signature;
+        DisplayRecoveryAttempts++;
+        LastDisplayRecoveryAt = DateTimeOffset.Now;
+
+        var activeType = _activeType;
+        var activePath = _activePath;
+        var nextMonitors = DisplayLayout.ResolveMonitorIndexes(_configuredMonitorIndexes, layout.Count);
+
+        RadioLog.Info($"[壁纸恢复] 显示配置变化：{oldSignature} → {signature}；重建显示器 [{string.Join(",", nextMonitors)}]");
+
+        CancelActiveTransition();
+        _activeType = null;
+        _activePath = null;
+        await CloseWebBackendAsync(cancellationToken);
+        await CloseMpvBackendAsync(cancellationToken);
+        DisposeBackends();
+
+        _monitorIndexes.Clear();
+        _monitorIndexes.AddRange(nextMonitors);
+
+        if (activeType is null || activePath is null) return true;
+
+        try
+        {
+            await SetSceneAsync(activePath, activeType.Value, cancellationToken);
+            RadioLog.Info($"[壁纸恢复] 已按新布局恢复场景 {activePath}");
+            return true;
+        }
+        catch (Exception exception)
+        {
+            DisplayRecoveryFailures++;
+            RadioLog.Warn("[壁纸恢复] 按新布局恢复场景失败", exception);
+            return false;
+        }
+    }
+
+    public string DescribeDisplayStatus()
+    {
+        var layout = DisplayLayout.Snapshot();
+        var last = LastDisplayRecoveryAt is { } time ? time.ToString("yyyy-MM-dd HH:mm:ss") : "无";
+        return $"显示器 {DisplayLayout.Describe(layout)}（{(DisplayLayout.HasMixedRefreshRates(layout) ? "混合刷新率" : "单一刷新率")}）" +
+               $" | 当前后端 [{string.Join(",", _monitorIndexes)}] | 配置 [{string.Join(",", _configuredMonitorIndexes)}]" +
+               $" | 恢复 {DisplayRecoveryAttempts} 次 / 失败 {DisplayRecoveryFailures} 次 / 最近 {last}";
+    }
+
+    private void DisposeBackends()
+    {
+        try
+        {
+            _webBackend?.Dispose();
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("释放网页壁纸后端时出错", exception);
+        }
+        _webBackend = null;
+
+        try
+        {
+            _mpvBackend?.Dispose();
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("释放 libmpv 壁纸后端时出错", exception);
+        }
+        _mpvBackend = null;
     }
 
     public double? ReadPositionSeconds() =>
@@ -322,25 +412,7 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
         CancelActiveTransition();
         WebActivityChanged?.Invoke(false);
 
-        try
-        {
-            _webBackend?.Dispose();
-        }
-        catch (Exception exception)
-        {
-            RadioLog.Warn("释放网页壁纸后端时出错", exception);
-        }
-        _webBackend = null;
-
-        try
-        {
-            _mpvBackend?.Dispose();
-        }
-        catch (Exception exception)
-        {
-            RadioLog.Warn("释放 libmpv 壁纸后端时出错", exception);
-        }
-        _mpvBackend = null;
+        DisposeBackends();
         _activeType = null;
         _activePath = null;
     }

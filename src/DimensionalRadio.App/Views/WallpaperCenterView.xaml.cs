@@ -16,8 +16,10 @@ public partial class WallpaperCenterView : UserControl
     private static readonly IEasingFunction EaseOut = new CubicEase { EasingMode = EasingMode.EaseOut };
     private static readonly IEasingFunction EaseInOut = new CubicEase { EasingMode = EasingMode.EaseInOut };
 
-    private UniformGrid? _cardsGrid;
-    private UniformGrid? _localCardsGrid;
+    private VirtualizingUniformGrid? _cardsGrid;
+    private VirtualizingUniformGrid? _localCardsGrid;
+    private ScrollViewer? _onlineScroll;
+    private ScrollViewer? _localScroll;
     private WallpaperCenterViewModel? _viewModel;
     private bool _loaded;
     private bool _onlineRangeScheduled;
@@ -26,6 +28,9 @@ public partial class WallpaperCenterView : UserControl
     public WallpaperCenterView()
     {
         InitializeComponent();
+        // 滚动事件从列表内部的 ScrollViewer 冒泡上来，列表本身没有这个事件。
+        OnlineList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnOnlineScrollChanged));
+        LocalList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnLocalScrollChanged));
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         DataContextChanged += OnDataContextChanged;
@@ -36,8 +41,8 @@ public partial class WallpaperCenterView : UserControl
     {
         _loaded = true;
         Subscribe(DataContext as WallpaperCenterViewModel);
-        UpdateColumns(_cardsGrid, OnlineScroll.ActualWidth);
-        UpdateColumns(_localCardsGrid, LocalScroll.ActualWidth);
+        UpdateColumns(_cardsGrid, OnlineList.ActualWidth);
+        UpdateColumns(_localCardsGrid, LocalList.ActualWidth);
         SetDrawerOpen(_viewModel?.IsDrawerOpen == true, animate: false);
         ScheduleRangeUpdates();
     }
@@ -123,14 +128,15 @@ public partial class WallpaperCenterView : UserControl
     {
         if (_viewModel is null) return;
 
-        if (!_loaded || !_viewModel.IsOnlineTab || !OnlineScroll.IsVisible)
+        _onlineScroll ??= FindScrollViewer(OnlineList);
+        if (!_loaded || !_viewModel.IsOnlineTab || !OnlineList.IsVisible || _onlineScroll is null)
         {
             _viewModel.UpdateOnlineVisibleRange(0, -1);
             return;
         }
 
         var columns = _cardsGrid?.Columns ?? 3;
-        var (first, last) = ViewportRange.Compute(OnlineScroll, _cardsGrid?.ActualHeight ?? 0,
+        var (first, last) = ViewportRange.Compute(_onlineScroll, _onlineScroll.ExtentHeight,
             _viewModel.Wallpapers.Count, columns, overscanRows: 2);
         _viewModel.UpdateOnlineVisibleRange(first, last);
     }
@@ -139,14 +145,15 @@ public partial class WallpaperCenterView : UserControl
     {
         if (_viewModel is null) return;
 
-        if (!_loaded || !_viewModel.IsLocalTab || !LocalScroll.IsVisible)
+        _localScroll ??= FindScrollViewer(LocalList);
+        if (!_loaded || !_viewModel.IsLocalTab || !LocalList.IsVisible || _localScroll is null)
         {
             _viewModel.UpdateLocalVisibleRange(0, -1);
             return;
         }
 
         var columns = _localCardsGrid?.Columns ?? 3;
-        var (first, last) = ViewportRange.Compute(LocalScroll, _localCardsGrid?.ActualHeight ?? 0,
+        var (first, last) = ViewportRange.Compute(_localScroll, _localScroll.ExtentHeight,
             _viewModel.LocalVideos.Count, columns, overscanRows: 2);
         _viewModel.UpdateLocalVisibleRange(first, last);
     }
@@ -157,45 +164,57 @@ public partial class WallpaperCenterView : UserControl
 
     private void OnOnlineScrollVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (OnlineScroll.IsVisible) ScheduleOnlineRange();
+        if (OnlineList.IsVisible) ScheduleOnlineRange();
         else UpdateOnlineRange();
     }
 
     private void OnLocalScrollVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (LocalScroll.IsVisible) ScheduleLocalRange();
+        if (LocalList.IsVisible) ScheduleLocalRange();
         else UpdateLocalRange();
     }
 
     private void OnOnlineCardsGridLoaded(object sender, RoutedEventArgs e)
     {
-        _cardsGrid = sender as UniformGrid;
-        UpdateColumns(_cardsGrid, OnlineScroll.ActualWidth);
+        _cardsGrid = sender as VirtualizingUniformGrid;
+        UpdateColumns(_cardsGrid, OnlineList.ActualWidth);
         ScheduleOnlineRange();
     }
 
     private void OnOnlineScrollSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        UpdateColumns(_cardsGrid, OnlineScroll.ActualWidth);
-        if (OnlineScroll.IsVisible) ScheduleOnlineRange();
+        UpdateColumns(_cardsGrid, OnlineList.ActualWidth);
+        if (OnlineList.IsVisible) ScheduleOnlineRange();
         else UpdateOnlineRange();
     }
 
     private void OnLocalCardsGridLoaded(object sender, RoutedEventArgs e)
     {
-        _localCardsGrid = sender as UniformGrid;
-        UpdateColumns(_localCardsGrid, LocalScroll.ActualWidth);
+        _localCardsGrid = sender as VirtualizingUniformGrid;
+        UpdateColumns(_localCardsGrid, LocalList.ActualWidth);
         ScheduleLocalRange();
     }
 
     private void OnLocalScrollSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        UpdateColumns(_localCardsGrid, LocalScroll.ActualWidth);
-        if (LocalScroll.IsVisible) ScheduleLocalRange();
+        UpdateColumns(_localCardsGrid, LocalList.ActualWidth);
+        if (LocalList.IsVisible) ScheduleLocalRange();
         else UpdateLocalRange();
     }
 
-    private static void UpdateColumns(UniformGrid? grid, double width)
+    private static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer viewer) return viewer;
+            if (FindScrollViewer(child) is { } nested) return nested;
+        }
+
+        return null;
+    }
+
+    private static void UpdateColumns(VirtualizingUniformGrid? grid, double width)
     {
         if (grid is null || width <= 0) return;
 

@@ -17,26 +17,34 @@ public sealed class ColorPickerWindow : Window
     private const double BoardHeight = 150;
     private const double HueBarHeight = 14;
 
-    /// <summary>当前 HSV。hue 0-360，s/v 0-1，色相条和方板都围绕它转。</summary>
+    /// <summary>当前 HSV。hue 0-360，s/v 0-1，色相条和方板都围绕它转。alpha 0-255。</summary>
     private double _hue;
     private double _saturation;
     private double _value;
+    private byte _alpha = 255;
 
     private bool _syncingText;
-    private bool _dragging;
+    private bool _boardDragging;
+    private bool _hueDragging;
+    private bool _alphaDragging;
 
     private readonly Rectangle _boardPointer = BuildPointer(14);
     private readonly Rectangle _huePointer = BuildPointer(10);
+    private readonly Rectangle _alphaPointer = BuildPointer(10);
     private readonly Canvas _boardOverlay = new();
+    private readonly Canvas _hueOverlay = new();
+    private readonly Canvas _alphaOverlay = new();
     private readonly Rectangle _hueBar = new();
+    private readonly Rectangle _alphaBar = new();
     private readonly Border _preview = new();
     private readonly TextBox _hexBox = new();
 
     /// <summary>彩度方板底层"白→当前色相"的渐变，色相变了就换末端颜色。</summary>
     private LinearGradientBrush? _boardBaseFill;
+    private LinearGradientBrush? _alphaFill;
     private double _boardHue = double.NaN;
 
-    /// <summary>选好的颜色，带 # 的 hex（例如 #7DD3FC）。点了确定才有效。</summary>
+    /// <summary>选好的颜色，带 # 的 hex。不透明时是 #RRGGBB，带透明度时是 #AARRGGBB。点了确定才有效。</summary>
     public string SelectedHex { get; private set; } = "#FFFFFF";
 
     public ColorPickerWindow(string initialHex)
@@ -52,11 +60,12 @@ public sealed class ColorPickerWindow : Window
 
         var card = BuildCard();
 
-        // 把初始 hex 拆成 HSV，指针和方板都落在对的格子上。
-        var (h, s, v) = ParseHex(initialHex);
+        // 把初始 hex 拆成 HSV 和透明度，指针和方板都落在对的格子上。
+        var (h, s, v, a) = ParseHex(initialHex);
         _hue = h;
         _saturation = s;
         _value = v;
+        _alpha = a;
 
         Content = card;
         BuildBoard();
@@ -98,10 +107,31 @@ public sealed class ColorPickerWindow : Window
         _hueBar.Height = HueBarHeight;
         _hueBar.RadiusX = 7;
         _hueBar.RadiusY = 7;
-        _hueBar.Margin = new Thickness(20, 10, 0, 0);
-        _hueBar.HorizontalAlignment = HorizontalAlignment.Left;
         _hueBar.Fill = BuildHueBrush();
         _hueBar.Cursor = Cursors.Hand;
+        _hueOverlay.Width = BoardWidth;
+        _hueOverlay.Height = HueBarHeight;
+        _hueOverlay.Margin = new Thickness(20, 10, 0, 0);
+        _hueOverlay.HorizontalAlignment = HorizontalAlignment.Left;
+        _hueOverlay.Background = Brushes.Transparent;
+        _hueOverlay.Cursor = Cursors.Hand;
+        _hueOverlay.Children.Add(_hueBar);
+        _hueOverlay.Children.Add(_huePointer);
+
+        _alphaBar.Width = BoardWidth;
+        _alphaBar.Height = HueBarHeight;
+        _alphaBar.RadiusX = 7;
+        _alphaBar.RadiusY = 7;
+        _alphaBar.Cursor = Cursors.Hand;
+        _alphaOverlay.Width = BoardWidth;
+        _alphaOverlay.Height = HueBarHeight;
+        _alphaOverlay.Margin = new Thickness(20, 10, 0, 0);
+        _alphaOverlay.HorizontalAlignment = HorizontalAlignment.Left;
+        _alphaOverlay.Background = BuildCheckerBrush();
+        _alphaOverlay.Cursor = Cursors.Hand;
+        _alphaOverlay.ClipToBounds = true;
+        _alphaOverlay.Children.Add(_alphaBar);
+        _alphaOverlay.Children.Add(_alphaPointer);
 
         var previewRow = new StackPanel
         {
@@ -115,7 +145,7 @@ public sealed class ColorPickerWindow : Window
         _preview.BorderThickness = new Thickness(1);
         previewRow.Children.Add(_preview);
 
-        _hexBox.Width = 110;
+        _hexBox.Width = 128;
         _hexBox.Height = 34;
         _hexBox.Margin = new Thickness(10, 0, 0, 0);
         _hexBox.VerticalContentAlignment = VerticalAlignment.Center;
@@ -166,7 +196,8 @@ public sealed class ColorPickerWindow : Window
         var stack = new StackPanel();
         stack.Children.Add(title);
         stack.Children.Add(boardHost);
-        stack.Children.Add(_hueBar);
+        stack.Children.Add(_hueOverlay);
+        stack.Children.Add(_alphaOverlay);
         stack.Children.Add(previewRow);
         stack.Children.Add(buttonRow);
 
@@ -204,7 +235,8 @@ public sealed class ColorPickerWindow : Window
         board.Cursor = Cursors.Hand;
         board.MouseLeftButtonDown += BoardPointerDown;
         board.MouseMove += BoardPointerMove;
-        board.MouseLeftButtonUp += (_, _) => _dragging = false;
+        board.MouseLeftButtonUp += BoardPointerUp;
+        board.LostMouseCapture += (_, _) => _boardDragging = false;
 
         var shade = new Rectangle
         {
@@ -230,10 +262,18 @@ public sealed class ColorPickerWindow : Window
         _boardOverlay.Children.Add(_boardPointer);
         _boardOverlay.Width = BoardWidth;
         _boardOverlay.Height = BoardHeight;
+        _boardOverlay.ClipToBounds = true;
+        _boardOverlay.Background = Brushes.Transparent;
 
-        _hueBar.MouseLeftButtonDown += HuePointerDown;
-        _hueBar.MouseMove += HuePointerMove;
-        _hueBar.MouseLeftButtonUp += (_, _) => _dragging = false;
+        _hueOverlay.MouseLeftButtonDown += HuePointerDown;
+        _hueOverlay.MouseMove += HuePointerMove;
+        _hueOverlay.MouseLeftButtonUp += HuePointerUp;
+        _hueOverlay.LostMouseCapture += (_, _) => _hueDragging = false;
+
+        _alphaOverlay.MouseLeftButtonDown += AlphaPointerDown;
+        _alphaOverlay.MouseMove += AlphaPointerMove;
+        _alphaOverlay.MouseLeftButtonUp += AlphaPointerUp;
+        _alphaOverlay.LostMouseCapture += (_, _) => _alphaDragging = false;
     }
 
     private static Rectangle BuildPointer(double size) => new()
@@ -248,16 +288,26 @@ public sealed class ColorPickerWindow : Window
 
     private void BoardPointerDown(object sender, MouseButtonEventArgs e)
     {
-        _dragging = true;
+        _hueDragging = false;
+        _alphaDragging = false;
+        _boardDragging = true;
         ((Rectangle)sender).CaptureMouse();
         UpdateFromBoard(e.GetPosition((Rectangle)sender));
+        e.Handled = true;
     }
 
     private void BoardPointerMove(object sender, MouseEventArgs e)
     {
-        if (!_dragging) return;
+        if (!_boardDragging) return;
 
         UpdateFromBoard(e.GetPosition((Rectangle)sender));
+    }
+
+    private void BoardPointerUp(object sender, MouseButtonEventArgs e)
+    {
+        _boardDragging = false;
+        ((Rectangle)sender).ReleaseMouseCapture();
+        e.Handled = true;
     }
 
     private void UpdateFromBoard(Point point)
@@ -269,16 +319,26 @@ public sealed class ColorPickerWindow : Window
 
     private void HuePointerDown(object sender, MouseButtonEventArgs e)
     {
-        _dragging = true;
-        _hueBar.CaptureMouse();
-        UpdateFromHue(e.GetPosition(_hueBar));
+        _boardDragging = false;
+        _alphaDragging = false;
+        _hueDragging = true;
+        _hueOverlay.CaptureMouse();
+        UpdateFromHue(e.GetPosition(_hueOverlay));
+        e.Handled = true;
     }
 
     private void HuePointerMove(object sender, MouseEventArgs e)
     {
-        if (!_dragging) return;
+        if (!_hueDragging) return;
 
-        UpdateFromHue(e.GetPosition(_hueBar));
+        UpdateFromHue(e.GetPosition(_hueOverlay));
+    }
+
+    private void HuePointerUp(object sender, MouseButtonEventArgs e)
+    {
+        _hueDragging = false;
+        _hueOverlay.ReleaseMouseCapture();
+        e.Handled = true;
     }
 
     private void UpdateFromHue(Point point)
@@ -287,15 +347,46 @@ public sealed class ColorPickerWindow : Window
         SyncVisuals();
     }
 
+    private void AlphaPointerDown(object sender, MouseButtonEventArgs e)
+    {
+        _boardDragging = false;
+        _hueDragging = false;
+        _alphaDragging = true;
+        _alphaOverlay.CaptureMouse();
+        UpdateFromAlpha(e.GetPosition(_alphaOverlay));
+        e.Handled = true;
+    }
+
+    private void AlphaPointerMove(object sender, MouseEventArgs e)
+    {
+        if (!_alphaDragging) return;
+
+        UpdateFromAlpha(e.GetPosition(_alphaOverlay));
+    }
+
+    private void AlphaPointerUp(object sender, MouseButtonEventArgs e)
+    {
+        _alphaDragging = false;
+        _alphaOverlay.ReleaseMouseCapture();
+        e.Handled = true;
+    }
+
+    private void UpdateFromAlpha(Point point)
+    {
+        _alpha = (byte)Math.Round(Math.Clamp(point.X / BoardWidth, 0, 1) * 255);
+        SyncVisuals();
+    }
+
     /// <summary>hex 手输：能解析就照着挪指针，解析不了不动。</summary>
     private void OnHexChanged(object sender, TextChangedEventArgs e)
     {
         if (_syncingText) return;
 
-        var (h, s, v) = ParseHex(_hexBox.Text);
+        var (h, s, v, a) = ParseHex(_hexBox.Text);
         _hue = h;
         _saturation = s;
         _value = v;
+        _alpha = a;
         SyncVisuals(skipTextBox: true);
     }
 
@@ -305,13 +396,9 @@ public sealed class ColorPickerWindow : Window
         Canvas.SetLeft(_boardPointer, _saturation * BoardWidth - 7);
         Canvas.SetTop(_boardPointer, (1 - _value) * BoardHeight - 7);
         Canvas.SetLeft(_huePointer, _hue / 360 * BoardWidth - 5);
-        Canvas.SetTop(_huePointer, 1);
-
-        if (_boardOverlay.Children.IndexOf(_huePointer) < 0)
-        {
-            _boardOverlay.Children.Add(_huePointer);
-            Canvas.SetTop(_huePointer, 1);
-        }
+        Canvas.SetTop(_huePointer, (HueBarHeight - _huePointer.Height) / 2);
+        Canvas.SetLeft(_alphaPointer, _alpha / 255d * BoardWidth - 5);
+        Canvas.SetTop(_alphaPointer, (HueBarHeight - _alphaPointer.Height) / 2);
 
         // 换了色相才重画方板底层，拖明度彩度时不用动。
         if (_boardBaseFill is not null && Math.Abs(_hue - _boardHue) > 0.01)
@@ -320,8 +407,28 @@ public sealed class ColorPickerWindow : Window
             _boardBaseFill.GradientStops[1].Color = HsvToColor(_hue, 1, 1);
         }
 
-        var color = HsvToColor(_hue, _saturation, _value);
-        _preview.Background = new SolidColorBrush(color);
+        var rgb = HsvToColor(_hue, _saturation, _value);
+        if (_alphaFill is null)
+        {
+            _alphaFill = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0.5),
+                EndPoint = new Point(1, 0.5),
+                GradientStops =
+                [
+                    new GradientStop(Color.FromArgb(0, rgb.R, rgb.G, rgb.B), 0),
+                    new GradientStop(Color.FromArgb(255, rgb.R, rgb.G, rgb.B), 1)
+                ]
+            };
+            _alphaBar.Fill = _alphaFill;
+        }
+        else
+        {
+            _alphaFill.GradientStops[0].Color = Color.FromArgb(0, rgb.R, rgb.G, rgb.B);
+            _alphaFill.GradientStops[1].Color = Color.FromArgb(255, rgb.R, rgb.G, rgb.B);
+        }
+
+        _preview.Background = new SolidColorBrush(Color.FromArgb(_alpha, rgb.R, rgb.G, rgb.B));
 
         _syncingText = true;
         if (!skipTextBox) _hexBox.Text = ToHex();
@@ -331,7 +438,30 @@ public sealed class ColorPickerWindow : Window
     private string ToHex()
     {
         var color = HsvToColor(_hue, _saturation, _value);
-        return $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+        return _alpha == 255
+            ? $"#{color.R:X2}{color.G:X2}{color.B:X2}"
+            : $"#{_alpha:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
+    }
+
+    /// <summary>透明度条底下的棋盘格，透明时能看出来。</summary>
+    private static Brush BuildCheckerBrush()
+    {
+        const int cell = 7;
+        var group = new DrawingGroup();
+        group.Children.Add(new GeometryDrawing(new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x42)), null,
+            new RectangleGeometry(new Rect(0, 0, cell * 2, cell * 2))));
+        var light = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x5E));
+        group.Children.Add(new GeometryDrawing(light, null, new RectangleGeometry(new Rect(0, 0, cell, cell))));
+        group.Children.Add(new GeometryDrawing(light, null, new RectangleGeometry(new Rect(cell, cell, cell, cell))));
+        var brush = new DrawingBrush(group)
+        {
+            TileMode = TileMode.Tile,
+            Viewport = new Rect(0, 0, cell * 2, cell * 2),
+            ViewportUnits = BrushMappingMode.Absolute,
+            Stretch = Stretch.None
+        };
+        brush.Freeze();
+        return brush;
     }
 
     /// <summary>色相条的彩虹渐变，七个取样点把色环铺满。</summary>
@@ -346,16 +476,17 @@ public sealed class ColorPickerWindow : Window
         return brush;
     }
 
-    private static (double Hue, double Saturation, double Value) ParseHex(string? text)
+    private static (double Hue, double Saturation, double Value, byte Alpha) ParseHex(string? text)
     {
         try
         {
             var color = (Color)ColorConverter.ConvertFromString(string.IsNullOrWhiteSpace(text) ? "#FFFFFF" : text.Trim());
-            return RgbToHsv(color.R, color.G, color.B);
+            var (hue, saturation, value) = RgbToHsv(color.R, color.G, color.B);
+            return (hue, saturation, value, color.A);
         }
         catch (FormatException)
         {
-            return (0, 0, 1);
+            return (0, 0, 1, 255);
         }
     }
 

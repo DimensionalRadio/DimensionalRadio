@@ -78,6 +78,25 @@
                           IsChecked="{Binding GpuTopologyCheckEnabled}" />
             </Grid>
 
+            <!-- 插件目录：开发者模式下改 DLL 会自动重载，也可以手点一次 -->
+            <Grid Margin="0,18,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="插件目录" FontSize="{StaticResource Fs14}" />
+                    <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0"
+                               Text="开发者模式下改目录里的 DLL 会自动重载；重载会重建全部扩展实例。" TextWrapping="Wrap" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                    <Button Content="打开扩展目录" Style="{StaticResource GhostButton}" Padding="10,5"
+                            Command="{Binding OpenPluginDirectoryCommand}" />
+                    <Button Content="重载扩展" Style="{StaticResource GhostButton}" Padding="10,5" Margin="8,0,0,0"
+                            Command="{Binding ReloadPluginsCommand}" />
+                </StackPanel>
+            </Grid>
+
             <!-- 各插件贡献的开发者选项：插件声明 Category=Developer 的设置项在这渲染，
                  插件卸载或重载后跟着变，插件不在项就不在。 -->
             <ItemsControl ItemsSource="{Binding DeveloperEntries}">

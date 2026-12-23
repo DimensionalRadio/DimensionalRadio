@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="DimensionalRadio.App.Tests" />
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
@@ -13,7 +17,7 @@
     <AssemblyTitle>次元电台 Dimensional Radio</AssemblyTitle>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.3.1</Version>
+    <Version>1.3.2</Version>
     <!-- CI 发版只通过 AppVersion 覆盖主程序版本，避免全局 -p:Version 污染插件契约程序集版本 -->
     <Version Condition="'$(AppVersion)' != ''">$(AppVersion)</Version>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>

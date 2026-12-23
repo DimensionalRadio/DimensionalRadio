@@ -63,6 +63,7 @@ public sealed class ShowRuntime
         settings.ShowEffectOpacity = Math.Clamp(options.EffectOpacity, 0.0, 1.0);
         settings.ShowSpectrumStyle = options.SpectrumStyle;
         settings.ShowBlockDesktop = options.BlockDesktop;
+        settings.ShowVinylColor = ShowVinylColors.Normalize(options.VinylColor);
 
         var index = settings.ShowPresets.FindIndex(item => item.Id == options.PresetId);
         if (index >= 0)

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 加载器闸门的用例要拿一个真实插件 DLL 验契约引用，插件工程的输出会一起复制过来 -->
+    <ProjectReference Include="..\..\src\DimensionalRadio.Core\DimensionalRadio.Core.csproj" />
+    <ProjectReference Include="..\..\src\DimensionalRadio.Plugins.Bilibili\DimensionalRadio.Plugins.Bilibili.csproj" />
+  </ItemGroup>
+
+</Project>

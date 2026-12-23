@@ -55,6 +55,7 @@ public partial class ShowStageView : UserControl
     private double _workAreaInset = -1;
     private string? _lastStarAccent = "\u0000";
     private string? _lastVinylAccent = "\u0000";
+    private string? _lastVinylColor = "\u0000";
     private string? _lastPopAccent = "\u0000";
     private StageLayout _lastLayout = (StageLayout)(-1);
     private static readonly IEasingFunction LyricEase = CreateLyricEase();
@@ -121,6 +122,7 @@ public partial class ShowStageView : UserControl
             SyncHoloSpectrumTimer();
             SyncCrimeTimer();
             SyncStagePulse();
+            CacheShadowedElements(this);
         };
         Unloaded += (_, _) =>
         {
@@ -166,6 +168,36 @@ public partial class ShowStageView : UserControl
             _source = null;
         }
         CustomScene.Source = null;
+        PanelSource = null;
+    }
+
+    /// <summary>桌面舞台的 DataContext 是快照，这里放快照背后的 ShowViewModel，用来听插件装卸。</summary>
+    public object? PanelSource
+    {
+        get => _panelSource;
+        set
+        {
+            if (_panelSource is INotifyPropertyChanged old) old.PropertyChanged -= OnPanelSourcePropertyChanged;
+            _panelSource = value;
+            if (_panelSource is INotifyPropertyChanged added) added.PropertyChanged += OnPanelSourcePropertyChanged;
+            CustomScene.PanelSource = value;
+        }
+    }
+
+    private object? _panelSource;
+
+    private void OnPanelSourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ShowViewModel.ShowPanelsRevision)) RefreshPluginPanels();
+    }
+
+    private void RefreshPluginPanels()
+    {
+        var wantsPanels = IsVinyl || CurrentLayout == StageLayout.Crime;
+        if (!wantsPanels || !IsLoaded) return;
+
+        DisposePluginPanels();
+        InitializePluginPanels();
     }
 
     private void Bind()
@@ -179,6 +211,7 @@ public partial class ShowStageView : UserControl
 
         // 自定义版式渲染器也要接同一份数据源，否则桌面舞台拿不到封面、歌名和歌词，只画出空壳。
         CustomScene.Source = _source;
+        CustomScene.PanelSource = _panelSource;
 
         ScheduleMarquees();
         UpdateBackdrop();
@@ -225,6 +258,9 @@ public partial class ShowStageView : UserControl
             UpdatePopTint();
         }
 
+        if (e.PropertyName == "VinylColor")
+            UpdateVinylTint();
+
         if (e.PropertyName == "SpectrumStyle")
             ApplySpectrumStyle();
 
@@ -238,6 +274,10 @@ public partial class ShowStageView : UserControl
 
         if (e.PropertyName == "Scene" && CurrentLayout == StageLayout.Custom)
             UpdatePresetLayout();
+
+        // 插件装卸后重挂唱片、警戒线的面板；装回来了提示就消失，卸掉了提示就出来。
+        if (e.PropertyName == nameof(ShowViewModel.ShowPanelsRevision))
+            RefreshPluginPanels();
 
         if (e.PropertyName == "Title")
             AnimateTrackChange();
@@ -290,7 +330,9 @@ public partial class ShowStageView : UserControl
 
     private void UpdateCustomScene()
     {
-        CustomScene.Scene = CurrentScene;
+        var scene = CurrentScene?.Clone();
+        scene?.SplitCombinedHeaders();
+        CustomScene.Scene = scene;
         CustomScene.UseSampleText = false;
     }
 
@@ -716,6 +758,13 @@ public partial class ShowStageView : UserControl
         _ => null
     };
 
+    private string CurrentVinylColor => _source switch
+    {
+        ShowViewModel viewModel => viewModel.VinylColor,
+        StageSnapshot snapshot => snapshot.VinylColor,
+        _ => ShowVinylColors.Default
+    };
+
     /// <summary>星轨封面光晕跟随封面主色，无主色时退回默认冰蓝。</summary>
     private void UpdateStarTint()
     {
@@ -733,24 +782,58 @@ public partial class ShowStageView : UserControl
         CoverGlow.Fill = glow;
     }
 
-    /// <summary>白胶本体跟着封面主色走：中心几乎留白，越到盘沿颜色越明显。</summary>
+    /// <summary>
+    /// 默认白胶仍跟封面主色走，旧演出看起来不变。
+    /// 用户改过盘面颜色后，按所选颜色画盘，沟槽跟着深浅盘换对比色。
+    /// </summary>
     private void UpdateVinylTint()
     {
-        var hex = CurrentCoverAccentHex;
-        if (string.Equals(hex, _lastVinylAccent, StringComparison.OrdinalIgnoreCase)) return;
+        var vinylHex = ShowVinylColors.Normalize(CurrentVinylColor);
+        var accentHex = CurrentCoverAccentHex;
+        if (string.Equals(vinylHex, _lastVinylColor, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(accentHex, _lastVinylAccent, StringComparison.OrdinalIgnoreCase))
+            return;
 
-        _lastVinylAccent = hex;
-        var accent = ParseHex(hex);
+        _lastVinylColor = vinylHex;
+        _lastVinylAccent = accentHex;
+
         var brush = new RadialGradientBrush { Center = new Point(0.32, 0.26), RadiusX = 0.86, RadiusY = 0.86 };
+        Color discColor;
+        if (ShowVinylColors.IsDefault(vinylHex))
+        {
+            var accent = ParseHex(accentHex);
+            AddVinylStop(brush, 0, 0xFC, 0xFA, 0xFE, accent, 0.14);
+            AddVinylStop(brush, 0.46, 0xF1, 0xED, 0xF6, accent, 0.26);
+            AddVinylStop(brush, 0.82, 0xDC, 0xD7, 0xE4, accent, 0.38);
+            AddVinylStop(brush, 0.97, 0xC3, 0xBC, 0xD0, accent, 0.50);
+            AddVinylStop(brush, 1, 0xAD, 0xA5, 0xBE, accent, 0.58);
+            discColor = Color.FromRgb(0xF1, 0xED, 0xF6);
+        }
+        else
+        {
+            discColor = ParseHex(vinylHex) ?? Color.FromRgb(0xF1, 0xED, 0xF6);
+            brush.GradientStops.Add(new GradientStop(MixVinyl(discColor, Colors.White, 0.28), 0));
+            brush.GradientStops.Add(new GradientStop(discColor, 0.46));
+            brush.GradientStops.Add(new GradientStop(MixVinyl(discColor, Colors.Black, 0.18), 0.82));
+            brush.GradientStops.Add(new GradientStop(MixVinyl(discColor, Colors.Black, 0.32), 0.97));
+            brush.GradientStops.Add(new GradientStop(MixVinyl(discColor, Colors.Black, 0.46), 1));
+        }
 
-        AddVinylStop(brush, 0, 0xFC, 0xFA, 0xFE, accent, 0.14);
-        AddVinylStop(brush, 0.46, 0xF1, 0xED, 0xF6, accent, 0.26);
-        AddVinylStop(brush, 0.82, 0xDC, 0xD7, 0xE4, accent, 0.38);
-        AddVinylStop(brush, 0.97, 0xC3, 0xBC, 0xD0, accent, 0.50);
-        AddVinylStop(brush, 1, 0xAD, 0xA5, 0xBE, accent, 0.58);
-
+        brush.Freeze();
         VinylDiscFace.Fill = brush;
+        UpdateVinylGrooves(discColor);
     }
+
+    private static Color MixVinyl(Color from, Color to, double amount)
+    {
+        amount = Math.Clamp(amount, 0, 1);
+        return Color.FromRgb(
+            (byte)Math.Round(from.R + (to.R - from.R) * amount),
+            (byte)Math.Round(from.G + (to.G - from.G) * amount),
+            (byte)Math.Round(from.B + (to.B - from.B) * amount));
+    }
+
+    private static double VinylLuminance(Color color) => 0.299 * color.R + 0.587 * color.G + 0.114 * color.B;
 
     /// <summary>环、光晕、频谱、HUD 弧全跟封面主色走，切歌时整套换色。没有主色就退回原来那套紫。</summary>
     private void UpdateHoloTint()
@@ -888,6 +971,7 @@ public partial class ShowStageView : UserControl
                 _vinylSpectrum = createPanel("spectrum");
                 if (_vinylSpectrum?.Content is UIElement spectrumContent)
                     VinylSpectrumHost.Child = spectrumContent;
+                VinylSpectrumMissing.Visibility = _vinylSpectrum is null ? Visibility.Visible : Visibility.Collapsed;
                 ApplySpectrumStyle();
             }
         }
@@ -910,6 +994,7 @@ public partial class ShowStageView : UserControl
                 if (_crimeSpectrum?.Content is UIElement crimeSpectrumContent)
                     CrimeSpectrumHost.Child = crimeSpectrumContent;
                 CrimeSpectrumHost.Visibility = _crimeSpectrum is null ? Visibility.Collapsed : Visibility.Visible;
+                CrimeSpectrumMissing.Visibility = _crimeSpectrum is null ? Visibility.Visible : Visibility.Collapsed;
                 ApplySpectrumStyle();
             }
         }
@@ -933,6 +1018,8 @@ public partial class ShowStageView : UserControl
         VinylLyricsHost.Child = null;
         VinylSpectrumHost.Child = null;
         CrimeSpectrumHost.Child = null;
+        VinylSpectrumMissing.Visibility = Visibility.Collapsed;
+        CrimeSpectrumMissing.Visibility = Visibility.Collapsed;
         _vinylLyrics?.Dispose();
         _vinylSpectrum?.Dispose();
         _crimeSpectrum?.Dispose();
@@ -1120,10 +1207,6 @@ public partial class ShowStageView : UserControl
     {
         if (VinylGrooves.Children.Count > 0) return;
 
-        var groove = new SolidColorBrush(Color.FromArgb(0x0B, 0x00, 0x00, 0x00));
-        var sheen = new SolidColorBrush(Color.FromArgb(0x0F, 0xFF, 0xFF, 0xFF));
-        var track = new SolidColorBrush(Color.FromArgb(0x17, 0x00, 0x00, 0x00));
-
         var index = 0;
         for (var diameter = 190.0; diameter <= 332; diameter += 3, index++)
         {
@@ -1131,7 +1214,6 @@ public partial class ShowStageView : UserControl
             {
                 Width = diameter,
                 Height = diameter,
-                Stroke = index % 12 == 0 ? track : index % 2 == 0 ? groove : sheen,
                 StrokeThickness = index % 12 == 0 ? 1.3 : 0.8,
                 IsHitTestVisible = false
             };
@@ -1139,6 +1221,40 @@ public partial class ShowStageView : UserControl
             Canvas.SetTop(ring, (340 - diameter) / 2);
             VinylGrooves.Children.Add(ring);
         }
+
+        UpdateVinylGrooves(Color.FromRgb(0xF1, 0xED, 0xF6));
+    }
+
+    /// <summary>浅盘用深沟槽，深盘用浅沟槽，黑胶不会糊成一块。</summary>
+    private void UpdateVinylGrooves(Color discColor)
+    {
+        if (VinylGrooves.Children.Count == 0) return;
+
+        var darkDisc = VinylLuminance(discColor) < 140;
+        var groove = FreezeBrush(darkDisc
+            ? Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)
+            : Color.FromArgb(0x0B, 0x00, 0x00, 0x00));
+        var sheen = FreezeBrush(darkDisc
+            ? Color.FromArgb(0x10, 0x00, 0x00, 0x00)
+            : Color.FromArgb(0x0F, 0xFF, 0xFF, 0xFF));
+        var track = FreezeBrush(darkDisc
+            ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)
+            : Color.FromArgb(0x17, 0x00, 0x00, 0x00));
+
+        var index = 0;
+        foreach (var child in VinylGrooves.Children)
+        {
+            if (child is not Ellipse ring) continue;
+            ring.Stroke = index % 12 == 0 ? track : index % 2 == 0 ? groove : sheen;
+            index++;
+        }
+    }
+
+    private static SolidColorBrush FreezeBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
 
     /// <summary>放射频谱：56 根细条绕一圈，上下左右都对称，底部不会空着。</summary>
@@ -1431,6 +1547,30 @@ public partial class ShowStageView : UserControl
 
         BackdropImage.Effect = null;
         BackdropImage.Source = cover is null ? null : GetBlurredBackdrop(cover);
+    }
+
+    /// <summary>
+    /// DropShadowEffect 走软件渲染，歌词跑马灯每滚一帧都要把整块文字重新模糊一遍。
+    /// 给带阴影的元素套一层位图缓存，文字和阴影只在内容变化时重画，滚动和位移只挪缓存。
+    /// </summary>
+    private static void CacheShadowedElements(DependencyObject root)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is UIElement { Effect: DropShadowEffect, CacheMode: null } element)
+            {
+                element.CacheMode = new BitmapCache
+                {
+                    // 舞台按 1600×900 排版再整体缩放，缓存按 2 倍精度存，放大到 4K 也不糊。
+                    RenderAtScale = 2,
+                    EnableClearType = false
+                };
+            }
+
+            CacheShadowedElements(child);
+        }
     }
 
     private static readonly object BackdropSync = new();

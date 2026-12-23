@@ -1,7 +1,7 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using DimensionalRadio.Plugins.Bilibili;
 
-namespace DimensionalRadio.Core.Tests;
+namespace DimensionalRadio.Plugins.Tests;
 
 /// <summary>
 /// 签名算错的表现是接口直接返回 -403 或 -412，很难和风控区分，所以拿上游的测试向量钉死。

@@ -144,8 +144,21 @@
                     <!-- 进度条与时间 -->
                     <StackPanel Width="316" HorizontalAlignment="Center" Margin="0,16,0,0"
                                 Visibility="{Binding Progress.IsVisible, Converter={StaticResource BoolToVisibility}}">
-                        <ProgressBar Style="{StaticResource ThinProgress}" Height="4"
-                                     Value="{Binding Progress.Fraction}" />
+                        <!-- 上下各多留 7px 当点击热区，负外边距抵掉，布局高度跟原来 4px 进度条一致 -->
+                        <Grid x:Name="ProgressHit" Height="18" Margin="0,-7,0,-7" Background="Transparent" Cursor="Hand"
+                              MouseLeftButtonDown="OnProgressSeekDown"
+                              MouseMove="OnProgressSeekMove"
+                              MouseLeftButtonUp="OnProgressSeekUp"
+                              LostMouseCapture="OnProgressSeekLost"
+                              SizeChanged="OnProgressSeekSizeChanged">
+                            <Grid VerticalAlignment="Center" Height="4">
+                                <Border CornerRadius="{StaticResource R2}" Background="{DynamicResource TrackBrush}" />
+                                <Border x:Name="ProgressFill" HorizontalAlignment="Left" CornerRadius="{StaticResource R2}"
+                                        Background="{DynamicResource AccentBrush}" />
+                                <Ellipse x:Name="ProgressThumb" Width="10" Height="10" HorizontalAlignment="Left"
+                                         VerticalAlignment="Center" Fill="{DynamicResource AccentBrush}" IsHitTestVisible="False" />
+                            </Grid>
+                        </Grid>
                         <Grid Margin="0,7,0,0">
                             <TextBlock Text="{Binding Progress.PositionText}" FontSize="{StaticResource Fs11_5}"
                                        Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Left" />

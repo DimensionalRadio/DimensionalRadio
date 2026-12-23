@@ -8,6 +8,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core;
+using DimensionalRadio.Core.Show;
 using DimensionalRadio.Core.Wallpaper;
 
 namespace DimensionalRadio.App.Views;
@@ -905,15 +906,19 @@ internal sealed class ShowStageHost : IDisposable
             CoverColumnWidth = _viewModel.CoverColumnWidth,
             Cover = cover,
             CoverAccentHex = _viewModel.CoverAccentHex,
+            VinylColor = _viewModel.VinylColor,
             Title = _viewModel.Title,
             EffectTitle = _viewModel.EffectTitle,
             Artist = _viewModel.Artist,
+            Album = _viewModel.Album,
+            SourceName = _viewModel.SourceName,
             LyricText = _viewModel.LyricText,
             LyricTranslation = _viewModel.LyricTranslation,
             LyricRomanization = _viewModel.LyricRomanization,
             ProgressFraction = _viewModel.Progress.Fraction,
             ProgressPosition = _viewModel.Progress.PositionText,
             ProgressDuration = _viewModel.Progress.DurationText,
+            ProgressRemaining = _viewModel.Progress.RemainingText,
             // 背景交给 D3D 画，WPF 那层收起，特效才露得出来。
             // Artwork 底要封面原图，D3D 拿不到，那种情况还是 WPF 画
             HideBackdrop = _gpuActive && _effects?.UsesGpuBackdrop == true && !_viewModel.IsArtworkBackdrop,

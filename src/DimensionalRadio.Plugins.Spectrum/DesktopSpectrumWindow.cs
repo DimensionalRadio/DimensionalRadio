@@ -5,7 +5,6 @@
 // 位置和尺寸的每次落定都写进日志，方便查"它到底跑去哪了"。
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -17,9 +16,6 @@ using System.Windows.Threading;
 using DimensionalRadio.Plugins.Shared;
 
 namespace DimensionalRadio.Plugins.Spectrum;
-
-/// <summary>窗口位置和尺寸的记忆。Manual 为真表示用户拖过，不再按设置的初始落点摆。</summary>
-internal sealed record SpectrumWindowMemory(double Left, double Top, double Width, double Height, bool Manual);
 
 /// <summary>
 /// 一个桌面频谱面板。配置变化调 <see cref="ApplyConfig"/>：样式或几何变了重建视觉树，
@@ -479,21 +475,23 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
 
     private void RestoreNormalBounds(SpectrumConfig config)
     {
-        var memory = ReadMemory();
-        if (memory is { Manual: true })
+        var fallbackWidth = _canvas.Width + FrameChromeOf(config);
+        var fallbackHeight = _canvas.Height + ButtonZoneHeight + FrameChromeOf(config);
+        var slot = PanelPlacement.Restore(PanelPlacement.Read(MemoryPath), this, fallbackWidth, fallbackHeight);
+        if (slot is not null)
         {
-            Left = memory.Left;
-            Top = memory.Top;
-            if (memory.Width > 0 && memory.Height > 0)
+            Left = slot.Left;
+            Top = slot.Top;
+            if (slot.Width > 0 && slot.Height > 0)
             {
-                Width = memory.Width;
-                Height = memory.Height;
+                Width = slot.Width;
+                Height = slot.Height;
                 _hasManualSize = true;
             }
             else
             {
-                Width = _canvas.Width + FrameChromeOf(config);
-                Height = _canvas.Height + ButtonZoneHeight + FrameChromeOf(config);
+                Width = fallbackWidth;
+                Height = fallbackHeight;
                 _hasManualSize = false;
             }
 
@@ -502,8 +500,8 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
         }
 
         _hasManualSize = false;
-        Width = _canvas.Width + FrameChromeOf(config);
-        Height = _canvas.Height + ButtonZoneHeight + FrameChromeOf(config);
+        Width = fallbackWidth;
+        Height = fallbackHeight;
         Place(config);
     }
 
@@ -658,23 +656,25 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
     {
         RebuildVisuals(_applied);
 
-        var memory = ReadMemory();
-        if (memory is { Manual: true })
+        var fallbackWidth = _canvas.Width + FrameChromeOf(_applied);
+        var fallbackHeight = _canvas.Height + ButtonZoneHeight + FrameChromeOf(_applied);
+        var slot = PanelPlacement.Restore(PanelPlacement.Read(MemoryPath), this, fallbackWidth, fallbackHeight);
+        if (slot is not null)
         {
-            Left = memory.Left;
-            Top = memory.Top;
+            Left = slot.Left;
+            Top = slot.Top;
 
             // 旧版记忆文件只存过位置，尺寸用内容逻辑尺寸补上。
-            if (memory.Width > 0 && memory.Height > 0)
+            if (slot.Width > 0 && slot.Height > 0)
             {
-                Width = memory.Width;
-                Height = memory.Height;
+                Width = slot.Width;
+                Height = slot.Height;
                 _hasManualSize = true;
             }
             else
             {
-                Width = _canvas.Width + FrameChromeOf(_applied);
-                Height = _canvas.Height + ButtonZoneHeight + FrameChromeOf(_applied);
+                Width = fallbackWidth;
+                Height = fallbackHeight;
             }
 
             _placed = true;
@@ -682,19 +682,19 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
             return;
         }
 
-        Width = _canvas.Width + FrameChromeOf(_applied);
-        Height = _canvas.Height + ButtonZoneHeight + FrameChromeOf(_applied);
+        Width = fallbackWidth;
+        Height = fallbackHeight;
         Place(_applied);
     }
 
     /// <summary>按当前设置落位：有记忆用记忆，没有按锚点居中。</summary>
     private void Place(SpectrumConfig config)
     {
-        var memory = ReadMemory();
-        if (memory is { Manual: true })
+        var slot = PanelPlacement.Restore(PanelPlacement.Read(MemoryPath), this, Width, Height);
+        if (slot is not null)
         {
-            Left = memory.Left;
-            Top = memory.Top;
+            Left = slot.Left;
+            Top = slot.Top;
             _placed = true;
             return;
         }
@@ -801,33 +801,8 @@ internal sealed class DesktopSpectrumWindow : Window, IManagedPanelWindow
         RadioLogs.Info($"位置已记住：{DescribeBounds()}");
     }
 
-    private void SaveMemory()
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(MemoryPath)!);
-            var memory = new SpectrumWindowMemory(Left, Top, Width, Height, Manual: true);
-            File.WriteAllText(MemoryPath, JsonSerializer.Serialize(memory));
-        }
-        catch (Exception exception)
-        {
-            RadioLogs.Warn("保存频谱窗口位置失败", exception);
-        }
-    }
-
-    private static SpectrumWindowMemory? ReadMemory()
-    {
-        try
-        {
-            if (!File.Exists(MemoryPath)) return null;
-            return JsonSerializer.Deserialize<SpectrumWindowMemory>(File.ReadAllText(MemoryPath));
-        }
-        catch (Exception exception)
-        {
-            RadioLogs.Warn("读取频谱窗口位置失败", exception);
-            return null;
-        }
-    }
+    private void SaveMemory() =>
+        PanelPlacement.Remember(MemoryPath, this, Left, Top, Width, Height);
 
     private static string AnchorLabel(SpectrumAnchor anchor) =>
         anchor == SpectrumAnchor.TopCenter ? "顶部居中" : "底部居中";

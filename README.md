@@ -90,8 +90,8 @@
 
 - **听歌自动换桌面场景与流畅切换**
   自动监听 QQ 音乐、网易云音乐、Apple Music、Spotify、酷狗等主流播放器（基于 Windows SMTC），识别曲目所属作品，由内置 **libmpv** 流畅渲染视频 / 静图 / GIF 动态壁纸；支持多显示器独立渲染、**7 种壁纸切换动画**（淡入淡出 / 左滑 / 上滑 / 缩放淡出 / 擦除 / 随机 / 无）、自适应画质超分（RTX VSR / Intel VSR / AMD FSR / Anime4K / SDR 转 HDR）、**全链路 ICC 色彩管理**、桌面与锁屏静态图同步，以及**自动节能**（全屏 / 最大化 / 失焦 / 电池供电时暂停画面或停止并释放内存，同时作用于壁纸与桌面演出）。
-- **网页壁纸引擎 1.3**
-  基于 WebView2 + `window.dradio` 1.3 接口，把封面主色、逐字 / 逐行歌词、音频频谱与播控能力（含播放器进度跳转能力感知）带到交互式网页壁纸；支持桌面直控与自定义本地图片 / 视频背景，内置「专辑律动台」示例并兼容 Wallpaper Engine 网页壁纸属性配置。
+- **网页壁纸引擎 1.4**
+  基于 WebView2 + `window.dradio` 1.4 接口，把封面主色、逐字 / 逐行歌词、音频频谱与播控能力（含播放器进度跳转能力感知）带到交互式网页壁纸；支持桌面鼠标交互、目录随机媒体、自定义本地图片 / 视频背景，内置「专辑律动台」示例并兼容 Wallpaper Engine 网页壁纸属性配置。
 - **桌面演出与可视化编辑器**
   内置**星轨、黑胶唱片、全息、警戒线、波普**五大演出预设，结合 D3D11 + DirectComposition 实时粒子 / 烟花 / 飘雪 / 星尘 / 词爆特效层；配备悬浮式可视化演出编辑器，可拖拽调参、自定义图层并导出 / 导入 `.drshow` 演出包。
 - **外设 RGB 灯光联动**
@@ -123,7 +123,7 @@
 
 - **开发自己的插件**：查看 [插件开发 SDK 指南](https://github.com/Gorden-86/DimensionalRadio-Plugins/blob/main/sdk/README.md) 与 [API 接口参考](https://github.com/Gorden-86/DimensionalRadio-Plugins/blob/main/sdk/API.md)
 - **制作自己的样式包**：独立维护在 **[DimensionalRadio-Themes](https://github.com/Gorden-86/DimensionalRadio-Themes)**，无需写代码，配好 `theme.json` 打成 `.zip` 即可在「设置 → 外观」浏览或导入
-- **网页壁纸开发**：查看 [网页壁纸 SDK 文档](https://github.com/Gorden-86/Dimensional-Radio-wallpaper/blob/main/web-sdk/README.md)，使用 `window.dradio` 1.3 接口接入封面取色、逐字歌词、频谱与播控
+- **网页壁纸开发**：查看 [网页壁纸 SDK 文档](https://github.com/Gorden-86/Dimensional-Radio-wallpaper/blob/main/web-sdk/README.md)，使用 `window.dradio` 1.4 接口接入封面取色、逐字歌词、频谱、播控与目录随机媒体
 - **在线壁纸仓库与投稿**：独立维护在 **[Dimensional-Radio-wallpaper](https://github.com/Gorden-86/Dimensional-Radio-wallpaper)**，可在客户端「壁纸中心 → 投稿壁纸」或仓库 [Issue 表单](https://github.com/Gorden-86/Dimensional-Radio-wallpaper/issues/new?template=submit-wallpaper.yml) 分享壁纸
 
 ---

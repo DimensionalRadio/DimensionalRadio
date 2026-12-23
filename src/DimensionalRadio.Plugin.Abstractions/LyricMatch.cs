@@ -6,6 +6,7 @@ namespace DimensionalRadio.Plugins;
 /// <summary>
 /// 歌词候选的匹配分：曲名四成、歌手四成、专辑和时长各一成。
 /// 网络搜索和本地文件扫描共用这一把尺子，同一个「像不像」不该在两处得出不同答案。
+/// 双方时长都在且差出 5 秒以上时，同名也直接判 0 —— 大概率是另一版、试听或剪辑。
 /// </summary>
 public static partial class LyricMatch
 {
@@ -16,6 +17,9 @@ public static partial class LyricMatch
     private const double ArtistWeight = 0.40;
     private const double AlbumWeight = 0.10;
     private const double DurationWeight = 0.10;
+
+    /// <summary>候选和请求的时长差到这个值就直接判 0 分，不认同名不同长度。</summary>
+    private const double DurationZeroSeconds = 5;
 
     /// <summary>曲名相似度低于这个值，其余维度再对也不认 —— 那是同一张专辑里的另一首。</summary>
     private const double TitleGate = 0.75;
@@ -96,6 +100,13 @@ public static partial class LyricMatch
         // 因为它们共享 brav 这截开头。拉丁多词标题再补一道词级校验，至少得有一个完整的词一样。
         if (!SharesWord(Normalize(request.Title), Normalize(title))) return 0;
 
+        // 同名不同时长：歌名一样但长度差出 5 秒，基本是另一版、试听或剪辑，直接判 0。
+        if (request.DurationSeconds is > 0 && durationSeconds is > 0 &&
+            Math.Abs(request.DurationSeconds.Value - durationSeconds.Value) >= DurationZeroSeconds)
+        {
+            return 0;
+        }
+
         var artistList = artists as IReadOnlyList<string> ?? artists?.ToList();
 
         var weighted = TitleWeight * titleScore;
@@ -131,28 +142,21 @@ public static partial class LyricMatch
             total += DurationWeight;
         }
 
-        var penalty = Penalty(request, title, durationSeconds);
+        var penalty = Penalty(request.Title, title);
         return Math.Max(0, (int)Math.Round((weighted / total - penalty) * 100));
     }
 
     /// <summary>
     /// 1. 版本词互斥：请求不是 TV/Short 版而候选是（或反过来），扣 35 分；伴奏同理扣 40 分。
-    /// 2. 大时长偏差：排除 60 秒左右的试听片段后，相差超 60 秒大概率不是同一版本，扣 30 分。
     /// </summary>
-    private static double Penalty(LyricRequest request, string? title, double? durationSeconds)
+    private static double Penalty(string? requested, string? candidate)
     {
         var penalty = 0.0;
-        var requested = request.Title ?? string.Empty;
-        var candidate = title ?? string.Empty;
+        requested ??= string.Empty;
+        candidate ??= string.Empty;
 
         if (ShortVersionTag().IsMatch(requested) != ShortVersionTag().IsMatch(candidate)) penalty += 0.35;
         if (InstrumentalTag().IsMatch(requested) != InstrumentalTag().IsMatch(candidate)) penalty += 0.40;
-
-        if (request.DurationSeconds is > 70 && durationSeconds is > 0 &&
-            Math.Abs(request.DurationSeconds.Value - durationSeconds.Value) > 60)
-        {
-            penalty += 0.30;
-        }
 
         return penalty;
     }
@@ -261,7 +265,7 @@ public static partial class LyricMatch
     private static IEnumerable<string> SplitArtists(IEnumerable<string>? values) =>
         values is null ? [] : values.SelectMany(SplitArtists);
 
-    /// <summary>差 1 秒以内算完全一致，差到 10 秒就完全不算。</summary>
+    /// <summary>差 1 秒以内算完全一致，差到 5 秒就完全不算；差到 5 秒在 Combine 里已经直接判 0。</summary>
     private static double DurationSimilarity(double? requested, double? offered)
     {
         if (requested is not > 0 || offered is not > 0) return 0;
@@ -269,9 +273,9 @@ public static partial class LyricMatch
         var difference = Math.Abs(requested.Value - offered.Value);
 
         if (difference <= 1) return 1;
-        if (difference >= 10) return 0;
+        if (difference >= DurationZeroSeconds) return 0;
 
-        return 1 - (difference - 1) / 9;
+        return 1 - (difference - 1) / (DurationZeroSeconds - 1);
     }
 
     private static double JaroWinkler(string a, string b)

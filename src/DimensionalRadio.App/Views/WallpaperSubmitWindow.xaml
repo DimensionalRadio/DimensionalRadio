@@ -75,7 +75,7 @@
 
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="标签（逗号分隔）" FontSize="{StaticResource Fs12}" Margin="0,0,0,6" />
-                            <TextBox x:Name="TagsInput" Style="{StaticResource InputBox}" ToolTip="如 4K, 经典" />
+                            <TextBox x:Name="TagsInput" Style="{StaticResource InputBox}" ToolTip="如 推荐, 4K" />
                         </StackPanel>
                     </Grid>
 

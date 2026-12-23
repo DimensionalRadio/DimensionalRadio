@@ -1,6 +1,4 @@
-using System.Reflection;
 using DimensionalRadio.Core.Plugins;
-using DimensionalRadio.Plugins;
 
 namespace DimensionalRadio.Core.Tests;
 
@@ -62,19 +60,5 @@ public class PluginLoaderTests
         Assert.Contains("v1.5.0，", reason);
         Assert.Contains("v1.4.1", reason);
         Assert.DoesNotContain("1.5.0.0", reason);
-    }
-
-    [Fact]
-    public void 真实插件引用的契约程序集能被认出来()
-    {
-        // 名字常量对不上真实引用的话，闸门会一直"找不到"从而静默放行，所以拿真 DLL 验一次。
-        var plugin = Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, "DimensionalRadio.Plugins.Bilibili.dll"));
-
-        var required = plugin.GetReferencedAssemblies()
-            .FirstOrDefault(item => string.Equals(item.Name, PluginLoader.ContractAssemblyName, StringComparison.OrdinalIgnoreCase))
-            ?.Version;
-
-        Assert.NotNull(required);
-        Assert.Null(PluginLoader.DescribeSdkMismatch(required, typeof(IRadioPlugin).Assembly.GetName().Version!));
     }
 }

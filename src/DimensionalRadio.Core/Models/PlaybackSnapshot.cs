@@ -1,3 +1,5 @@
+using DimensionalRadio.Core.Media.Playback;
+
 namespace DimensionalRadio.Core.Models;
 
 /// <summary>
@@ -20,6 +22,9 @@ public sealed record PlaybackSnapshot
 
     /// <summary>给界面看的播放器名字，取不出时退回进程名。</summary>
     public string SourceName { get; init; } = string.Empty;
+
+    /// <summary>这个播放器的统一能力画像：时间轴由谁提供、能不能读精确时长、怎么唤起。</summary>
+    public PlaybackSourceProfile Profile { get; init; } = PlaybackSourceProfile.Generic;
 
     /// <summary>封面原始字节，通常是 PNG/JPEG。</summary>
     public byte[]? Artwork { get; init; }

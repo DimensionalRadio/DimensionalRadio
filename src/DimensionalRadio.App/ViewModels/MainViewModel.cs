@@ -96,9 +96,9 @@ public partial class MainViewModel : ObservableObject
         ShowEditor = new ShowEditorViewModel(Show);
         Show.EditorRequested += (_, _) => OpenShowEditor();
         Dashboard = new DashboardViewModel(runtime, Show, pluginHost);
-        NowPlaying = new NowPlayingViewModel(runtime, Progress, pluginHost, _lyricsBoard);
-        Library = new LibraryViewModel(runtime, pluginHost, Downloads);
         WallpaperCenter = new WallpaperCenterViewModel(runtime, Downloads, pluginHost);
+        NowPlaying = new NowPlayingViewModel(runtime, Progress, pluginHost, _lyricsBoard, WallpaperCenter);
+        Library = new LibraryViewModel(runtime, pluginHost, Downloads, WallpaperCenter);
         PluginCenter = new PluginCenterViewModel(runtime, pluginHost, Downloads);
         Settings = new SettingsViewModel(runtime, pluginHost, Downloads);
         PluginCenter.AttachSettings(Settings);
@@ -499,7 +499,7 @@ public partial class MainViewModel : ObservableObject
         onPlayPause: () => _ = _runtime.TryPlayPauseAsync(),
         onNext: () => _ = _runtime.TryNextAsync(),
         readLyric: () => Show.ToastLyric,
-        onOpenPlayer: () => PlayerLauncher.TryActivate(_runtime.State.Playback.SourceId),
+        onOpenPlayer: OpenPlayer,
         onSeek: seconds => _ = _runtime.TrySeekAsync(seconds),
         progress: Progress,
         populateLyricSources: _lyricsBoard.PopulateSourceMenu);
@@ -772,6 +772,26 @@ public partial class MainViewModel : ObservableObject
     /// <summary>播放器图标在后台取好了，补到正在显示的通知上，不用等下次切歌。</summary>
     private void OnPlayerLogoReady() =>
         Application.Current.Dispatcher.InvokeAsync(() => UpdateToastMedia(_runtime.State));
+
+    private bool _openingPlayer;
+
+    /// <summary>点播放器入口：唤不起来就给句提示，别让人以为点了没反应。</summary>
+    private async void OpenPlayer()
+    {
+        if (_openingPlayer) return;
+        _openingPlayer = true;
+        try
+        {
+            if (await PlayerLauncher.TryActivateAsync(_runtime.State.Playback.SourceId)) return;
+            if (_notificationsSuspended || IsBlockedByFullscreen(_runtime.Settings)) return;
+            _noticeToast ??= new NoticeToastWindow();
+            _noticeToast.ShowToast("唤起播放器失败，可能它正以管理员身份运行", _runtime.WallpaperAccentHex);
+        }
+        finally
+        {
+            _openingPlayer = false;
+        }
+    }
 
     private void OnWebMediaTakenOver(object? sender, EventArgs e) =>
         Application.Current.Dispatcher.InvokeAsync(() =>
@@ -1064,7 +1084,7 @@ public partial class MainViewModel : ObservableObject
         _taskbarController ??= new TaskbarControllerWindow(
             _lyricsBoard,
             onOpenNowPlaying: OpenNowPlayingPage,
-            onOpenPlayer: () => PlayerLauncher.TryActivate(_runtime.State.Playback.SourceId),
+            onOpenPlayer: OpenPlayer,
             onPrevious: () => _ = _runtime.TryPreviousAsync(),
             onPlayPause: () => _ = _runtime.TryPlayPauseAsync(),
             onNext: () => _ = _runtime.TryNextAsync(),

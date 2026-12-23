@@ -51,7 +51,7 @@ internal sealed class QqMusicDurationReader : IDisposable
     public bool TryRead(string sourceId, double smtcDurationSeconds, out double durationSeconds)
     {
         durationSeconds = 0;
-        if (!sourceId.Contains("QQMusic", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!PlaybackSourceCatalog.Resolve(sourceId).PreciseDuration) return false;
 
         lock (_gate)
         {

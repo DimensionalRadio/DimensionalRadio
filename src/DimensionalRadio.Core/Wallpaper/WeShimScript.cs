@@ -16,7 +16,7 @@ internal static class WeShimScript
             fps = 30,
             language = "zh-cn"
         });
-        var propertiesJson = (effectiveProperties ?? project.DefaultProperties).ToJsonString();
+        var propertiesJson = WebPropertyVisibility.ForPage(effectiveProperties ?? project.DefaultProperties).ToJsonString();
         var paused = initiallyPaused ? "true" : "false";
         var lighting = lightingEnabled ? "true" : "false";
 
@@ -32,10 +32,204 @@ internal static class WeShimScript
                 const clone = (value) => {
                     try { return JSON.parse(JSON.stringify(value)); } catch (_) { return value; }
                 };
-                const call = (fn, arg) => {
+                const call = (fn, ...args) => {
                     if (typeof fn !== 'function') return;
-                    try { fn(arg); } catch (error) { setTimeout(() => { throw error; }, 0); }
+                    try { fn(...args); } catch (error) { setTimeout(() => { throw error; }, 0); }
                 };
+
+                // WE 页面把 file 属性当本地路径用，常自己拼成 file:/// + 值；我们给的是虚拟域名资产 URL。
+                // 交付属性时补 file:/// 让路径校验通过，真正落到样式或资源地址时再剥回 https 虚拟域名。
+                // 只允许资产库里那种「16 位指纹 + 图片/视频后缀」的 URL 过桥，不是媒体文件就不映射。
+                const assetOrigin = 'https://dradio-assets.local/';
+                const mediaAssetPattern = /^[0-9a-f]{16,64}\.(?:png|jpe?g|webp|gif|bmp|avif|mp4|webm|mkv|mov|mp3|ogg|wav|m4a|flac)$/i;
+                const looksLikeAssetRef = (value) =>
+                    typeof value === 'string' && value.length > 0 &&
+                    (value.indexOf('file:') >= 0 || value.indexOf('dradio-assets.local') >= 0 || value.indexOf('dradio-assets') >= 0);
+                const isMediaAssetUrl = (candidate) => {
+                    if (typeof candidate !== 'string' || candidate.length === 0) return false;
+                    const lower = candidate.toLowerCase();
+                    if (candidate.indexOf('..') >= 0 || candidate.indexOf('\\') >= 0 ||
+                        lower.indexOf('%2e') >= 0 || lower.indexOf('%2f') >= 0 ||
+                        lower.indexOf('%5c') >= 0 || lower.indexOf('%00') >= 0) return false;
+                    let parsed;
+                    try { parsed = new URL(candidate); } catch (_) { return false; }
+                    if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'dradio-assets.local') return false;
+                    if (parsed.username || parsed.password || parsed.port) return false;
+                    const path = parsed.pathname;
+                    if (!path || path[0] !== '/') return false;
+                    const name = path.slice(1);
+                    if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('..') >= 0) return false;
+                    return mediaAssetPattern.test(name);
+                };
+                const normalizeAssetRef = (value) => {
+                    if (!looksLikeAssetRef(value)) return value;
+                    let text = value;
+                    // 夹了多重 file:/// 前缀或混合写法的，循环归一化到稳定为止。
+                    for (let pass = 0; pass < 3; pass++) {
+                        const before = text;
+                        // 页面自己补 file:/// 后变成双重前缀，或者是 JSON 里直接拼出的 file://dradio-assets.local/...
+                        text = text.replace(/(?:file:\/\/\/\s*)+(https:\/\/dradio-assets\.local\/[^\s"'()<>,;]+)/gi,
+                            (match, url) => isMediaAssetUrl(url) ? url : match);
+                        text = text.replace(/file:\/{2,3}(dradio-assets\.local[\/\\][^\s"'()<>,;]*)/gi,
+                            (match, rest) => {
+                                const url = 'https://' + rest.replace(/\\/g, '/');
+                                return isMediaAssetUrl(url) ? url : match;
+                            });
+                        // 百分号编码形式同样先解码校验，非媒体文件不还原成虚拟域名。
+                        text = text.replace(/(?:file:\/\/\/\s*)+(https%3A%2F%2Fdradio-assets\.local(?:%2F|%5C|\/)[^"')\s,;]*)/gi,
+                            (match, encoded) => {
+                                let url;
+                                try { url = decodeURIComponent(encoded); } catch (_) { return match; }
+                                return isMediaAssetUrl(url) ? url : match;
+                            });
+                        text = text.replace(/https%3A%2F%2Fdradio-assets\.local(?:%2F|%5C)[^"')\s,;]*/gi,
+                            (match) => {
+                                let url;
+                                try { url = decodeURIComponent(match); } catch (_) { return match; }
+                                return isMediaAssetUrl(url) ? url : match;
+                            });
+                        if (text === before) break;
+                    }
+                    return text;
+                };
+                const toPublicProperties = (source) => {
+                    if (!source || typeof source !== 'object') return source;
+                    let result = null;
+                    for (const key of Object.keys(source)) {
+                        const definition = source[key];
+                        if (!definition || typeof definition !== 'object') continue;
+                        const type = String(definition.type || '').toLowerCase();
+                        if (type === 'directory') {
+                            if (definition.value === '') continue;
+                            if (!result) result = clone(source);
+                            result[key].value = '';
+                            continue;
+                        }
+                        if (type !== 'file') continue;
+                        const value = definition.value;
+                        if (typeof value !== 'string' || value.indexOf(assetOrigin) !== 0) continue;
+                        if (!result) result = clone(source);
+                        result[key].value = isMediaAssetUrl(value) ? 'file:///' + value : '';
+                    }
+                    return result || source;
+                };
+
+                try {
+                    if (typeof CSSStyleDeclaration !== 'undefined' && CSSStyleDeclaration.prototype) {
+                        const proto = CSSStyleDeclaration.prototype;
+                        // Chromium 的 CSS 属性访问器是宿主对象自动生成的，原型上没有同名 descriptor，
+                        // 直接改 descriptor 会找不到；改成在原型上自定义访问器，走 setProperty 落地。
+                        const normalizeCssValue = (value) =>
+                            value === null || value === undefined ? '' : normalizeAssetRef(String(value));
+                        const nativeSetProperty = proto.setProperty;
+                        if (typeof nativeSetProperty === 'function') {
+                            proto.setProperty = function(name, value, priority) {
+                                const normalized = normalizeCssValue(value);
+                                if (priority === undefined) return nativeSetProperty.call(this, name, normalized);
+                                return nativeSetProperty.call(this, name, normalized, priority);
+                            };
+                        }
+                        const cssProperties = [
+                            ['background', 'background'],
+                            ['backgroundImage', 'background-image'],
+                            ['borderImage', 'border-image'],
+                            ['borderImageSource', 'border-image-source'],
+                            ['listStyleImage', 'list-style-image'],
+                            ['maskImage', 'mask-image'],
+                            ['webkitMaskImage', '-webkit-mask-image']
+                        ];
+                        for (const [property, cssName] of cssProperties) {
+                            try {
+                                Object.defineProperty(proto, property, {
+                                    configurable: true,
+                                    enumerable: true,
+                                    get() { return this.getPropertyValue(cssName); },
+                                    set(value) { proto.setProperty.call(this, cssName, normalizeCssValue(value)); }
+                                });
+                            } catch (_) {}
+                        }
+                    }
+                } catch (_) {}
+
+                // cssText 等绕开属性访问器的写法最后会反映到 style 属性上，这里兜底改回虚拟域名。
+                try {
+                    if (typeof MutationObserver === 'function') {
+                        const styleObserver = new MutationObserver((records) => {
+                            for (const record of records) {
+                                if (record.type !== 'attributes' || record.attributeName !== 'style') continue;
+                                const element = record.target;
+                                const value = element && typeof element.getAttribute === 'function'
+                                    ? element.getAttribute('style') : null;
+                                if (!value || value.indexOf('file:') < 0) continue;
+                                const normalized = normalizeAssetRef(value);
+                                if (normalized === value) continue;
+                                try { element.setAttribute('style', normalized); } catch (_) {}
+                            }
+                        });
+                        styleObserver.observe(document, { attributes: true, subtree: true, attributeFilter: ['style'] });
+                    }
+                } catch (_) {}
+
+                try {
+                    if (typeof Element !== 'undefined' && Element.prototype) {
+                        const elemProto = Element.prototype;
+                        const originalSetAttribute = elemProto.setAttribute;
+                        if (typeof originalSetAttribute === 'function') {
+                            elemProto.setAttribute = function(name, value) {
+                                const lower = String(name).toLowerCase();
+                                if (lower === 'style' || lower === 'src' || lower === 'poster' || lower === 'href' || lower === 'srcset')
+                                    value = normalizeAssetRef(value);
+                                return originalSetAttribute.call(this, name, value);
+                            };
+                        }
+                        const setters = [
+                            [typeof HTMLImageElement !== 'undefined' ? HTMLImageElement : null, 'src'],
+                            [typeof HTMLImageElement !== 'undefined' ? HTMLImageElement : null, 'srcset'],
+                            [typeof HTMLMediaElement !== 'undefined' ? HTMLMediaElement : null, 'src'],
+                            [typeof HTMLSourceElement !== 'undefined' ? HTMLSourceElement : null, 'src'],
+                            [typeof HTMLSourceElement !== 'undefined' ? HTMLSourceElement : null, 'srcset'],
+                            [typeof HTMLVideoElement !== 'undefined' ? HTMLVideoElement : null, 'poster']
+                        ];
+                        for (const entry of setters) {
+                            const ctor = entry[0];
+                            const prop = entry[1];
+                            if (!ctor) continue;
+                            const desc = Object.getOwnPropertyDescriptor(ctor.prototype, prop);
+                            if (!desc || typeof desc.set !== 'function' || desc.configurable === false) continue;
+                            try {
+                                Object.defineProperty(ctor.prototype, prop, {
+                                    configurable: true,
+                                    enumerable: desc.enumerable,
+                                    get: desc.get,
+                                    set(value) { desc.set.call(this, normalizeAssetRef(value)); }
+                                });
+                            } catch (_) {}
+                        }
+                    }
+                } catch (_) {}
+
+                try {
+                    if (typeof window.fetch === 'function') {
+                        const originalFetch = window.fetch;
+                        window.fetch = function(input, init) {
+                            if (typeof input === 'string') input = normalizeAssetRef(input);
+                            else if (typeof URL !== 'undefined' && input instanceof URL) input = new URL(normalizeAssetRef(input.href), location.href);
+                            else if (input && typeof input.url === 'string' && looksLikeAssetRef(input.url))
+                                input = new Request(normalizeAssetRef(input.url), input);
+                            return originalFetch.call(this, input, init);
+                        };
+                    }
+                    if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype && typeof XMLHttpRequest.prototype.open === 'function') {
+                        const originalOpen = XMLHttpRequest.prototype.open;
+                        XMLHttpRequest.prototype.open = function(method, url) {
+                            if (typeof url === 'string' && looksLikeAssetRef(url)) arguments[1] = normalizeAssetRef(url);
+                            return originalOpen.apply(this, arguments);
+                        };
+                    }
+                } catch (_) {}
+
+                let randomFileSeq = 1;
+                const pendingRandomFiles = new Map();
 
                 const general = {{generalJson}};
                 const userProperties = {{propertiesJson}};
@@ -126,7 +320,7 @@ internal static class WeShimScript
                     if (seenListeners && seenListeners.has(propertyListener)) return;
                     if (seenListeners) seenListeners.add(propertyListener);
                     call(propertyListener.applyGeneralProperties, clone(general));
-                    call(propertyListener.applyUserProperties, clone(userProperties));
+                    call(propertyListener.applyUserProperties, toPublicProperties(clone(userProperties)));
                     if (paused) call(propertyListener.setPaused, true);
                 };
 
@@ -269,7 +463,22 @@ internal static class WeShimScript
                 }
 
                 window.wallpaperRequestRandomFileForProperty = (propertyName, callback) => {
-                    if (typeof callback === 'function') setTimeout(() => call(callback, ''), 0);
+                    if (typeof callback !== 'function') return;
+                    const name = String(propertyName || '');
+                    if (!host || typeof host.postMessage !== 'function') {
+                        setTimeout(() => call(callback, name, ''), 0);
+                        return;
+                    }
+                    const requestId = randomFileSeq++;
+                    if (randomFileSeq > 0x3fffffff) randomFileSeq = 1;
+                    pendingRandomFiles.set(requestId, { callback, propertyName: name });
+                    send({ type: 'dradio.we.randomFile', requestId, property: name });
+                    setTimeout(() => {
+                        const entry = pendingRandomFiles.get(requestId);
+                        if (!entry) return;
+                        pendingRandomFiles.delete(requestId);
+                        call(entry.callback, entry.propertyName, '');
+                    }, 5000);
                 };
 
                 if (!window.wpPlugins || typeof window.wpPlugins !== 'object') window.wpPlugins = {};
@@ -427,6 +636,9 @@ internal static class WeShimScript
                         if (!msg || typeof msg !== 'object') return;
 
                         switch (msg.kind) {
+                            case 'bridgeError':
+                                try { console.warn('[dradio] ' + String(msg.message || '')); } catch (_) {}
+                                break;
                             case 'audio':
                                 if (!paused && pageReady && Array.isArray(msg.data)) call(audioListener, msg.data);
                                 break;
@@ -441,9 +653,18 @@ internal static class WeShimScript
                             case 'properties':
                                 if (msg.data && typeof msg.data === 'object') {
                                     Object.assign(userProperties, msg.data);
-                                    if (pageReady && propertyListener) call(propertyListener.applyUserProperties, clone(msg.data));
+                                    if (pageReady && propertyListener) call(propertyListener.applyUserProperties, toPublicProperties(clone(msg.data)));
                                 }
                                 break;
+                            case 'randomFileResult': {
+                                const requestId = msg.requestId;
+                                const entry = pendingRandomFiles.get(requestId);
+                                if (entry) {
+                                    pendingRandomFiles.delete(requestId);
+                                    call(entry.callback, entry.propertyName, typeof msg.path === 'string' ? msg.path : '');
+                                }
+                                break;
+                            }
                             case 'media': {
                                 const kind = msg.media;
                                 if (!kind || !(kind in latestMedia)) break;
@@ -456,7 +677,12 @@ internal static class WeShimScript
                                 const callback = cuePending[requestId];
                                 if (typeof callback === 'function') {
                                     delete cuePending[requestId];
-                                    if (msg.ok !== false) call(callback, msg.data);
+                                    if (msg.ok === false) {
+                                        try { console.warn('[dradio] ' + String(msg.message || ('cue ' + (msg.op || '') + ' 失败'))); } catch (_) {}
+                                        call(callback, null);
+                                    } else {
+                                        call(callback, msg.data);
+                                    }
                                 }
                                 break;
                             }

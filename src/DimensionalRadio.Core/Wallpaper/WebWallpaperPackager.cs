@@ -40,7 +40,7 @@ public static class WebWallpaperPackager
         ".html", ".htm", ".css", ".js", ".mjs", ".json", ".svg", ".txt", ".xml", ".glsl", ".vert", ".frag", ".wasm",
         ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".ico", ".avif",
         ".woff", ".woff2", ".ttf", ".otf",
-        ".mp4", ".webm", ".mkv", ".mov", ".mp3", ".ogg", ".wav", ".m4a"
+        ".mp4", ".webm", ".mkv", ".mov", ".mp3", ".ogg", ".wav", ".m4a", ".flac"
     };
 
     private static readonly HashSet<string> ImageHeaderExtensions = new(StringComparer.OrdinalIgnoreCase)

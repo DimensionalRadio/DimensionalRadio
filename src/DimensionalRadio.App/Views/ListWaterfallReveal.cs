@@ -108,8 +108,15 @@ internal sealed class ListWaterfallReveal
         for (var i = 0; i < _list.Items.Count; i++)
         {
             var item = _list.Items[i];
-            if (_revealed.Contains(item)) continue;
             if (_list.ItemContainerGenerator.ContainerFromIndex(i) is not ListBoxItem container) continue;
+
+            // 虚拟化回收的容器可能带着上一条的隐藏状态回来；已经揭晓过的条目直接复位显示。
+            if (_revealed.Contains(item))
+            {
+                ShowImmediately(container);
+                continue;
+            }
+
             if (!container.IsVisible || container.ActualHeight <= 0) continue;
 
             var top = container.TranslatePoint(new Point(0, 0), _scrollViewer).Y;
@@ -121,6 +128,19 @@ internal sealed class ListWaterfallReveal
             _revealed.Add(item);
             AnimateItemReveal(container, batchIndex++);
         }
+    }
+
+    private static void ShowImmediately(ListBoxItem container)
+    {
+        var (translate, scale) = EnsureRevealTransforms(container);
+        container.BeginAnimation(UIElement.OpacityProperty, null);
+        translate.BeginAnimation(TranslateTransform.YProperty, null);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        container.Opacity = 1;
+        translate.Y = 0;
+        scale.ScaleX = 1;
+        scale.ScaleY = 1;
     }
 
     private static void AnimateItemReveal(ListBoxItem container, int batchIndex)

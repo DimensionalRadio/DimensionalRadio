@@ -16,6 +16,7 @@
     <Compile Include="..\DimensionalRadio.Plugins.Shared\AdaptiveLyrics.cs" Link="AdaptiveLyrics.cs" />
     <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelClickThrough.cs" Link="PanelClickThrough.cs" />
     <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelDesktopPin.cs" Link="PanelDesktopPin.cs" />
+    <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelPlacement.cs" Link="PanelPlacement.cs" />
     <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelWindowDrag.cs" Link="PanelWindowDrag.cs" />
   </ItemGroup>
 

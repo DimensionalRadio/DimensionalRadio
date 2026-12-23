@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -34,7 +33,6 @@ internal sealed record MediaCardConfig(
     bool Topmost,
     bool Locked);
 
-internal sealed record CardWindowMemory(double Left, double Top, bool Manual);
 
 /// <summary>
 /// 桌面迷你媒体卡片窗口：一块版面承担「静息展示」和「悬停播控」两种身份。
@@ -1320,18 +1318,11 @@ internal sealed class MediaCardWindow : Window, IManagedPanelWindow
 
     private void PlaceInitial()
     {
-        var memory = ReadMemory();
-        var vLeft = SystemParameters.VirtualScreenLeft;
-        var vTop = SystemParameters.VirtualScreenTop;
-        var vRight = vLeft + SystemParameters.VirtualScreenWidth;
-        var vBottom = vTop + SystemParameters.VirtualScreenHeight;
-
-        if (memory is { Manual: true } &&
-            memory.Left + Width > vLeft + 40 && memory.Left < vRight - 40 &&
-            memory.Top + Height > vTop + 40 && memory.Top < vBottom - 40)
+        var slot = PanelPlacement.Restore(PanelPlacement.Read(MemoryPath), this, Width, Height);
+        if (slot is not null)
         {
-            Left = memory.Left;
-            Top = memory.Top;
+            Left = slot.Left;
+            Top = slot.Top;
             _placed = true;
             return;
         }
@@ -1346,22 +1337,7 @@ internal sealed class MediaCardWindow : Window, IManagedPanelWindow
     {
         if (_closed || !_placed) return;
 
-        try
-        {
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(MemoryPath)!);
-            File.WriteAllText(MemoryPath, JsonSerializer.Serialize(new CardWindowMemory(Left, Top, true)));
-        }
-        catch { }
-    }
-
-    private static CardWindowMemory? ReadMemory()
-    {
-        try
-        {
-            if (!File.Exists(MemoryPath)) return null;
-            return JsonSerializer.Deserialize<CardWindowMemory>(File.ReadAllText(MemoryPath));
-        }
-        catch { return null; }
+        PanelPlacement.Remember(MemoryPath, this, Left, Top);
     }
 
     private void SetClickThrough(bool on)

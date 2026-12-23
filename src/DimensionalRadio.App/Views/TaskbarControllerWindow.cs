@@ -13,6 +13,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using DimensionalRadio.Core.Models;
 using DimensionalRadio.Core.Storage;
+using DimensionalRadio.Core.Wallpaper;
 using DimensionalRadio.Plugins.Shared;
 using Microsoft.Win32;
 using Path = System.Windows.Shapes.Path;
@@ -84,6 +85,18 @@ internal sealed class TaskbarControllerWindow : Window
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(PointNative point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    private const uint GaRoot = 2;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
     [DllImport("user32.dll")]
@@ -104,7 +117,12 @@ internal sealed class TaskbarControllerWindow : Window
     private static readonly Geometry NextGeom = Geometry.Parse("M2.5,2 L8,6 L2.5,10 Z M9.5,2 L9.5,10");
     private static readonly Geometry PlayGeom = Geometry.Parse("M3,1.8 L10.5,6 L3,10.2 Z");
     private static readonly Geometry PauseGeom = Geometry.Parse("M2.5,2 L4.8,2 L4.8,10 L2.5,10 Z M7.2,2 L9.5,2 L9.5,10 L7.2,10 Z");
-    private static readonly Geometry MusicNoteGeom = Geometry.Parse("M8.5,2 L8.5,8.5 A1.8,1.8 0 1 1 6.7,6.7 L6.7,3.5 L11,2.5 L11,7.5 A1.8,1.8 0 1 1 9.2,5.7");
+    // 16×16 格子里的实心八分音符，整条轮廓一笔画完。
+    // 不能拆成符头、符干、旗三块叠着画：Geometry.Parse 默认 EvenOdd 填充，重叠处会被挖空。
+    private static readonly Geometry MusicNoteGeom = Geometry.Parse(
+        "M9.3,11.3 C9.3,12.63 7.92,13.7 6.2,13.7 C4.48,13.7 3.1,12.63 3.1,11.3 " +
+        "C3.1,9.97 4.48,8.9 6.2,8.9 C7.1,8.9 7.9,9.2 8.45,9.7 L8.45,2.4 " +
+        "C10.9,3.0 12.6,4.6 12.9,7.0 C12.2,5.5 10.9,4.6 9.3,4.3 Z");
 
     private static readonly Brush FadeRightMask = CreateFadeMask((0.0, 255), (0.95, 255), (1.0, 0));
     private static readonly Brush FadeBothMask = CreateFadeMask((0.0, 0), (0.04, 255), (0.96, 255), (1.0, 0));
@@ -259,14 +277,13 @@ internal sealed class TaskbarControllerWindow : Window
         _coverFallbackIcon = new Path
         {
             Data = MusicNoteGeom,
-            StrokeThickness = 1.4,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            Width = 14,
-            Height = 14,
+            Width = 16,
+            Height = 16,
             Stretch = Stretch.Uniform,
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            // 图形本身略偏下，往上提一点让它在封面格里居中。
+            RenderTransform = new TranslateTransform(0, -0.05)
         };
 
         _coverPauseScrim = new Border
@@ -792,7 +809,7 @@ internal sealed class TaskbarControllerWindow : Window
         }
 
         var trayHwnd = FindWindow("Shell_TrayWnd", null);
-        if (trayHwnd == IntPtr.Zero || !GetWindowRect(trayHwnd, out var trayRect))
+        if (trayHwnd == IntPtr.Zero || !IsWindowVisible(trayHwnd) || !GetWindowRect(trayHwnd, out var trayRect))
         {
             if (IsVisible) HideController();
             return;
@@ -810,6 +827,13 @@ internal sealed class TaskbarControllerWindow : Window
 
         // 非底部任务栏、高度异常或任务栏自动隐藏滑出屏幕底部时隐藏控制器
         if (trayWidth <= trayHeight || trayHeight < 20 || trayTop >= SystemParameters.PrimaryScreenHeight - 4)
+        {
+            if (IsVisible) HideController();
+            return;
+        }
+
+        // 全屏应用或盖住任务栏的无边框窗口在前面时，控制器要跟任务栏一起藏起来，不能继续悬在应用上面。
+        if (FullscreenDetector.IsForegroundFullscreen() || IsTaskbarCovered(trayHwnd, trayRect))
         {
             if (IsVisible) HideController();
             return;
@@ -1081,7 +1105,7 @@ internal sealed class TaskbarControllerWindow : Window
             _primaryText.Foreground = FreezeBrush(Color.FromRgb(0x1A, 0x1D, 0x24));
             _secondaryText.Foreground = FreezeBrush(Color.FromRgb(0x5A, 0x62, 0x70));
             _coverBoxTintBrush = FreezeBrush(Color.FromArgb(0x16, 0x00, 0x00, 0x00));
-            _coverFallbackIcon.Stroke = FreezeBrush(Color.FromRgb(0x3B, 0x42, 0x52));
+            _coverFallbackIcon.Fill = FreezeBrush(Color.FromRgb(0x3B, 0x42, 0x52));
             _hoverBg = FreezeBrush(Color.FromArgb(0x18, 0x00, 0x00, 0x00));
             _hoverBorder = FreezeBrush(Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
             _btnHoverBg = FreezeBrush(Color.FromArgb(0x1C, 0x00, 0x00, 0x00));
@@ -1100,7 +1124,7 @@ internal sealed class TaskbarControllerWindow : Window
             _primaryText.Foreground = FreezeBrush(Color.FromRgb(0xF5, 0xF7, 0xFA));
             _secondaryText.Foreground = FreezeBrush(Color.FromRgb(0xA8, 0xB2, 0xC4));
             _coverBoxTintBrush = FreezeBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
-            _coverFallbackIcon.Stroke = FreezeBrush(Color.FromRgb(0xD8, 0xDF, 0xEA));
+            _coverFallbackIcon.Fill = FreezeBrush(Color.FromRgb(0xD8, 0xDF, 0xEA));
             _hoverBg = FreezeBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
             _hoverBorder = FreezeBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
             _btnHoverBg = FreezeBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
@@ -1637,6 +1661,18 @@ internal sealed class TaskbarControllerWindow : Window
             _taskbarCentered = defaultCentered;
             _widgetsEnabled = false;
         }
+    }
+
+    private static bool IsTaskbarCovered(IntPtr trayHwnd, RectNative trayRect)
+    {
+        // 取任务栏最右侧中间一点，命中的根窗口不是任务栏就说明任务栏被前面的窗口盖住了。
+        var probe = new PointNative
+        {
+            X = trayRect.Right - 2,
+            Y = trayRect.Top + Math.Max(1, (trayRect.Bottom - trayRect.Top) / 2)
+        };
+        var hit = WindowFromPoint(probe);
+        return hit != IntPtr.Zero && GetAncestor(hit, GaRoot) != trayHwnd;
     }
 
     private static double GetDipScale(IntPtr hwnd)

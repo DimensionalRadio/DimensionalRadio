@@ -21,7 +21,14 @@ namespace DimensionalRadio.Plugins.Lyrics;
 /// </summary>
 internal static partial class AppleTtmlSource
 {
-    private const string Storefront = "us";
+    private static readonly string[] JapaneseFirst = ["jp", "us"];
+    private static readonly string[] UsFirst = ["us", "jp"];
+
+    /// <summary>日文歌先在日区找，其它先用美区；一个区搜不到合适的结果再换另一个区。</summary>
+    private static string[] Storefronts(LyricRequest request) =>
+        LyricCleaning.ContainsKana(request.Title) || LyricCleaning.ContainsKana(request.Artist)
+            ? JapaneseFirst
+            : UsFirst;
 
     /// <summary>社区库没公开限流标准，每首歌就一次请求，别加并发补刀。</summary>
     private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(8);
@@ -39,9 +46,12 @@ internal static partial class AppleTtmlSource
         // 宿主从播放中那首歌锁定的曲库 ID，直查最准：跳过按名字搜，也不会撞上翻唱。
         if (request.AppleSongId is { Length: > 0 } songId)
         {
-            var direct = await FindByIdAsync(songId, request, options, token);
-            if (direct is not null) return direct.Value;
-            // 曲库没这首歌（us 区没上架或 ID 失效）才退回按名字搜；lrc.red 没收录就不用搜了，
+            foreach (var storefront in Storefronts(request))
+            {
+                var direct = await FindByIdAsync(songId, storefront, request, options, token);
+                if (direct is not null) return direct.Value;
+            }
+            // 曲库没这首歌（两个区都没上架或 ID 失效）才退回按名字搜；lrc.red 没收录就不用搜了，
             // 搜出来还是同一条 ISRC、同一个空结果。
         }
 
@@ -52,17 +62,17 @@ internal static partial class AppleTtmlSource
             || !isrcById.TryGetValue(songId2, out var isrc)
             || string.IsNullOrWhiteSpace(isrc))
         {
-            return new SourceHit(Source.AppleTtml, null, score);
+            return new SourceHit(Source.AppleTtml, null);
         }
 
         return await TakeTtmlAsync(isrc, request, options, score, token);
     }
 
     /// <summary>按曲库 ID 查 ISRC 再取词；曲库侧查不到返回 null，交给回退搜索。ISRC 到手就是定局，不再兜圈。</summary>
-    private static async Task<SourceHit?> FindByIdAsync(string songId, LyricRequest request, CleaningOptions options,
-        CancellationToken token)
+    private static async Task<SourceHit?> FindByIdAsync(string songId, string storefront, LyricRequest request,
+        CleaningOptions options, CancellationToken token)
     {
-        var url = $"https://amp-api.music.apple.com/v1/catalog/{Storefront}/songs/{Uri.EscapeDataString(songId)}";
+        var url = $"https://amp-api.music.apple.com/v1/catalog/{storefront}/songs/{Uri.EscapeDataString(songId)}";
 
         var accessToken = await EnsureAccessTokenAsync(token);
         if (accessToken is null) return null;
@@ -80,12 +90,12 @@ internal static partial class AppleTtmlSource
 
         token.ThrowIfCancellationRequested();
 
-        if (ttml is null || !HasTiming(ttml)) return new SourceHit(Source.AppleTtml, null, 100);
+        if (ttml is null || !HasTiming(ttml)) return new SourceHit(Source.AppleTtml, null);
 
         var data = TtmlParser.Parse(ttml);
         var (translations, romanizations) = Subtitles(ttml);
-        return new SourceHit(Source.AppleTtml,
-            LyricParser.Build(data, DisplayName(), request.DurationSeconds, options, translations, romanizations), 100);
+        var document = LyricParser.Build(data, DisplayName(), request.DurationSeconds, options, translations, romanizations);
+        return new SourceHit(Source.AppleTtml, document is null ? null : document with { MatchScore = 100 });
     }
 
     /// <summary>搜索链与 ID 直查共用的取词尾段：TTML 没收录或没时间轴就交个空结果。</summary>
@@ -96,12 +106,12 @@ internal static partial class AppleTtmlSource
 
         token.ThrowIfCancellationRequested();
 
-        if (ttml is null || !HasTiming(ttml)) return new SourceHit(Source.AppleTtml, null, score);
+        if (ttml is null || !HasTiming(ttml)) return new SourceHit(Source.AppleTtml, null);
 
         var data = TtmlParser.Parse(ttml);
         var (translations, romanizations) = Subtitles(ttml);
-        return new SourceHit(Source.AppleTtml,
-            LyricParser.Build(data, DisplayName(), request.DurationSeconds, options, translations, romanizations), score);
+        var document = LyricParser.Build(data, DisplayName(), request.DurationSeconds, options, translations, romanizations);
+        return new SourceHit(Source.AppleTtml, document is null ? null : document with { MatchScore = score });
     }
 
     /// <summary>
@@ -200,39 +210,43 @@ internal static partial class AppleTtmlSource
 
         foreach (var query in LyricCleaning.SearchQueries(request))
         {
-            if (results.Count > 0) break;
-
-            var songs = await SearchOnceAsync(query, token);
-            if (songs is not { Count: > 0 }) continue;
-
-            foreach (var song in songs)
+            foreach (var storefront in Storefronts(request))
             {
-                var attributes = song.Attributes;
-                if (string.IsNullOrWhiteSpace(attributes.Name)) continue;
+                var songs = await SearchOnceAsync(query, storefront, token);
+                if (songs is not { Count: > 0 }) continue;
 
-                // 评分走库的候选类型，ISRC 库模型不带，按 songId 记在自己这边。
-                results.Add(new AppleMusicSearchResult(new SongData
+                foreach (var song in songs)
                 {
-                    Id = song.Id,
-                    Attributes = new SongAttributes
-                    {
-                        Name = attributes.Name,
-                        ArtistName = attributes.ArtistName,
-                        AlbumName = attributes.AlbumName,
-                        DurationInMillis = attributes.DurationInMillis
-                    }
-                }));
+                    var attributes = song.Attributes;
+                    // 没有 ISRC 的候选到不了 lrc.red，留着只会抢走 PickBest。
+                    if (string.IsNullOrWhiteSpace(attributes.Name) || string.IsNullOrWhiteSpace(attributes.Isrc)) continue;
 
-                if (!string.IsNullOrWhiteSpace(attributes.Isrc)) isrcById[song.Id] = attributes.Isrc;
+                    // 评分走库的候选类型，ISRC 库模型不带，按 songId 记在自己这边。
+                    results.Add(new AppleMusicSearchResult(new SongData
+                    {
+                        Id = song.Id,
+                        Attributes = new SongAttributes
+                        {
+                            Name = attributes.Name,
+                            ArtistName = attributes.ArtistName,
+                            AlbumName = attributes.AlbumName,
+                            DurationInMillis = attributes.DurationInMillis
+                        }
+                    }));
+
+                    isrcById[song.Id] = attributes.Isrc;
+                }
+
+                if (LyricsMatcher.PickBest(request, results).Result is AppleMusicSearchResult) return (results, isrcById);
             }
         }
 
         return (results, isrcById);
     }
 
-    private static async Task<List<Song>?> SearchOnceAsync(string query, CancellationToken token)
+    private static async Task<List<Song>?> SearchOnceAsync(string query, string storefront, CancellationToken token)
     {
-        var url = $"https://amp-api.music.apple.com/v1/catalog/{Storefront}/search" +
+        var url = $"https://amp-api.music.apple.com/v1/catalog/{storefront}/search" +
                   $"?term={Uri.EscapeDataString(query)}&types=songs&limit=20";
 
         for (var attempt = 0; attempt < 2; attempt++)

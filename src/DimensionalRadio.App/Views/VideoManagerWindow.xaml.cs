@@ -28,7 +28,7 @@ public sealed partial class VideoItemVm : ObservableObject
     public VideoItemVm(string fullPath, long bytes, DateTime modifiedLocal,
         IReadOnlyList<string> boundScenes, int? firstSceneId, bool canRedownload,
         string? displayName = null, SceneResourceType resourceType = SceneResourceType.Video,
-        WeWebProject? webProject = null)
+        WeWebProject? webProject = null, bool canDelete = true, bool isInVideoDirectory = true)
     {
         FullPath = fullPath;
         ResourceType = resourceType;
@@ -50,6 +50,8 @@ public sealed partial class VideoItemVm : ObservableObject
         PreviewPath = webProject?.PreviewFullPath;
         HasWallpaperSettings = webProject?.HasEditableProperties == true;
         CanExportDrweb = resourceType == SceneResourceType.Web && webProject is not null;
+        CanDelete = canDelete;
+        IsInVideoDirectory = isInVideoDirectory;
         IsBound = boundScenes.Count > 0;
         BindingText = IsBound ? $"已绑定：{string.Join("、", boundScenes)}" : "未绑定场景";
         BadgeBackground = IsBound
@@ -63,6 +65,9 @@ public sealed partial class VideoItemVm : ObservableObject
     public string FullPath { get; }
     public SceneResourceType ResourceType { get; }
     public bool IsWeb => ResourceType == SceneResourceType.Web;
+    public bool CanPreview => !IsWeb;
+    public bool CanDelete { get; }
+    public bool IsInVideoDirectory { get; }
     public bool ShowKindBadge => IsWeb;
     public string FileName { get; }
     public DateTime ModifiedLocal { get; }
@@ -183,6 +188,7 @@ public partial class VideoManagerWindow : Window
     private readonly CancellationTokenSource _cts = new();
     private readonly HashSet<CancellationTokenSource> _activeRedownloads = [];
     private bool _rangeScheduled;
+    private ScrollViewer? _videoScroll;
 
     public bool HasChanges { get; private set; }
 
@@ -193,6 +199,8 @@ public partial class VideoManagerWindow : Window
         InitializeComponent();
         _metadataLoader = new VideoMetadataViewportLoader(Dispatcher);
         VideoList.ItemsSource = _items;
+        // 滚动事件从列表内部的 ScrollViewer 冒泡上来。
+        VideoList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnVideoScrollChanged));
         _items.CollectionChanged += (_, _) => ScheduleVisibleRange();
         Loaded += async (_, _) => await ReloadAsync();
         Closed += (_, _) =>
@@ -224,21 +232,34 @@ public partial class VideoManagerWindow : Window
 
     private void UpdateVisibleRange()
     {
-        if (_items.Count == 0 || VideoScroll.ViewportHeight <= 0)
+        _videoScroll ??= FindScrollViewer(VideoList);
+        if (_items.Count == 0 || _videoScroll is null || _videoScroll.ViewportHeight <= 0)
         {
             _metadataLoader.UpdateVisibleRange(_items, 0, -1);
             return;
         }
 
-        var contentHeight = VideoScroll.ExtentHeight;
+        var contentHeight = _videoScroll.ExtentHeight;
         if (contentHeight <= 0)
         {
             _metadataLoader.UpdateVisibleRange(_items, 0, -1);
             return;
         }
 
-        var (first, last) = ViewportRange.Compute(VideoScroll, contentHeight, _items.Count, 1, overscanRows: 2);
+        var (first, last) = ViewportRange.Compute(_videoScroll, contentHeight, _items.Count, 1, overscanRows: 2);
         _metadataLoader.UpdateVisibleRange(_items, first, last);
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer viewer) return viewer;
+            if (FindScrollViewer(child) is { } nested) return nested;
+        }
+
+        return null;
     }
 
     private void CloseClicked(object sender, RoutedEventArgs e) => Close();
@@ -266,32 +287,26 @@ public partial class VideoManagerWindow : Window
 
     private async void CleanUnusedClicked(object sender, RoutedEventArgs e)
     {
-        var unused = _items.Where(item => !item.IsBound && !item.IsBusy).ToList();
+        var unused = _items.Where(item => !item.IsBound && !item.IsBusy && item.IsInVideoDirectory).ToList();
         if (unused.Count == 0) return;
 
         var totalText = StorageCategoryVm.FormatBytes(unused.Sum(x => x.Bytes));
-        var confirmed = ConfirmWindow.Show(this, "清理未绑定视频",
-            $"确定删除 {unused.Count} 个未绑定场景的视频（共 {totalText}）？此操作不可撤销。",
+        var confirmed = ConfirmWindow.Show(this, "清理未绑定壁纸",
+            $"确定删除 {unused.Count} 个未绑定场景的本地壁纸（共 {totalText}）？此操作不可撤销。",
             "确认清理");
         if (!confirmed) return;
 
         CleanUnusedButton.IsEnabled = false;
-        var deleted = await Task.Run(() => DownloadSweeper.Clean(
-            _runtime.Settings.VideoDirectory,
-            _runtime.Library.BoundResourcePaths(),
-            _runtime.Library.ReadResourceUsage(),
-            TimeSpan.Zero,
-            _runtime.Settings.DefaultScenePath));
+        var deleted = await Task.Run(() => StorageAnalyzer.CleanUnusedWallpapers(_runtime));
 
         if (deleted.Count > 0)
         {
-            _runtime.Library.DeleteVideoMemories(deleted);
             HasChanges = true;
-            ShowBanner($"已清理 {deleted.Count} 个未绑定视频");
+            ShowBanner($"已清理 {deleted.Count} 个未绑定壁纸");
         }
         else
         {
-            ShowBanner("没有可删除的未绑定视频（可能正被占用）");
+            ShowBanner("没有可删除的未绑定壁纸（可能正被占用）");
         }
 
         await ReloadAsync();
@@ -299,7 +314,7 @@ public partial class VideoManagerWindow : Window
 
     private void PreviewClicked(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: VideoItemVm item } || item.IsBusy) return;
+        if (sender is not Button { Tag: VideoItemVm item } || item.IsBusy || item.IsWeb) return;
 
         if (!MpvLibrary.IsAvailable())
         {
@@ -406,7 +421,30 @@ public partial class VideoManagerWindow : Window
 
     private void DeleteClicked(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: VideoItemVm item } || item.IsBusy) return;
+        if (sender is not Button { Tag: VideoItemVm item } || item.IsBusy || !item.CanDelete) return;
+
+        if (item.IsWeb)
+        {
+            var webMessage = item.IsBound
+                ? $"「{item.FileName}」（{item.SizeText}）已绑定到：{string.Join("、", item.BoundScenes)}。\n删除后对应场景壁纸将失效，确定删除吗？\n仅删除次元电台里的本地副本，不影响 Wallpaper Engine 原文件。"
+                : $"确定删除「{item.FileName}」（{item.SizeText}）？\n仅删除次元电台里的本地副本，不影响 Wallpaper Engine 原文件。";
+            if (!ConfirmWindow.Show(this, "删除壁纸", webMessage, "确认删除")) return;
+
+            try
+            {
+                WallpaperEngineLibrary.DeleteLocalWebWallpaper(item.FullPath, _runtime.Settings.VideoDirectory);
+                _runtime.ForgetWebWallpaperData(item.FullPath);
+                _items.Remove(item);
+                HasChanges = true;
+                UpdateSummary();
+                ShowBanner($"已删除「{item.FileName}」");
+            }
+            catch (Exception exception)
+            {
+                item.ActionStatus = $"删除失败：{exception.Message}";
+            }
+            return;
+        }
 
         var message = item.IsBound
             ? $"「{item.FileName}」（{item.SizeText}）已绑定到：{string.Join("、", item.BoundScenes)}。\n删除后对应场景壁纸将失效，确定删除吗？"
@@ -417,6 +455,7 @@ public partial class VideoManagerWindow : Window
         try
         {
             File.Delete(item.FullPath);
+            WallpaperEngineLibrary.ForgetImportedPath(item.FullPath);
             _runtime.Library.DeleteVideoMemories([item.FullPath]);
             _items.Remove(item);
             HasChanges = true;
@@ -441,7 +480,7 @@ public partial class VideoManagerWindow : Window
     }
 
     private List<VideoItemVm> ScanVideos() =>
-        VideoDirectoryScanner.Scan(_runtime, _host.Loaded.OfType<IVideoPanelPlugin>().ToList());
+        VideoDirectoryScanner.Scan(_runtime, _host.Loaded.OfType<IVideoPanelPlugin>().ToList(), includeWeb: true);
 
     private static Task<T> RunOnStaAsync<T>(Func<T> func)
     {
@@ -462,16 +501,21 @@ public partial class VideoManagerWindow : Window
     private void UpdateSummary()
     {
         var total = _items.Sum(x => x.Bytes);
-        var unused = _items.Where(x => !x.IsBound).ToList();
+        var videoCount = _items.Count(x => !x.IsWeb);
+        var webCount = _items.Count - videoCount;
+        var unused = _items.Where(x => !x.IsBound && x.IsInVideoDirectory).ToList();
         var unusedBytes = unused.Sum(x => x.Bytes);
 
+        var countText = webCount > 0
+            ? $"共 {_items.Count} 项（视频 {videoCount} · 网页 {webCount}）"
+            : $"共 {_items.Count} 个视频";
         SummaryText.Text = _items.Count == 0
-            ? "下载目录为空"
+            ? "本地壁纸目录为空"
             : unused.Count > 0
-                ? $"共 {_items.Count} 个视频 · 总占用 {StorageCategoryVm.FormatBytes(total)} · 未绑定 {unused.Count} 个（{StorageCategoryVm.FormatBytes(unusedBytes)}）"
-                : $"共 {_items.Count} 个视频 · 总占用 {StorageCategoryVm.FormatBytes(total)} · 均已绑定场景";
+                ? $"{countText} · 总占用 {StorageCategoryVm.FormatBytes(total)} · 未绑定 {unused.Count} 个（{StorageCategoryVm.FormatBytes(unusedBytes)}）"
+                : $"{countText} · 总占用 {StorageCategoryVm.FormatBytes(total)} · 均在使用中";
 
-        CleanUnusedButton.IsEnabled = unused.Count > 0;
+        CleanUnusedButton.IsEnabled = unused.Any(x => !x.IsBusy);
         EmptyHint.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 

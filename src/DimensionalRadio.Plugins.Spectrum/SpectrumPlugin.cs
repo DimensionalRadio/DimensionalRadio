@@ -27,27 +27,26 @@ public sealed class SpectrumPlugin : IDesktopPanelPlugin, IShowPanelPlugin, ILoc
 
     public IReadOnlyList<PluginSetting> Settings { get; } =
     [
-        // 平铺的三项是总开关和两个高频开关；画法细节全收进"外观与位置"抽屉。
         new("enabled", "启用桌面频谱", "", PluginSettingType.Flag, "false"),
-        new("pinToDesktop", "固定于桌面", "贴在桌面底层，不遮挡其他窗口", PluginSettingType.Flag, "false"),
-        new("immersive", "沉浸式铺底", "横跨屏幕底边或顶边镜像展开并向上渐隐", PluginSettingType.Flag, "false"),
-        new("showFrame", "显示背景框", "", PluginSettingType.Flag, "true"),
-        new("clickThrough", "点击穿透", "锁定且无背景框时穿透空白区", PluginSettingType.Flag, "false"),
-        new("locked", "锁定位置", "", PluginSettingType.Flag, "false"),
         new("style", "样式", "", PluginSettingType.Choice,
-            SpectrumStyleCatalog.NameOf(SpectrumStyle.Area), SpectrumStyleCatalog.Names, "外观与位置"),
+            SpectrumStyleCatalog.NameOf(SpectrumStyle.Area), SpectrumStyleCatalog.Names),
         new("bands", "柱数", "", PluginSettingType.Choice, "16",
-            ["12", "16", "20", "24", "32"], "外观与位置"),
+            ["12", "16", "20", "24", "32"]),
         new("height", "高度", "", PluginSettingType.Choice, "40",
-            ["24", "32", "40", "48", "56"], "外观与位置"),
-        new("sensitivity", "灵敏度", "百分比", PluginSettingType.Choice, "100",
-            ["50", "80", "100", "150", "200", "300"], "外观与位置"),
-        new("peaks", "显示峰值帽", "", PluginSettingType.Flag, "false", null, "外观与位置"),
+            ["24", "32", "40", "48", "56"]),
         new("color", "颜色", "", PluginSettingType.Choice, "默认",
-            ["默认", "跟随系统强调色", "跟随封面主色", "跟随程序配色", "自定义"], "外观与位置"),
-        new("colorHex", "自定义颜色", "", PluginSettingType.Color, "#FFFFFF", null, "外观与位置", null, "color=自定义"),
+            ["默认", "跟随系统强调色", "跟随封面主色", "跟随程序配色", "自定义"], "颜色与灵敏度"),
+        new("colorHex", "自定义颜色", "", PluginSettingType.Color, "#FFFFFF", null, "颜色与灵敏度", null, "color=自定义"),
+        new("sensitivity", "灵敏度", "百分比", PluginSettingType.Choice, "100",
+            ["50", "80", "100", "150", "200", "300"], "颜色与灵敏度"),
+        new("peaks", "显示峰值帽", "", PluginSettingType.Flag, "false", null, "颜色与灵敏度"),
         new("anchor", "初始位置", "手动拖动后以拖动位置为准", PluginSettingType.Choice, "底部居中",
-            ["底部居中", "顶部居中"], "外观与位置")
+            ["底部居中", "顶部居中"], "位置与窗口"),
+        new("pinToDesktop", "固定于桌面", "贴在桌面底层，不遮挡其他窗口", PluginSettingType.Flag, "false", null, "位置与窗口"),
+        new("immersive", "沉浸式铺底", "横跨屏幕底边或顶边镜像展开并向上渐隐", PluginSettingType.Flag, "false", null, "位置与窗口"),
+        new("showFrame", "显示背景框", "", PluginSettingType.Flag, "true", null, "位置与窗口"),
+        new("locked", "锁定位置", "", PluginSettingType.Flag, "false", null, "位置与窗口"),
+        new("clickThrough", "点击穿透", "锁定且无背景框时穿透空白区", PluginSettingType.Flag, "false", null, "位置与窗口")
     ];
 
     public void Initialize(IPluginContext context) => _context = context;

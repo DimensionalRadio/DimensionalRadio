@@ -38,6 +38,13 @@ public sealed class PluginHost : IDisposable
     private readonly Dictionary<string, List<DateTime>> _pluginCrashTimes = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _autoDisabled = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _crashGate = new();
+    private FileSystemWatcher? _devWatcher;
+    private System.Windows.Threading.DispatcherTimer? _devReloadTimer;
+    private string? _pendingReloadFile;
+    private bool _disposed;
+
+    /// <summary>开发者模式下是否挂着插件目录监听；诊断面板拿它核对热重载状态。</summary>
+    public bool DeveloperWatchActive => _devWatcher is not null;
 
     /// <summary>本次会话处于安全模式：不加载任何扩展，等正常退出一次后再恢复。</summary>
     public bool SafeMode { get; }
@@ -64,6 +71,104 @@ public sealed class PluginHost : IDisposable
         App.ThemeChanged += OnThemeChanged;
 
         if (!safeMode) InitializePlugins();
+        SyncDeveloperWatcher();
+    }
+
+    /// <summary>
+    /// 开发者模式下盯住插件目录里的 DLL，停稳 1.2 秒再重载；关掉开发者模式或安全模式时直接收掉监听。
+    /// </summary>
+    private void SyncDeveloperWatcher()
+    {
+        var shouldWatch = !_disposed && !SafeMode && _runtime.Settings.AllowUnverifiedPlugins;
+        if (shouldWatch && _devWatcher is null) StartDeveloperWatcher();
+        else if (!shouldWatch) StopDeveloperWatcher();
+    }
+
+    private void StartDeveloperWatcher()
+    {
+        try
+        {
+            System.IO.Directory.CreateDirectory(Directory);
+            var watcher = new FileSystemWatcher(Directory, "*.dll")
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+                IncludeSubdirectories = false,
+                EnableRaisingEvents = true,
+            };
+            watcher.Changed += OnDeveloperFileChanged;
+            watcher.Created += OnDeveloperFileChanged;
+            watcher.Deleted += OnDeveloperFileChanged;
+            watcher.Renamed += OnDeveloperFileRenamed;
+            watcher.Error += OnDeveloperWatcherError;
+            _devWatcher = watcher;
+            RadioLog.Info("[插件] 开发者热重载已开启");
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("[插件] 开发者热重载监听没起来", exception);
+        }
+    }
+
+    private void StopDeveloperWatcher()
+    {
+        var watcher = _devWatcher;
+        _devWatcher = null;
+        if (watcher is not null)
+        {
+            watcher.EnableRaisingEvents = false;
+            watcher.Changed -= OnDeveloperFileChanged;
+            watcher.Created -= OnDeveloperFileChanged;
+            watcher.Deleted -= OnDeveloperFileChanged;
+            watcher.Renamed -= OnDeveloperFileRenamed;
+            watcher.Error -= OnDeveloperWatcherError;
+            watcher.Dispose();
+        }
+
+        _devReloadTimer?.Stop();
+        _devReloadTimer = null;
+        _pendingReloadFile = null;
+    }
+
+    private void OnDeveloperFileChanged(object sender, FileSystemEventArgs e) => QueueDeveloperReload(e.Name);
+
+    private void OnDeveloperFileRenamed(object sender, RenamedEventArgs e) => QueueDeveloperReload(e.Name);
+
+    private void OnDeveloperWatcherError(object sender, ErrorEventArgs e)
+    {
+        RadioLog.Warn("[插件] 插件目录监听出错，重新挂一次", e.GetException());
+        _ = System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed) return;
+            StopDeveloperWatcher();
+            SyncDeveloperWatcher();
+        });
+    }
+
+    private void QueueDeveloperReload(string? fileName) =>
+        _ = System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed || _devWatcher is null) return;
+            _pendingReloadFile = fileName;
+            if (_devReloadTimer is null)
+            {
+                _devReloadTimer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromSeconds(1.2),
+                };
+                _devReloadTimer.Tick += OnDeveloperReloadTick;
+            }
+
+            _devReloadTimer.Stop();
+            _devReloadTimer.Start();
+        });
+
+    private void OnDeveloperReloadTick(object? sender, EventArgs e)
+    {
+        _devReloadTimer?.Stop();
+        if (_disposed || SafeMode || !_runtime.Settings.AllowUnverifiedPlugins) return;
+
+        RadioLog.Info($"[插件] 插件目录有改动（{_pendingReloadFile ?? "dll"}），自动重载");
+        Reload();
     }
 
     private void OnRuntimeStateChanged(object? sender, DimensionalRadio.Core.Models.RadioState e) => RefreshPanels();
@@ -1016,6 +1121,8 @@ public sealed class PluginHost : IDisposable
     /// <summary>重新扫描目录并加载。装完、卸完都走这里。</summary>
     public void Reload()
     {
+        SyncDeveloperWatcher();
+
         var hostedIds = Loaded.OfType<IShowPanelPlugin>()
             .Where(p => p.ShowHosted)
             .Select(p => p.Id)
@@ -1100,6 +1207,8 @@ public sealed class PluginHost : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
+        StopDeveloperWatcher();
         _runtime.StateChanged -= OnRuntimeStateChanged;
         App.ThemeChanged -= OnThemeChanged;
         OnBeforeUnload?.Invoke();
@@ -1273,6 +1382,13 @@ public sealed class PluginHost : IDisposable
             {
                 RadioLog.Warn($"[{plugin.Id}] 播控指令 {command} 失败", exception);
             }
+        }
+
+        public string GetPluginDataDirectory()
+        {
+            var directory = AppPaths.PluginDataDirectoryFor(plugin.Id);
+            System.IO.Directory.CreateDirectory(directory);
+            return directory;
         }
 
         public void Log(string message) => RadioLog.Info($"[{plugin.Id}] {message}");

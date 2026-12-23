@@ -21,6 +21,7 @@ internal sealed class WebWallpaperBackend : IDisposable
 
     private JsonObject? _properties;
     private WebScreenRenderer? _mouseTarget;
+    private WebScreenRenderer? _dragTarget;
     private volatile string? _currentPath;
 
     private WallpaperSpectrumReader? _spectrumReader;
@@ -183,6 +184,7 @@ internal sealed class WebWallpaperBackend : IDisposable
     {
         _mouseForwarder.SetEnabled(false);
         _mouseTarget = null;
+        _dragTarget = null;
         lock (_mediaGate)
         {
             _lastLyricLines = null;
@@ -252,17 +254,9 @@ internal sealed class WebWallpaperBackend : IDisposable
         foreach (var screen in _screens) screen.PushRawMessage(payload);
     }
 
-    private void OnDesktopMouse(DesktopMouseAction action, int x, int y)
+    private void OnDesktopMouse(DesktopMouseAction action, int x, int y, int delta)
     {
         if (_disposed) return;
-
-        if (action == DesktopMouseAction.Leave)
-        {
-            if (_mouseTarget is null) return;
-            _mouseTarget.ForwardMouseLeave();
-            _mouseTarget = null;
-            return;
-        }
 
         WebScreenRenderer? target = null;
         foreach (var screen in _screens)
@@ -272,13 +266,57 @@ internal sealed class WebWallpaperBackend : IDisposable
             break;
         }
 
+        if (action == DesktopMouseAction.Leave)
+        {
+            if (_dragTarget is not null || _mouseTarget is null) return;
+            _mouseTarget.ForwardMouseLeave();
+            _mouseTarget = null;
+            return;
+        }
+
+        if (action == DesktopMouseAction.Wheel)
+        {
+            if (_dragTarget is not null) return;
+            target?.ForwardMouse(action, x, y, delta);
+            return;
+        }
+
+        if (action == DesktopMouseAction.LeftDown)
+        {
+            if (target is null) return;
+            if (!ReferenceEquals(target, _mouseTarget))
+            {
+                _mouseTarget?.ForwardMouseLeave();
+                _mouseTarget = target;
+            }
+            _dragTarget = target;
+            target.ForwardMouse(action, x, y, 0);
+            return;
+        }
+
+        if (action == DesktopMouseAction.LeftUp)
+        {
+            // 用按下时的显示器收尾，拖动中鼠标滑出桌面或换屏也不会把网页卡在按住状态。
+            var upTarget = _dragTarget ?? _mouseTarget ?? target;
+            _dragTarget = null;
+            _mouseTarget = null;
+            upTarget?.ForwardMouse(action, x, y, 0);
+            return;
+        }
+
+        if (_dragTarget is not null)
+        {
+            _dragTarget.ForwardMouse(action, x, y, 0);
+            return;
+        }
+
         if (!ReferenceEquals(target, _mouseTarget))
         {
             _mouseTarget?.ForwardMouseLeave();
             _mouseTarget = target;
         }
 
-        target?.ForwardMouse(action, x, y);
+        target?.ForwardMouse(action, x, y, 0);
     }
 
     /// <summary>
@@ -313,6 +351,7 @@ internal sealed class WebWallpaperBackend : IDisposable
     {
         _mouseForwarder.SetEnabled(false);
         _mouseTarget = null;
+        _dragTarget = null;
         _currentPath = null;
         lock (_mediaGate)
         {
@@ -780,6 +819,7 @@ internal sealed class WebWallpaperBackend : IDisposable
         _audioLoopCancel.Cancel();
         _mouseForwarder.Dispose();
         _mouseTarget = null;
+        _dragTarget = null;
 
         _currentPath = null;
         foreach (var screen in _screens)

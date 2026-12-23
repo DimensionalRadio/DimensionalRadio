@@ -19,6 +19,7 @@
     <!-- 透明配色下的自适应反色复用共享屏幕取色 -->
     <Compile Include="..\DimensionalRadio.Plugins.Shared\AdaptiveLyrics.cs" Link="AdaptiveLyrics.cs" />
     <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelDesktopPin.cs" Link="PanelDesktopPin.cs" />
+    <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelPlacement.cs" Link="PanelPlacement.cs" />
     <!-- 卡片频谱与桌面频谱共用同一套 6 样式渲染器与跟随器 -->
     <Compile Include="..\DimensionalRadio.Plugins.Shared\SpectrumFollowers.cs" Link="SpectrumFollowers.cs" />
     <Compile Include="..\DimensionalRadio.Plugins.Shared\SpectrumPresenter.cs" Link="SpectrumPresenter.cs" />

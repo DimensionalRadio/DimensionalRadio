@@ -18,6 +18,12 @@ public static class AppPaths
     public static string LogDirectory => Path.Combine(Root, "logs");
     public static string PluginDirectory => Path.Combine(Root, "plugins");
 
+    /// <summary>插件数据目录；给每个插件分一个以 id 命名的子目录，别都堆在根上。</summary>
+    public static string PluginDataDirectory => Path.Combine(Root, "plugins-data");
+
+    public static string PluginDataDirectoryFor(string pluginId) =>
+        Path.Combine(PluginDataDirectory, SanitizeName(pluginId, "plugin"));
+
     /// <summary>网页壁纸的 WebView2 独立用户数据目录，不碰系统里其他 WebView2 的缓存。</summary>
     public static string WebViewDirectory => Path.Combine(Root, "webview2");
 

@@ -201,6 +201,26 @@
 
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
+  let cardHeightAnim = null;
+  // 切歌、歌词行增减或切换模式时，卡片高度平滑过渡，不再瞬间抽动。
+  function withCardResize(mutate) {
+    const before = cardHeightAnim ? playerCard.getBoundingClientRect().height : playerCard.offsetHeight;
+    if (cardHeightAnim) {
+      cardHeightAnim.cancel();
+      cardHeightAnim = null;
+    }
+    mutate();
+    const after = playerCard.offsetHeight;
+    if (!playerCard.animate || Math.abs(after - before) < 0.5) return;
+    cardHeightAnim = playerCard.animate(
+      [{ height: `${before}px` }, { height: `${after}px` }],
+      { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+    );
+    cardHeightAnim.addEventListener("finish", () => {
+      if (cardHeightAnim) cardHeightAnim = null;
+    });
+  }
+
   function parseColorString(str) {
     if (typeof str !== "string") return null;
     const s = str.trim();
@@ -323,57 +343,61 @@
   }
 
   function applyUiState() {
-    vignetteLayer.style.opacity = String(clamp(state.vignette, 0, 100) / 100);
-    document.documentElement.style.setProperty("--glass-alpha", String(clamp(state.glassOpacity, 10, 90) / 100));
-    applyBgMedia();
+    withCardResize(() => {
+      vignetteLayer.style.opacity = String(clamp(state.vignette, 0, 100) / 100);
+      document.documentElement.style.setProperty("--glass-alpha", String(clamp(state.glassOpacity, 10, 90) / 100));
+      applyBgMedia();
 
-    playerCard.classList.remove("mode-full", "mode-compact", "mode-hidden");
-    playerCard.classList.add(`mode-${state.playerStyle}`);
-    coverWrap.classList.toggle("no-vinyl", !state.showVinyl);
-    lyricsBox.classList.toggle("hidden", !state.showLyrics);
-    applyLyricRoma();
+      playerCard.classList.remove("mode-full", "mode-compact", "mode-hidden");
+      playerCard.classList.add(`mode-${state.playerStyle}`);
+      coverWrap.classList.toggle("no-vinyl", !state.showVinyl);
+      lyricsBox.classList.toggle("hidden", !state.showLyrics);
+      applyLyricRoma();
 
-    settingsBtn.style.display = state.showSettingsBtn ? "inline-flex" : "none";
-    floatingSettingsBtn.classList.toggle("visible", state.showSettingsBtn && state.playerStyle === "hidden");
+      settingsBtn.style.display = state.showSettingsBtn ? "inline-flex" : "none";
+      floatingSettingsBtn.classList.toggle("visible", state.showSettingsBtn && state.playerStyle === "hidden");
 
-    clockWidget.classList.toggle("hidden", !state.clockEnabled);
-    clockWidget.classList.remove("pos-top-right", "pos-top-left", "pos-top-center");
-    clockWidget.classList.add(`pos-${state.clockPosition}`);
-    clockDate.style.display = state.clockShowDate ? "block" : "none";
+      clockWidget.classList.toggle("hidden", !state.clockEnabled);
+      clockWidget.classList.remove("pos-top-right", "pos-top-left", "pos-top-center");
+      clockWidget.classList.add(`pos-${state.clockPosition}`);
+      clockDate.style.display = state.clockShowDate ? "block" : "none";
 
-    updatePaletteTarget();
-    syncParticles();
+      updatePaletteTarget();
+      syncParticles();
+    });
   }
 
   function applyMediaUi() {
-    const hasArt = Boolean(media.artwork);
-    if (hasArt) {
-      if (coverImg.src !== media.artwork) coverImg.src = media.artwork;
-      if (vinylLabelImg.src !== media.artwork) vinylLabelImg.src = media.artwork;
-    }
-    coverBox.classList.toggle("has-art", hasArt);
-    vinylLabel.classList.toggle("has-art", hasArt);
+    withCardResize(() => {
+      const hasArt = Boolean(media.artwork);
+      if (hasArt) {
+        if (coverImg.src !== media.artwork) coverImg.src = media.artwork;
+        if (vinylLabelImg.src !== media.artwork) vinylLabelImg.src = media.artwork;
+      }
+      coverBox.classList.toggle("has-art", hasArt);
+      vinylLabel.classList.toggle("has-art", hasArt);
 
-    trackTitle.textContent = media.title || "等待播放曲目";
-    trackArtist.textContent = media.artist || "次元电台 · 专辑律动台";
-    trackAlbum.textContent = media.album || (media.enabled ? "" : "官方网页壁纸示例");
+      trackTitle.textContent = media.title || "等待播放曲目";
+      trackArtist.textContent = media.artist || "次元电台 · 专辑律动台";
+      trackAlbum.textContent = media.album || (media.enabled ? "" : "官方网页壁纸示例");
 
-    statusDot.classList.toggle("playing", media.playing);
-    statusLabel.textContent = media.playing ? "正在播放" : (media.title ? "已暂停" : "次元电台");
-    if (media.workName) {
-      workBadge.hidden = false;
-      workBadge.textContent = `出自《${media.workName}》`;
-    } else {
-      workBadge.hidden = true;
-      workBadge.textContent = "";
-    }
-    playPauseIcon.innerHTML = media.playing
-      ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"></path>'
-      : '<path d="M8 5v14l11-7z"></path>';
-    vinylDisc.classList.toggle("spinning", media.playing && !paused);
+      statusDot.classList.toggle("playing", media.playing);
+      statusLabel.textContent = media.playing ? "正在播放" : (media.title ? "已暂停" : "次元电台");
+      if (media.workName) {
+        workBadge.hidden = false;
+        workBadge.textContent = `出自《${media.workName}》`;
+      } else {
+        workBadge.hidden = true;
+        workBadge.textContent = "";
+      }
+      playPauseIcon.innerHTML = media.playing
+        ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"></path>'
+        : '<path d="M8 5v14l11-7z"></path>';
+      vinylDisc.classList.toggle("spinning", media.playing && !paused);
 
-    updateProgressUi();
-    updatePaletteTarget();
+      updateProgressUi();
+      updatePaletteTarget();
+    });
   }
 
   function updateProgressUi() {
@@ -1004,20 +1028,24 @@
     if (typeof window.dradio.onLyrics === "function") {
       window.dradio.onLyrics((l) => {
         if (!l || !l.hasLyrics || !l.text) {
-          activeLyricRoma = "";
-          applyLyricRoma();
-          renderLyricLine("", []);
-          lyricTrans.textContent = "";
           lyricPlaying = false;
+          withCardResize(() => {
+            activeLyricRoma = "";
+            applyLyricRoma();
+            renderLyricLine("", []);
+            lyricTrans.textContent = "";
+          });
           return;
         }
         lyricPlaying = Boolean(l.playing);
         lyricAnchorPos = Number(l.position) || 0;
         lyricAnchorPerf = performance.now();
-        activeLyricRoma = l.romanization || "";
-        applyLyricRoma();
-        renderLyricLine(l.text, l.words);
-        lyricTrans.textContent = l.translation || "";
+        withCardResize(() => {
+          activeLyricRoma = l.romanization || "";
+          applyLyricRoma();
+          renderLyricLine(l.text, l.words);
+          lyricTrans.textContent = l.translation || "";
+        });
       });
     }
 

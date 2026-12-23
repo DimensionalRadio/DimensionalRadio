@@ -31,9 +31,9 @@ public sealed class LyricsOffsetPlugin : IDesktopPanelPlugin, ILockablePanelPlug
     public IReadOnlyList<PluginSetting> Settings { get; } =
     [
         new("enabled", "启用偏移条", "", PluginSettingType.Flag, "false"),
-        new("pinToDesktop", "固定于桌面", "贴在桌面底层，不遮挡其他窗口", PluginSettingType.Flag, "false"),
-        new("locked", "锁定位置", "", PluginSettingType.Flag, "false"),
-        new("offset", "偏移（秒）", "正数延后，负数提前", PluginSettingType.Text, "0")
+        new("offset", "偏移（秒）", "正数延后，负数提前", PluginSettingType.Text, "0"),
+        new("pinToDesktop", "固定于桌面", "贴在桌面底层，不遮挡其他窗口", PluginSettingType.Flag, "false", Group: "位置与窗口"),
+        new("locked", "锁定位置", "", PluginSettingType.Flag, "false", Group: "位置与窗口")
     ];
 
     public void Initialize(IPluginContext context)

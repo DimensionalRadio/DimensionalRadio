@@ -57,7 +57,7 @@ public sealed class AppleMusicOriginalResolver
     /// <summary>播放源是不是 Apple Music。参数是系统媒体会话的 SourceAppUserModelId。</summary>
     public static bool IsAppleMusic(string? playbackSourceId) =>
         !string.IsNullOrWhiteSpace(playbackSourceId) &&
-        playbackSourceId.Contains(SourceMarker, StringComparison.OrdinalIgnoreCase);
+        PlaybackSourceCatalog.Resolve(playbackSourceId).Timeline == PlaybackTimelineKind.AppleMusicClock;
 
     /// <summary>
     /// 解析一次原名。命中的结果常驻缓存（带 LRU 淘汰），确认没有原名的缓存 6 小时；

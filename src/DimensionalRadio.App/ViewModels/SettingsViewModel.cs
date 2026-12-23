@@ -426,6 +426,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _downloadDirectory = string.Empty;
 
     [ObservableProperty] private bool _cleanUnusedVideos = true;
+    [ObservableProperty] private bool _cleanOldLogs = true;
 
     /// <summary>任务栏缩略图显示正在播的封面。</summary>
     [ObservableProperty] private bool _taskbarCover = true;
@@ -1049,6 +1050,22 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
                 _host.ReportPluginException(panel, exception, "重置面板");
             }
         }
+    }
+
+    /// <summary>开发者工具：打开放插件 DLL 的目录。</summary>
+    [RelayCommand]
+    private void OpenPluginDirectory()
+    {
+        Directory.CreateDirectory(AppPaths.PluginDirectory);
+        OpenInExplorer(AppPaths.PluginDirectory);
+    }
+
+    /// <summary>开发者工具：不等目录监听，立刻重新扫描插件目录。</summary>
+    [RelayCommand]
+    private void ReloadPlugins()
+    {
+        _host.Reload();
+        ShowCornerToast("扩展已重载");
     }
 
     /// <summary>关于页连点五次开发者名字进开发者选项，不写在界面上。</summary>
@@ -1812,6 +1829,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.NowPlayingShowHotComments = NowPlayingShowHotComments;
         settings.DownloadDirectory = DownloadDirectory.Trim();
         settings.CleanUnusedVideos = CleanUnusedVideos;
+        settings.CleanOldLogs = CleanOldLogs;
         settings.TaskbarCover = TaskbarCover;
         settings.DesktopLyrics = DesktopLyrics;
         settings.DesktopLyricsTranslation = DesktopLyricsTranslation;
@@ -1968,6 +1986,12 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         var lines = new List<string> { "== 显示器 ==" };
         foreach (var monitor in Monitors.All())
             lines.Add($"  {monitor.Index}: {monitor.Label}");
+        var layout = DisplayLayout.Snapshot();
+        lines.Add($"  布局：{DisplayLayout.Describe(layout)}（{(DisplayLayout.HasMixedRefreshRates(layout) ? "混合刷新率" : "单一刷新率")}）");
+        lines.Add($"  壁纸恢复：{_runtime.DescribeWallpaperDisplayStatus()}");
+
+        lines.Add("== 运行状态 ==");
+        lines.Add($"  {Core.Diagnostics.RuntimeHealthProbe.Describe()}");
 
         lines.Add("== 设置摘要 ==");
         var settings = _runtime.Settings;
@@ -1978,6 +2002,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
         lines.Add("== 插件 ==");
         lines.Add($"  安全模式：{_host.SafeMode}");
+        lines.Add($"  开发者热重载监听：{(_host.DeveloperWatchActive ? "开启" : "关闭")}");
         lines.Add($"  已加载（{_host.Loaded.Count}）：");
         foreach (var plugin in _host.Loaded)
         {
@@ -2046,6 +2071,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         NowPlayingShowHotComments = settings.NowPlayingShowHotComments;
         DownloadDirectory = settings.DownloadDirectory;
         CleanUnusedVideos = settings.CleanUnusedVideos;
+        CleanOldLogs = settings.CleanOldLogs;
         TaskbarCover = settings.TaskbarCover;
         DesktopLyrics = settings.DesktopLyrics;
         DesktopLyricsTranslation = settings.DesktopLyricsTranslation;
@@ -2161,7 +2187,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
         foreach (var plugin in _host.Loaded)
         {
-            var items = OrderPluginSettings(plugin.Id, plugin.Settings)
+            var items = plugin.Settings
                 .Select(setting =>
                 {
                     var key = $"{plugin.Id}.{setting.Key}";
@@ -2238,73 +2264,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         SelectedPluginGroup = next ?? groups.FirstOrDefault();
     }
 
-    /// <summary>
-    /// 按插件声明的组名把设置项聚成抽屉：相邻同名的一组，组下面那行说明取组里第一个填了的。
-    /// 没填组的项也归一段，位置按它自己在声明里的序号走——"启用"这类门禁开关排在最前。
-    /// 声明为开发者选项的项不进设置页，它们在开发者小窗（关于页彩蛋入口）里按插件分组渲染。
-    /// </summary>
-    /// <summary>一个分区：带标题的用标题和细线隔开；无标题的排在最前面直接平铺。全部展开，不折叠。</summary>
-    private sealed record PluginSettingGroup(string? Title, string[] Keys);
-
-    // 插件设置的展示布局（宿主侧重排，不动插件声明）：先平铺最关键的几项，其余按用途分折叠分区。
-    // 没列进布局的项（enabled 总开关、开发者项、插件以后新增的项）按原顺序收到最后，原分组照旧。
-    private static readonly Dictionary<string, PluginSettingGroup[]> PluginSettingLayouts = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["spectrum"] =
-        [
-            new(null, ["style", "bands", "height"]),
-            new("颜色与灵敏度", ["color", "colorHex", "sensitivity", "peaks"]),
-            new("位置与窗口", ["anchor", "pinToDesktop", "immersive", "showFrame", "locked", "clickThrough"])
-        ],
-        ["media-card"] =
-        [
-            new(null, ["theme"]),
-            new("显示内容", ["romanization", "translation"]),
-            new("外观", ["coverBackdrop", "accentFromCover", "autoInverse", "wavyProgress"]),
-            new("频谱", ["spectrumMode", "spectrumStyle", "spectrumBands", "spectrumSensitivity"]),
-            new("位置与窗口", ["pinToDesktop", "topmost", "clickThrough", "locked"])
-        ],
-        ["nixie-clock"] =
-        [
-            new(null, ["clock-size", "divergence-mode", "show-seconds", "use-24-hour", "show-background"]),
-            new("位置与窗口", ["pinToDesktop", "always-on-top", "click-through"])
-        ],
-        ["dynamic-weather"] =
-        [
-            new(null, ["city", "layout", "theme"]),
-            new("天气与数据", ["source", "refreshMinutes"]),
-            new("外观", ["autoInverse", "hideEffectsWhenTransparent", "enableAnimation", "audioReactive"]),
-            new("位置与窗口", ["pinToDesktop", "topmost", "clickThrough", "locked"])
-        ],
-        ["system-monitor"] =
-        [
-            new(null, ["layout", "theme"]),
-            new("显示", ["showNetwork", "heatColor", "intervalMs"]),
-            new("位置与窗口", ["pinToDesktop", "topmost", "clickThrough", "locked"])
-        ],
-        ["lyrics-panel"] =
-        [
-            new("显示内容", ["translation", "romanization", "background"]),
-            new("外观", ["autoInverse"]),
-            new("位置与窗口", ["pinToDesktop", "topmost", "clickThrough", "locked"])
-        ],
-        ["lyrics-offset"] =
-        [
-            new(null, ["offset"]),
-            new("位置与窗口", ["pinToDesktop", "locked"])
-        ],
-        ["remote-control"] =
-        [
-            new(null, ["port"]),
-            new("提示与配对", ["show-pairing", "show-toast"])
-        ],
-        ["lyrics"] =
-        [
-            new("歌词源", ["source.apple", "source.netease", "source.qq", "source.kugou", "source.lrclib"]),
-            new("歌词清洗", ["simplified", "infoLines", "furigana", "placeholder"])
-        ]
-    };
-
     /// <summary>把旧版开关值迁移成二选一模式的选项值（如时钟的 divergence-mode 旧 true/false → 世界线探测器/时钟）。</summary>
     private static string NormalizeLegacySettingValue(string pluginId, PluginSetting setting, string value)
     {
@@ -2316,31 +2275,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         return value is "true" or "True" or "1" ? choices[^1] : choices[0];
     }
 
-    /// <summary>按布局重排插件的设置项：把项改成布局里的分区标题并排好顺序；布局没提到的项原样接在后面。</summary>
-    private static IEnumerable<PluginSetting> OrderPluginSettings(string pluginId, IReadOnlyList<PluginSetting> settings)
-    {
-        if (!PluginSettingLayouts.TryGetValue(pluginId, out var groups) || groups.Length == 0) return settings;
-
-        var remaining = settings.ToList();
-        var ordered = new List<PluginSetting>(settings.Count);
-
-        foreach (var group in groups)
-        {
-            foreach (var key in group.Keys)
-            {
-                var index = remaining.FindIndex(item => string.Equals(item.Key, key, StringComparison.Ordinal));
-                if (index < 0) continue;
-
-                var item = remaining[index];
-                remaining.RemoveAt(index);
-                ordered.Add(item with { Group = group.Title, GroupHint = null });
-            }
-        }
-
-        ordered.AddRange(remaining);
-        return ordered;
-    }
-
+    /// <summary>按插件声明顺序把相邻同名项聚成一段，无组名的项平铺到最前。</summary>
     private static List<PluginSettingsSection> Sections(PluginSettingVm[] items)
     {
         items = items.Where(item => item.Setting.Category != PluginSettingCategory.Developer).ToArray();
@@ -2568,6 +2503,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     partial void OnSelectedCloseBehaviorChanged(CloseBehaviorOption value) => ScheduleSave();
     partial void OnDownloadDirectoryChanged(string value) => ScheduleSave();
     partial void OnCleanUnusedVideosChanged(bool value) => ScheduleSave();
+    partial void OnCleanOldLogsChanged(bool value) => ScheduleSave();
 
 partial void OnTaskbarCoverChanged(bool value)
 {

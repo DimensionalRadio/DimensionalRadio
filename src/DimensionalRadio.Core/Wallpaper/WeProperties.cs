@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace DimensionalRadio.Core.Wallpaper;
 
@@ -17,20 +19,21 @@ public sealed class WePropertyDefinition
     public required string Key { get; init; }
     public required string Type { get; init; }
     public string Text { get; init; } = string.Empty;
+    public string Condition { get; init; } = string.Empty;
     public IReadOnlyList<WePropertyOption> Options { get; init; } = [];
     public double Min { get; init; }
     public double Max { get; init; } = 100;
     public int Decimals { get; init; } = 1;
     public bool EditableSlider { get; init; }
 
-    /// <summary>设置面板能直接编辑的类型；directory 暂时只展示说明。</summary>
-    public bool IsEditable => Type is "bool" or "slider" or "color" or "combo" or "textinput" or "file";
+    /// <summary>设置面板能直接编辑的类型；directory 的文件夹只能由宿主面板选，页面回传不认。</summary>
+    public bool IsEditable => Type is "bool" or "slider" or "color" or "combo" or "textinput" or "file" or "directory";
 }
 
 /// <summary>WE 的颜色值转换：页面里用 0..1 的“r g b”浮点，宿主界面用 Color。</summary>
 public static class WeColor
 {
-    /// <summary>把 WE 的“r g b”或十六进制 #RGB/#RRGGBB 转成 RGB。兼容旧项目里 0..255 的写法，黑白都能解析。</summary>
+    /// <summary>把 WE 的“r g b”或十六进制 #RGB/#RRGGBB/#AARRGGBB 转成 RGB。带透明度时只取后面的 RGB。</summary>
     public static bool TryParse(string? raw, out byte r, out byte g, out byte b)
     {
         r = g = b = 0;
@@ -42,6 +45,7 @@ public static class WeColor
             var hex = trimmed[1..];
             if (hex.Length == 3)
                 hex = string.Concat(hex[0], hex[0], hex[1], hex[1], hex[2], hex[2]);
+            if (hex.Length == 8) hex = hex[2..];
             if (hex.Length != 6) return false;
 
             return byte.TryParse(hex.AsSpan(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r) &&
@@ -86,7 +90,7 @@ public static class WePropertyValueNormalizer
     public static bool TryNormalize(WePropertyDefinition definition, JsonNode? value, out string rawJson)
     {
         rawJson = string.Empty;
-        if (!definition.IsEditable || value is null) return false;
+        if (!definition.IsEditable || value is null || definition.Type == "directory") return false;
 
         return definition.Type switch
         {
@@ -242,38 +246,296 @@ internal static class WePropertyText
             if (BuiltinText.TryGetValue(token, out var builtin)) return builtin;
 
             // 翻译表里没有的 token 去掉前缀当下位显示，至少别在面板里显示一串内部键。
-            if (token.StartsWith("user_", StringComparison.OrdinalIgnoreCase)) token = token[5..];
-            else if (token.StartsWith("ui_", StringComparison.OrdinalIgnoreCase)) token = token[3..];
-            if (!string.IsNullOrWhiteSpace(token))
-                return token.Replace('_', ' ').Trim();
+            if (token.StartsWith("user_", StringComparison.OrdinalIgnoreCase) ||
+                token.StartsWith("ui_", StringComparison.OrdinalIgnoreCase))
+            {
+                var name = token.StartsWith("user_", StringComparison.OrdinalIgnoreCase) ? token[5..] : token[3..];
+                if (!string.IsNullOrWhiteSpace(name))
+                    return Clean(name.Replace('_', ' ').Trim());
+            }
+
+            // 很多工坊项目直接把说明文字写在 text 里，里面常夹着 <br /> 之类的 HTML 标签。
+            return Clean(token);
         }
 
         return key;
     }
 
+    private static readonly Regex BreakTagPattern = new(@"<br\s*/?>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex AnyTagPattern = new(@"<[a-zA-Z/!][^>]*>", RegexOptions.Compiled);
+
     /// <summary>WE 的说明文案带简单 HTML/Markdown 标记，弹窗里按纯文本显示。</summary>
     public static string Clean(string text)
     {
-        var result = text
-            .Replace("<br>", "\n", StringComparison.OrdinalIgnoreCase)
-            .Replace("<br/>", "\n", StringComparison.OrdinalIgnoreCase)
-            .Replace("<br />", "\n", StringComparison.OrdinalIgnoreCase)
-            .Replace("**", string.Empty, StringComparison.Ordinal);
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
 
-        // 去掉成对出现的极简 HTML 标签，像 <b>、<span> 这些；真正的富文本属性面板不渲染。
-        if (result.Contains('<'))
+        var result = BreakTagPattern.Replace(text, "\n");
+        result = AnyTagPattern.Replace(result, string.Empty);
+        result = WebUtility.HtmlDecode(result).Replace("**", string.Empty, StringComparison.Ordinal);
+        result = result.Replace("\r\n", "\n").Replace('\r', '\n');
+        result = Regex.Replace(result, @"\n{3,}", "\n\n");
+        // 不少工坊项目的属性名是 "Show Clock?" 这类英文问句照搬，中文标签也跟着带问号，设置项里看着很脏。
+        result = Regex.Replace(result, @"[?？]+(?=\s*(?:\n|$))", string.Empty);
+        return result.Trim();
+    }
+}
+
+/// <summary>
+/// WE 属性的 condition 表达式：支持 !、&&、||、比较、括号和 foo.value 引用。
+/// 遇到改文案的三元条件、未知标识符或解析失败一律按显示处理，宁可多显示一条设置项，也别把该有的选项藏没了。
+/// </summary>
+public static class WePropertyCondition
+{
+    public static bool IsVisible(string? condition, JsonObject effectiveProperties)
+    {
+        if (string.IsNullOrWhiteSpace(condition)) return true;
+        var text = condition.Trim();
+        if (text.Contains('?') || text.Contains(".text", StringComparison.OrdinalIgnoreCase)) return true;
+
+        try
         {
-            var builder = new StringBuilder(result.Length);
-            var inTag = false;
-            foreach (var ch in result)
+            var parser = new Parser(text, effectiveProperties);
+            var result = parser.ParseOr();
+            return parser.AtEnd ? result.AsBool() : true;
+        }
+        catch (FormatException)
+        {
+            return true;
+        }
+    }
+
+    private enum ValueKind { Undefined, Bool, Number, String }
+
+    private readonly record struct Value(ValueKind Kind, bool Bool, double Number, string Text)
+    {
+        public static Value Undefined => new(ValueKind.Undefined, false, 0, string.Empty);
+        public static Value FromBool(bool value) => new(ValueKind.Bool, value, 0, string.Empty);
+        public static Value FromNumber(double value) => new(ValueKind.Number, false, value, string.Empty);
+        public static Value FromString(string value) => new(ValueKind.String, false, 0, value);
+
+        public bool AsBool() => Kind switch
+        {
+            ValueKind.Bool => Bool,
+            ValueKind.Number => Math.Abs(Number) > double.Epsilon,
+            ValueKind.String => Text.Length > 0 && !string.Equals(Text, "false", StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
+    }
+
+    private sealed class Parser
+    {
+        private readonly string _text;
+        private readonly Dictionary<string, Value> _properties = new(StringComparer.OrdinalIgnoreCase);
+        private int _pos;
+
+        public Parser(string text, JsonObject effectiveProperties)
+        {
+            _text = text;
+            foreach (var (key, node) in effectiveProperties)
             {
-                if (ch == '<') { inTag = true; continue; }
-                if (ch == '>') { inTag = false; continue; }
-                if (!inTag) builder.Append(ch);
+                var value = node is JsonObject definition && definition.TryGetPropertyValue("value", out var raw)
+                    ? raw
+                    : node;
+                _properties[key] = ToValue(value);
             }
-            result = builder.ToString();
         }
 
-        return result.Trim();
+        public bool AtEnd
+        {
+            get { SkipSpaces(); return _pos >= _text.Length; }
+        }
+
+        public Value ParseOr()
+        {
+            var left = ParseAnd();
+            while (Match("||"))
+            {
+                var right = ParseAnd();
+                left = Value.FromBool(left.AsBool() || right.AsBool());
+            }
+            return left;
+        }
+
+        private Value ParseAnd()
+        {
+            var left = ParseEquality();
+            while (Match("&&"))
+            {
+                var right = ParseEquality();
+                left = Value.FromBool(left.AsBool() && right.AsBool());
+            }
+            return left;
+        }
+
+        private Value ParseEquality()
+        {
+            var left = ParseRelational();
+            while (true)
+            {
+                if (Match("===") || Match("=="))
+                {
+                    var right = ParseRelational();
+                    left = Value.FromBool(EqualsLoose(left, right));
+                }
+                else if (Match("!==") || Match("!="))
+                {
+                    var right = ParseRelational();
+                    left = Value.FromBool(!EqualsLoose(left, right));
+                }
+                else return left;
+            }
+        }
+
+        private Value ParseRelational()
+        {
+            var left = ParseUnary();
+            while (true)
+            {
+                string op;
+                if (Match(">=")) op = ">=";
+                else if (Match("<=")) op = "<=";
+                else if (Match(">")) op = ">";
+                else if (Match("<")) op = "<";
+                else return left;
+
+                var right = ParseUnary();
+                var comparison = Compare(left, right);
+                left = Value.FromBool(op switch
+                {
+                    ">=" => comparison >= 0,
+                    "<=" => comparison <= 0,
+                    ">" => comparison > 0,
+                    _ => comparison < 0
+                });
+            }
+        }
+
+        private Value ParseUnary()
+        {
+            if (Match("!")) return Value.FromBool(!ParseUnary().AsBool());
+            return ParsePrimary();
+        }
+
+        private Value ParsePrimary()
+        {
+            SkipSpaces();
+            if (_pos >= _text.Length) throw new FormatException();
+            var ch = _text[_pos];
+            if (ch == '(')
+            {
+                _pos++;
+                var inner = ParseOr();
+                if (!Match(")")) throw new FormatException();
+                return inner;
+            }
+            if (ch is '\'' or '"') return ParseString(ch);
+            if (char.IsDigit(ch) || (ch == '-' && _pos + 1 < _text.Length && char.IsDigit(_text[_pos + 1])))
+                return ParseNumber();
+            if (char.IsLetter(ch) || ch == '_')
+                return ParseIdentifier();
+            throw new FormatException();
+        }
+
+        private Value ParseString(char quote)
+        {
+            _pos++;
+            var builder = new StringBuilder();
+            while (_pos < _text.Length)
+            {
+                var ch = _text[_pos++];
+                if (ch == quote) return Value.FromString(builder.ToString());
+                if (ch == '\\' && _pos < _text.Length) ch = _text[_pos++];
+                builder.Append(ch);
+            }
+            throw new FormatException();
+        }
+
+        private Value ParseNumber()
+        {
+            var start = _pos;
+            if (_text[_pos] == '-') _pos++;
+            while (_pos < _text.Length && (char.IsDigit(_text[_pos]) || _text[_pos] == '.')) _pos++;
+            if (!double.TryParse(_text[start.._pos], NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+                throw new FormatException();
+            return Value.FromNumber(number);
+        }
+
+        private Value ParseIdentifier()
+        {
+            var start = _pos;
+            while (_pos < _text.Length && (char.IsLetterOrDigit(_text[_pos]) || _text[_pos] is '_' or '.' or '$')) _pos++;
+            var token = _text[start.._pos];
+            if (token is "true" or "false") return Value.FromBool(token == "true");
+            if (token is "null" or "undefined") return Value.Undefined;
+
+            var key = token.EndsWith(".value", StringComparison.OrdinalIgnoreCase) ? token[..^6] : token;
+            return _properties.TryGetValue(key, out var value) ? value : Value.Undefined;
+        }
+
+        private bool Match(string token)
+        {
+            SkipSpaces();
+            if (_pos + token.Length > _text.Length || string.CompareOrdinal(_text, _pos, token, 0, token.Length) != 0)
+                return false;
+            _pos += token.Length;
+            return true;
+        }
+
+        private void SkipSpaces()
+        {
+            while (_pos < _text.Length && char.IsWhiteSpace(_text[_pos])) _pos++;
+        }
+
+        private static Value ToValue(JsonNode? node)
+        {
+            if (node is not JsonValue value) return Value.Undefined;
+            if (value.TryGetValue<bool>(out var flag)) return Value.FromBool(flag);
+            if (value.TryGetValue<double>(out var number)) return Value.FromNumber(number);
+            if (value.TryGetValue<string>(out var text)) return Value.FromString(text);
+            return Value.FromString(node.ToJsonString());
+        }
+
+        private static bool EqualsLoose(Value left, Value right)
+        {
+            if (left.Kind == ValueKind.Undefined || right.Kind == ValueKind.Undefined)
+                return left.Kind == right.Kind;
+            if (left.Kind == right.Kind)
+            {
+                return left.Kind switch
+                {
+                    ValueKind.Bool => left.Bool == right.Bool,
+                    ValueKind.Number => Math.Abs(left.Number - right.Number) < 1e-9,
+                    _ => string.Equals(left.Text, right.Text, StringComparison.Ordinal)
+                };
+            }
+
+            if (left.Kind == ValueKind.Bool || right.Kind == ValueKind.Bool)
+            {
+                var boolValue = left.Kind == ValueKind.Bool ? left.Bool : right.Bool;
+                var text = left.Kind == ValueKind.String ? left.Text : right.Kind == ValueKind.String ? right.Text : null;
+                return text is not null && bool.TryParse(text, out var parsed) && parsed == boolValue;
+            }
+
+            if (left.Kind == ValueKind.Number || right.Kind == ValueKind.Number)
+            {
+                var number = left.Kind == ValueKind.Number ? left.Number : right.Number;
+                var text = left.Kind == ValueKind.String ? left.Text : right.Kind == ValueKind.String ? right.Text : null;
+                return text is not null && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) &&
+                       Math.Abs(number - parsed) < 1e-9;
+            }
+
+            return false;
+        }
+
+        private static int Compare(Value left, Value right)
+        {
+            if (left.Kind == ValueKind.Number && right.Kind == ValueKind.Number)
+                return left.Number.CompareTo(right.Number);
+            if (left.Kind == ValueKind.String && right.Kind == ValueKind.String)
+                return string.CompareOrdinal(left.Text, right.Text);
+            if (left.Kind == ValueKind.Bool && right.Kind == ValueKind.Bool)
+                return left.Bool.CompareTo(right.Bool);
+            throw new FormatException();
+        }
     }
 }

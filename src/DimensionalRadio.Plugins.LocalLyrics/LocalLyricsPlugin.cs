@@ -121,9 +121,9 @@ public sealed class LocalLyricsPlugin : ILyricsImporter, ILyricsPlugin, IOpenSou
 
         try
         {
-            var doc = LocalLyricsLoader.ParseFile(best.Path, "本地歌词");
+            var doc = LocalLyricsLoader.ParseFile(best.Path, "本地歌词") with { MatchScore = bestScore };
             sink.Submit(doc);
-            _context?.Log($"本地命中：{Path.GetFileName(best.Path)}（{bestScore} 分）");
+            _context?.Log($"本地命中：{Path.GetFileName(best.Path)}（身份 {bestScore} 分）");
             return true;
         }
         catch (Exception exception)

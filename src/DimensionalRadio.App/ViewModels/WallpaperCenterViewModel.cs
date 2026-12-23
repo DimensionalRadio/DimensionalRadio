@@ -8,7 +8,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -60,6 +59,7 @@ public sealed partial class WallpaperCard(WallpaperEntry entry) : ObservableObje
         .Where(part => !string.IsNullOrWhiteSpace(part)));
 
     public bool HasAuthorLine => !string.IsNullOrWhiteSpace(AuthorLine);
+    public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     public bool HasTags => Entry.Tags.Count > 0;
 
     public string SizeText => Entry.SizeBytes > 0 ? $"{Entry.SizeBytes / 1048576.0:0.#} MB" : string.Empty;
@@ -132,7 +132,6 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
     private static readonly HttpClient Http = CreateClient();
     private static readonly HttpClient DownloadHttp = CreateDownloadClient();
-    private static readonly SemaphoreSlim ThumbnailGate = new(4, 4);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private sealed record DownloadedWallpaperRecord(string Path, string? Md5);
@@ -152,6 +151,8 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     private CancellationTokenSource _localCts = new();
     private FileSystemWatcher? _videoWatcher;
     private string? _watchedFolder;
+    private Task _onlineLoadTask = Task.CompletedTask;
+    private bool _onlineLoaded;
 
     public WallpaperCenterViewModel(RadioRuntime runtime, DownloadCenter downloads, PluginHost plugins)
     {
@@ -169,7 +170,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
         _runtime.SettingsChanged += OnSettingsChanged;
         EnsureVideoWatcher();
-        _ = LoadOnlineAsync();
+        _onlineLoadTask = LoadOnlineAsync();
     }
 
     /// <summary>窗口关闭时断开目录监听和设置订阅。</summary>
@@ -188,7 +189,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     public ObservableCollection<WallpaperCard> Wallpapers { get; } = [];
     public ObservableCollection<VideoItemVm> LocalVideos { get; } = [];
     public IReadOnlyList<string> Sections { get; } = [OnlineSection, LocalSection];
-    public IReadOnlyList<string> TagFilters { get; } = [AllTag, "推荐", "网页", "4K", "经典"];
+    public IReadOnlyList<string> TagFilters { get; } = [AllTag, "推荐", "网页", "4K"];
 
     [ObservableProperty] private string _selectedSection = OnlineSection;
     [ObservableProperty] private string _selectedTag = AllTag;
@@ -259,7 +260,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private Task RefreshAsync() => IsLocalTab ? RefreshLocalAsync() : LoadOnlineAsync();
+    private Task RefreshAsync() => IsLocalTab ? RefreshLocalAsync() : StartOnlineLoadAsync();
 
     [RelayCommand]
     private void OpenWebSdkDocs() =>
@@ -379,6 +380,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             var json = await response.Content.ReadAsStringAsync();
             var document = JsonSerializer.Deserialize<WallpaperFeedDocument>(json, JsonOptions);
             var items = document?.Items ?? [];
+            _onlineLoaded = true;
 
             var activeDownloads = _allWallpapers
                 .Where(card => card.IsDownloading)
@@ -432,6 +434,24 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             IsLoading = false;
             OnPropertyChanged(nameof(IsEmpty));
         }
+    }
+
+    private Task StartOnlineLoadAsync()
+    {
+        if (IsLoading) return _onlineLoadTask;
+        _onlineLoadTask = LoadOnlineAsync();
+        return _onlineLoadTask;
+    }
+
+    /// <summary>在线清单有没有拉成功过；没成功时选壁纸弹窗只能列本地壁纸。</summary>
+    public bool OnlineLoaded => _onlineLoaded;
+
+    /// <summary>选壁纸弹窗用：确保在线清单拉到过，返回当前在线卡片（含内置官方卡）。</summary>
+    public async Task<IReadOnlyList<WallpaperCard>> GetOnlineCardsAsync()
+    {
+        await _onlineLoadTask;
+        if (!_onlineLoaded && !IsLoading) await StartOnlineLoadAsync();
+        return [.. _allWallpapers];
     }
 
     private static WallpaperCard? CreateBuiltInOfficialWebCard()
@@ -881,7 +901,9 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         if (!card.HasLocalFile)
             await DownloadAsync(card);
 
-        var localPath = card.LocalPath;
+        var localPath = MaterializeDownloadedWeb(card.Entry, card.LocalPath);
+        if (!string.IsNullOrWhiteSpace(localPath))
+            card.LocalPath = localPath;
         if (!card.HasLocalFile || string.IsNullOrWhiteSpace(localPath))
         {
             if (string.IsNullOrWhiteSpace(StatusText)) StatusText = "先下载完再设桌面";
@@ -973,6 +995,23 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private async Task ImportWeWallpapersAsync()
+    {
+        var window = new WallpaperEngineImportWindow(_runtime, _runtime.Settings.VideoDirectory)
+        {
+            Owner = Application.Current?.MainWindow
+        };
+        var accepted = window.ShowDialog() == true;
+        if (!accepted && !window.HasChanges) return;
+
+        await RefreshLocalAsync();
+        var parts = new List<string>(2);
+        if (window.ImportedCount > 0) parts.Add($"已导入 {window.ImportedCount} 个 Wallpaper Engine 壁纸");
+        if (window.FailedCount > 0) parts.Add($"{window.FailedCount} 个失败");
+        StatusText = parts.Count > 0 ? string.Join("，", parts) : "已更新本地壁纸";
+    }
+
+    [RelayCommand]
     private async Task OpenVideoManagerAsync()
     {
         var window = new VideoManagerWindow(_runtime, _plugins)
@@ -1024,31 +1063,53 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
     /// <summary>下载到壁纸目录。链接是 QQ 分享就先换成直链，再流式落盘。</summary>
     [RelayCommand]
-    private async Task DownloadAsync(WallpaperCard? card)
+    private async Task DownloadAsync(WallpaperCard? card) => await DownloadCardAsync(card);
+
+    /// <summary>把在线壁纸下到下载目录并登记索引；成功返回本地路径，失败返回 null 并把原因写到 StatusText。</summary>
+    public async Task<string?> DownloadCardAsync(WallpaperCard? card, IProgress<double>? progress = null, CancellationToken cancel = default)
     {
-        if (card is null || card.IsDownloading) return;
+        if (card is null) return null;
+
+        // 别处已经在下同一张，等它结束直接看结果，别再开一份。
+        if (card.IsDownloading)
+        {
+            try
+            {
+                while (card.IsDownloading) await Task.Delay(150, cancel);
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
+
+            return card.HasLocalFile ? card.LocalPath : null;
+        }
 
         var entry = card.Entry;
         if (string.IsNullOrWhiteSpace(entry.Download))
         {
             StatusText = "这条没有下载地址";
-            return;
+            return null;
         }
 
         var task = _downloads.Begin($"下载「{card.Title}」");
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(task.Token, cancel);
+        var token = linked.Token;
         var previousPath = card.LocalPath;
         card.IsDownloading = true;
 
         try
         {
-            var source = await ResolveSourceAsync(entry, task.Token);
+            var source = await ResolveSourceAsync(entry, token);
             var folder = _runtime.Settings.VideoDirectory;
             Directory.CreateDirectory(folder);
             EnsureVideoWatcher();
 
-            var progress = new Progress<double>(value =>
+            var report = new Progress<double>(value =>
             {
-                if (!task.IsFinished && !task.Token.IsCancellationRequested) task.Progress = value;
+                if (task.IsFinished || token.IsCancellationRequested) return;
+                task.Progress = value;
+                progress?.Report(value);
             });
             var path = await DownloadFileAsync(
                 source.Url,
@@ -1057,13 +1118,14 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 entry,
                 folder,
                 card.LocalPath,
-                progress,
-                task.Token);
+                report,
+                token);
 
             if (previousPath is not null && !string.Equals(path, previousPath, StringComparison.OrdinalIgnoreCase))
                 StatusText = $"原文件被占用，已另存为 {Path.GetFileName(path)}";
 
-            card.LocalPath = path;
+            card.LocalPath = MaterializeDownloadedWeb(entry, path);
+            path = card.LocalPath ?? path;
             var key = IndexKey(entry);
             if (!string.IsNullOrEmpty(key))
             {
@@ -1075,36 +1137,64 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             }
             RefreshDesktopFlags();
             _downloads.Finish(task, "完成");
+            return path;
         }
-        catch (OperationCanceledException) when (task.Token.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             StatusText = "已取消";
             _downloads.Finish(task, "已取消", cancelled: true);
+            return null;
         }
         catch (QqShareException exception)
         {
             StatusText = exception.Message;
             _downloads.Finish(task, "失败", failed: true);
+            return null;
         }
         catch (TaskCanceledException)
         {
             StatusText = "下载超时";
             _downloads.Finish(task, "失败", failed: true);
+            return null;
         }
         catch (HttpRequestException)
         {
             StatusText = "下载失败，连接断了";
             _downloads.Finish(task, "失败", failed: true);
+            return null;
         }
         catch (Exception exception)
         {
             RadioLog.Warn($"壁纸下载失败：{entry.Title}", exception);
             StatusText = exception.Message;
             _downloads.Finish(task, "失败", failed: true);
+            return null;
         }
         finally
         {
             card.IsDownloading = false;
+        }
+    }
+
+    /// <summary>在线网页壁纸如果下下来的是 .drweb，先解开再交给桌面引擎。</summary>
+    private static string? MaterializeDownloadedWeb(WallpaperEntry entry, string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return path;
+        if (!string.Equals(entry.Kind, "web", StringComparison.OrdinalIgnoreCase)) return path;
+        if (!path.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase)) return path;
+        return WebWallpaperPackager.Import(path).ProjectJsonPath;
+    }
+
+    private static string? TryMaterializeDownloadedWeb(WallpaperEntry entry, string? path)
+    {
+        try
+        {
+            return MaterializeDownloadedWeb(entry, path);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn($"解开网页壁纸包失败：{path}", exception);
+            return path;
         }
     }
 
@@ -1381,7 +1471,14 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                     }
                 }
 
-                card.LocalPath = matched;
+                var ready = TryMaterializeDownloadedWeb(entry, matched);
+                card.LocalPath = ready;
+                if (!string.IsNullOrEmpty(key) && ready is not null &&
+                    !string.Equals(ready, matched, StringComparison.OrdinalIgnoreCase))
+                {
+                    _downloadIndex[key] = new DownloadedWallpaperRecord(ready, expectedMd5);
+                    dirty = true;
+                }
             }
 
             // 再处理没有可用索引的条目：只从真实存在且尚未被认领的文件里找。
@@ -1392,14 +1489,14 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 var entry = card.Entry;
                 var expectedMd5 = NormalizeMd5(entry.Md5 ?? string.Empty);
                 var matched = FindExistingMatch(entry, files, claimed, expectedMd5);
-                card.LocalPath = matched;
+                card.LocalPath = TryMaterializeDownloadedWeb(entry, matched);
 
-                if (matched is null) continue;
+                if (card.LocalPath is null) continue;
 
                 var key = IndexKey(entry);
                 if (!string.IsNullOrEmpty(key))
                 {
-                    _downloadIndex[key] = new DownloadedWallpaperRecord(matched, expectedMd5);
+                    _downloadIndex[key] = new DownloadedWallpaperRecord(card.LocalPath, expectedMd5);
                     dirty = true;
                 }
             }
@@ -1605,30 +1702,18 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         var token = cts.Token;
         try
         {
-            await ThumbnailGate.WaitAsync(token).ConfigureAwait(false);
-            try
-            {
-                token.ThrowIfCancellationRequested();
-                var bytes = File.Exists(cover)
-                    ? await File.ReadAllBytesAsync(cover, token).ConfigureAwait(false)
-                    : await Http.GetByteArrayAsync(cover, token).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
-                var image = await Task.Run(() => DecodeThumbnail(bytes), token).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
+            var image = await WallpaperCoverLoader.LoadAsync(cover, token).ConfigureAwait(false);
+            if (image is null) return;
+            token.ThrowIfCancellationRequested();
 
-                // 属性通知会直接摸到 Image 控件，必须回 UI 线程；代号对不上说明已经离屏或被新请求取代。
-                var dispatcher = Application.Current?.Dispatcher;
-                if (dispatcher is null || dispatcher.HasShutdownStarted) return;
-                await dispatcher.InvokeAsync(() =>
-                {
-                    if (card.ThumbnailGeneration == generation && !token.IsCancellationRequested)
-                        card.Thumbnail = image;
-                });
-            }
-            finally
+            // 属性通知会直接摸到 Image 控件，必须回 UI 线程；代号对不上说明已经离屏或被新请求取代。
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+            await dispatcher.InvokeAsync(() =>
             {
-                ThumbnailGate.Release();
-            }
+                if (card.ThumbnailGeneration == generation && !token.IsCancellationRequested)
+                    card.Thumbnail = image;
+            });
         }
         catch (OperationCanceledException)
         {
@@ -1664,19 +1749,6 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
             if (!released) cts.Dispose();
         }
-    }
-
-    private static ImageSource DecodeThumbnail(byte[] bytes)
-    {
-        using var stream = new MemoryStream(bytes);
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.DecodePixelWidth = 720;
-        image.StreamSource = stream;
-        image.EndInit();
-        image.Freeze();
-        return image;
     }
 
     private static HttpClient CreateClient()

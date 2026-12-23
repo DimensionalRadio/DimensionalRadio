@@ -2,7 +2,6 @@ using Lyricify.Lyrics.Decrypter.Krc;
 using Lyricify.Lyrics.Parsers;
 using Lyricify.Lyrics.Searchers;
 using KugouApi = Lyricify.Lyrics.Providers.Web.Kugou.Api;
-using LrclibApi = Lyricify.Lyrics.Providers.Web.LRCLIB.Api;
 using NeteaseApi = Lyricify.Lyrics.Providers.Web.Netease.Api;
 using QQMusicApi = Lyricify.Lyrics.Providers.Web.QQMusic.Api;
 
@@ -14,20 +13,20 @@ internal enum Source
     Netease,
     QQMusic,
     Kugou,
-    Lrclib
+    Lrclib,
+    Integrated
 }
 
 /// <summary>
-/// 一个源找下来的结果：命中的词，和那首歌的匹配分。
-/// 没拿到词的也把分数带上，几个源并列跑坏掉时看日志方便。
+/// 一个源找下来的结果：命中的词。身份匹配分随文档带在 MatchScore 上，没拿到词就交个空结果。
 /// </summary>
-internal readonly record struct SourceHit(Source Source, LyricDocument? Document, int Score);
+internal readonly record struct SourceHit(Source Source, LyricDocument? Document);
 
 /// <summary>
-/// 五个在线源各一条取词路径：搜候选 → 挑最像的 → 取词 → 交给 LyricParser 归一。
+/// 六个在线源各一条取词路径：搜候选 → 挑最像的 → 取词 → 交给 LyricParser 归一。
 ///
 /// 各站给的东西不一样：Apple 逐字是官方 TTML，网易云是 LRC 或逐字 YRC，QQ 是 QRC，
-/// 酷狗是加密的 KRC，LRCLIB 是标准 LRC。差异都收在这几个方法里，
+/// 酷狗是加密的 KRC，LRCLIB 是标准 LRC，整合源收着 lrcmux 和 PetitLyrics。差异都收在这几个方法里，
 /// 上层只管把开着的源一起发出去、按分数挑。
 /// </summary>
 internal static class LyricsSources
@@ -48,6 +47,8 @@ internal static class LyricsSources
         Source.Netease => "网易云",
         Source.QQMusic => "QQ 音乐",
         Source.Kugou => "酷狗",
+        Source.Lrclib => "LRCLIB",
+        Source.Integrated => IntegratedLyricsSource.DisplayName(),
         _ => "LRCLIB"
     };
 
@@ -59,6 +60,8 @@ internal static class LyricsSources
             Source.Netease => FindNeteaseAsync(request, options, token),
             Source.QQMusic => FindQQMusicAsync(request, options, qqRateLimit, token),
             Source.Kugou => FindKugouAsync(request, options, token),
+            Source.Lrclib => FindLrclibAsync(request, options, token),
+            Source.Integrated => IntegratedLyricsSource.FindAsync(request, options, token),
             _ => FindLrclibAsync(request, options, token)
         };
 
@@ -72,7 +75,7 @@ internal static class LyricsSources
         if (!string.IsNullOrWhiteSpace(request.NetEaseSongId))
         {
             id = request.NetEaseSongId.Trim();
-            score = 1000;
+            score = 100;
             Log?.Invoke($"网易云源：命中内存 songId={id}，直接拉取歌词");
         }
         else
@@ -82,7 +85,7 @@ internal static class LyricsSources
 
             if (best is not NeteaseSearchResult { Id: var matchedId } || string.IsNullOrEmpty(matchedId))
             {
-                return new SourceHit(Source.Netease, null, matchScore);
+                return new SourceHit(Source.Netease, null);
             }
 
             id = matchedId;
@@ -93,13 +96,13 @@ internal static class LyricsSources
 
         token.ThrowIfCancellationRequested();
 
-        if (lyric is null || lyric.Nolyric) return new SourceHit(Source.Netease, null, score);
+        if (lyric is null || lyric.Nolyric) return new SourceHit(Source.Netease, null);
 
         var wordLevel = lyric.Yrc?.Lyric;
         var useWordLevel = !string.IsNullOrWhiteSpace(wordLevel);
         var main = useWordLevel ? wordLevel : lyric.Lrc?.Lyric;
 
-        if (string.IsNullOrWhiteSpace(main)) return new SourceHit(Source.Netease, null, score);
+        if (string.IsNullOrWhiteSpace(main)) return new SourceHit(Source.Netease, null);
 
         var data = useWordLevel ? YrcParser.Parse(main) : LrcParser.Parse(main);
 
@@ -108,7 +111,8 @@ internal static class LyricsSources
             LyricParser.TranslationMap(lyric.Romalrc?.Lyric), useWordLevel ? null : main);
 
         // 把匹配到的网易云 ID 随词带出去，宿主用它查当前这首歌的评论区。
-        return new SourceHit(Source.Netease, document is null ? null : document with { NetEaseSongId = id }, score);
+        return new SourceHit(Source.Netease,
+            document is null ? null : document with { NetEaseSongId = id, MatchScore = score });
     }
 
     /// <summary>QQ 音乐：默认带限流退避（可在开发者选项里开关），拿到候选后挑最像的，取 QRC 和译文。</summary>
@@ -120,7 +124,7 @@ internal static class LyricsSources
             if (DateTimeOffset.Now < _qqCoolUntil)
             {
                 Log?.Invoke($"QQ 音乐源限流冷却中（剩 {(_qqCoolUntil - DateTimeOffset.Now).TotalSeconds:0}s），跳过");
-                return new SourceHit(Source.QQMusic, null, 0);
+                return new SourceHit(Source.QQMusic, null);
             }
         }
         else
@@ -138,7 +142,7 @@ internal static class LyricsSources
             else _qqEmptyStreak = 0;
         }
 
-        if (best is not QQMusicSearchResult qq) return new SourceHit(Source.QQMusic, null, score);
+        if (best is not QQMusicSearchResult qq) return new SourceHit(Source.QQMusic, null);
 
         var api = new QQMusicApi();
         var lyrics = await QqLyricsClient.FetchAsync(qq.Id, token);
@@ -155,14 +159,14 @@ internal static class LyricsSources
             translation = legacy?.Trans;
         }
 
-        if (string.IsNullOrWhiteSpace(main)) return new SourceHit(Source.QQMusic, null, score);
+        if (string.IsNullOrWhiteSpace(main)) return new SourceHit(Source.QQMusic, null);
 
         var data = QrcParser.Parse(main);
 
         var document = LyricParser.Build(data, DisplayName(Source.QQMusic), request.DurationSeconds, options,
             LyricParser.TranslationMap(translation), lyrics?.Romanization);
 
-        return new SourceHit(Source.QQMusic, document, score);
+        return new SourceHit(Source.QQMusic, document is null ? null : document with { MatchScore = score });
     }
 
     /// <summary>酷狗：先按曲目 hash 找歌词候选，挑时长最接近的，再下载解密成 KRC。</summary>
@@ -174,7 +178,7 @@ internal static class LyricsSources
 
         if (best is not KugouSearchResult { Hash: var hash } || string.IsNullOrEmpty(hash))
         {
-            return new SourceHit(Source.Kugou, null, score);
+            return new SourceHit(Source.Kugou, null);
         }
 
         var duration = request.DurationSeconds is { } seconds ? (int)Math.Round(seconds) : (int?)null;
@@ -184,20 +188,20 @@ internal static class LyricsSources
 
         // 这两个字段按 HTTP 习惯回 200，别只认 0。
         if (response is not { Status: 200 } || response.Candidates is not { Count: > 0 } all)
-            return new SourceHit(Source.Kugou, null, score);
+            return new SourceHit(Source.Kugou, null);
 
         var usable = all
             .Where(candidate => !string.IsNullOrWhiteSpace(candidate.Id) && !string.IsNullOrWhiteSpace(candidate.AccessKey))
             .OrderBy(candidate => duration is { } target ? Math.Abs(candidate.Duration - target) : 0)
             .FirstOrDefault();
 
-        if (usable is null) return new SourceHit(Source.Kugou, null, score);
+        if (usable is null) return new SourceHit(Source.Kugou, null);
 
         var krc = await Helper.GetLyricsAsync(usable.Id, usable.AccessKey);
 
         token.ThrowIfCancellationRequested();
 
-        if (string.IsNullOrWhiteSpace(krc)) return new SourceHit(Source.Kugou, null, score);
+        if (string.IsNullOrWhiteSpace(krc)) return new SourceHit(Source.Kugou, null);
 
         var data = KrcParser.Parse(krc);
 
@@ -205,12 +209,12 @@ internal static class LyricsSources
         var document = LyricParser.Build(data, DisplayName(Source.Kugou), request.DurationSeconds, options,
             romanizations: LyricParser.TranslationMap(KugouRomanization.Extract(krc)));
 
-        return new SourceHit(Source.Kugou, document, score);
+        return new SourceHit(Source.Kugou, document is null ? null : document with { MatchScore = score });
     }
 
     /// <summary>
-    /// LRCLIB：按曲名、歌手、时长一次查回候选，只有带时间轴的 lrc 能用，纯文本对不上进度。
-    /// 搜索词走按来源分流后的清洗值；LRCLIB 按标题精确检索，括号多一个就一条都搜不到，
+    /// LRCLIB：按曲名、歌手、专辑查回候选，优先拿带逐词 lyricsfile 的那份，没有就退回同步 LRC；
+    /// 纯文本对不上进度，直接不要。搜索词走按来源分流后的清洗值；LRCLIB 按标题精确检索，
     /// QQ 来源剥完别名括号后仍没结果时用原词再兜底一次。
     /// </summary>
     private static async Task<SourceHit> FindLrclibAsync(LyricRequest request, CleaningOptions options,
@@ -220,33 +224,36 @@ internal static class LyricsSources
         var artist = string.Join(" ", LyricCleaning.SplitArtists(request.Artist)
             .Select(value => LyricsSourcePolicy.CleanArtistName(value, request)));
 
-        var items = await new LrclibApi().Search(title, artist, request.Album, request.DurationSeconds);
+        var items = await LrclibClient.SearchAsync(title, artist, request.Album, token);
 
         if ((items is null || items.Count == 0) && LyricsSourcePolicy.IsQQMusic(request.PlaybackSourceId))
-        {
-            items = await new LrclibApi().Search(request.Title, request.Artist, request.Album, request.DurationSeconds);
-        }
+            items = await LrclibClient.SearchAsync(request.Title, request.Artist, request.Album, token);
 
         token.ThrowIfCancellationRequested();
 
-        if (items is not { Count: > 0 }) return new SourceHit(Source.Lrclib, null, 0);
+        if (items is not { Count: > 0 }) return new SourceHit(Source.Lrclib, null);
 
         var best = items
             .Select(item => (Item: item, Score: LyricMatch.Score(request, item.TrackName,
-                [item.ArtistName], item.AlbumName, item.Duration)))
+                item.ArtistName is null ? null : [item.ArtistName], item.AlbumName, item.Duration)))
             .Where(scored => scored.Score >= LyricMatch.MinimumScore && !scored.Item.Instrumental
-                && !string.IsNullOrWhiteSpace(scored.Item.SyncedLyrics))
+                && !string.IsNullOrWhiteSpace(scored.Item.EnhancedLrc ?? scored.Item.SyncedLyrics))
             .OrderByDescending(scored => scored.Score)
+            .ThenByDescending(scored => scored.Item.EnhancedLrc is not null)
+            .ThenBy(scored => request.DurationSeconds is { } duration
+                ? Math.Abs(scored.Item.Duration - duration)
+                : 0)
             .FirstOrDefault();
 
-        if (best.Item?.SyncedLyrics is not { } synced) return new SourceHit(Source.Lrclib, null, best.Score);
+        if (best.Item is null) return new SourceHit(Source.Lrclib, null);
 
-        var data = LrcParser.Parse(synced);
+        var text = best.Item.EnhancedLrc ?? best.Item.SyncedLyrics!;
+        var data = LrcParser.Parse(text);
 
         var document = LyricParser.Build(data, DisplayName(Source.Lrclib), request.DurationSeconds, options,
-            enhancedLrc: synced);
+            enhancedLrc: text);
 
-        return new SourceHit(Source.Lrclib, document, best.Score);
+        return new SourceHit(Source.Lrclib, document is null ? null : document with { MatchScore = best.Score });
     }
 
     /// <summary>

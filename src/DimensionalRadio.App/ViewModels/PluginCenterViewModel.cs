@@ -274,6 +274,9 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             OpenPluginSettingsRequested?.Invoke(this, id);
     }
 
+    [RelayCommand]
+    private void ReloadPlugins() => _host.Reload();
+
     private string? FindConfigurablePluginId(PluginEntry entry)
     {
         var loaded = _host.Loaded.FirstOrDefault(p =>

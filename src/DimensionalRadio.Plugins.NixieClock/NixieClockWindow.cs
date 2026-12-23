@@ -21,9 +21,6 @@ using DimensionalRadio.Plugins.Shared;
 
 namespace DimensionalRadio.Plugins.NixieClock;
 
-/// <summary>窗口位置记忆。Manual 为真表示用户拖过，不再按默认落点摆。</summary>
-internal sealed record NixieWindowMemory(double Left, double Top, bool Manual);
-
 /// <summary>当前生效的一组显示配置。</summary>
 internal sealed record NixieConfig(
     bool Topmost, bool PinToDesktop, bool ShowSeconds, bool Use24Hour, double TubeHeight, bool ShowBackground,
@@ -1135,11 +1132,11 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
     /// <summary>没拖过就顶部居中；拖过落回记忆的位置。</summary>
     private void Place()
     {
-        var memory = ReadMemory();
-        if (memory is { Manual: true })
+        var slot = PanelPlacement.Restore(PanelPlacement.Read(MemoryPath), this, Width, Height);
+        if (slot is not null)
         {
-            Left = memory.Left;
-            Top = memory.Top;
+            Left = slot.Left;
+            Top = slot.Top;
             _placed = true;
             return;
         }
@@ -1155,30 +1152,7 @@ internal sealed class NixieClockWindow : Window, IManagedPanelWindow
         if (_closed || !IsVisible) return;
 
         UpdateButtonEdge();
-
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(MemoryPath)!);
-            var memory = new NixieWindowMemory(Left, Top, Manual: true);
-            File.WriteAllText(MemoryPath, JsonSerializer.Serialize(memory));
-        }
-        catch
-        {
-            // 记忆写不进去就算了，别让日志问题影响时钟本身。
-        }
-    }
-
-    private static NixieWindowMemory? ReadMemory()
-    {
-        try
-        {
-            if (!File.Exists(MemoryPath)) return null;
-            return JsonSerializer.Deserialize<NixieWindowMemory>(File.ReadAllText(MemoryPath));
-        }
-        catch
-        {
-            return null;
-        }
+        PanelPlacement.Remember(MemoryPath, this, Left, Top);
     }
 
     protected override void OnClosed(EventArgs e)

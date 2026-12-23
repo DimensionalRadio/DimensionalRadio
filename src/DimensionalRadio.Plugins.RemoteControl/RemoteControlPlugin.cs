@@ -68,8 +68,8 @@ public sealed class RemoteControlPlugin : ILyricsPanelPlugin, IOpenSourcePlugin,
     [
         new("enabled", "启用远程控制", "在局域网开放 HTTP / WebSocket 遥控入口", PluginSettingType.Flag, "false"),
         new("port", "监听端口", "默认 17890，需放行局域网入站", PluginSettingType.Text, "17890", ShowWhen: "enabled=true"),
-        new("show-pairing", "显示配对二维码", "弹出局域网扫码直连窗口", PluginSettingType.Flag, "false", ShowWhen: "enabled=true"),
-        new("show-toast", "显示远程操作提示", "远程操作时显示轻量提示", PluginSettingType.Flag, "true", ShowWhen: "enabled=true")
+        new("show-pairing", "显示配对二维码", "弹出局域网扫码直连窗口", PluginSettingType.Flag, "false", Group: "提示与配对", ShowWhen: "enabled=true"),
+        new("show-toast", "显示远程操作提示", "远程操作时显示轻量提示", PluginSettingType.Flag, "true", Group: "提示与配对", ShowWhen: "enabled=true")
     ];
 
     public void Initialize(IPluginContext context)

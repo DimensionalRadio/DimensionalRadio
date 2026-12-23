@@ -40,14 +40,14 @@ public sealed class LyricsPanelPlugin : ILyricsPanelPlugin, ILockablePanelPlugin
     public IReadOnlyList<PluginSetting> Settings { get; } =
     [
         new("enabled", "启用歌词面板", "", PluginSettingType.Flag, "false"),
-        new("translation", "显示译文", "", PluginSettingType.Flag, "true"),
-        new("romanization", "显示罗马音", "", PluginSettingType.Flag, "true"),
-        new("background", "显示和声", "", PluginSettingType.Flag, "true"),
-        new("autoInverse", "自动反色", "按背景亮度切换深浅字色", PluginSettingType.Flag, "true"),
-        new("clickThrough", "点击穿透", "锁定后点击穿透至桌面", PluginSettingType.Flag, "false"),
-        new("pinToDesktop", "固定于桌面", "贴在桌面底层，不遮挡其他窗口", PluginSettingType.Flag, "false"),
-        new("topmost", "窗口置顶", "", PluginSettingType.Flag, "true", null, null, null, "pinToDesktop=false"),
-        new("locked", "锁定位置", "", PluginSettingType.Flag, "false")
+        new("translation", "显示译文", "", PluginSettingType.Flag, "true", Group: "显示内容"),
+        new("romanization", "显示罗马音", "", PluginSettingType.Flag, "true", Group: "显示内容"),
+        new("background", "显示和声", "", PluginSettingType.Flag, "true", Group: "显示内容"),
+        new("autoInverse", "自动反色", "按背景亮度切换深浅字色", PluginSettingType.Flag, "true", Group: "外观"),
+        new("pinToDesktop", "固定于桌面", "贴在桌面底层，不遮挡其他窗口", PluginSettingType.Flag, "false", Group: "位置与窗口"),
+        new("topmost", "窗口置顶", "", PluginSettingType.Flag, "true", Group: "位置与窗口", ShowWhen: "pinToDesktop=false"),
+        new("clickThrough", "点击穿透", "锁定后点击穿透至桌面", PluginSettingType.Flag, "false", Group: "位置与窗口"),
+        new("locked", "锁定位置", "", PluginSettingType.Flag, "false", Group: "位置与窗口")
     ];
 
     public void Initialize(IPluginContext context) => _context = context;

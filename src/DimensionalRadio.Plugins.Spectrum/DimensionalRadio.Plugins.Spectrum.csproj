@@ -17,6 +17,7 @@
   <ItemGroup>
     <!-- 桌面挂件共用的点击穿透命中测试与频谱渲染器 -->
     <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelClickThrough.cs" Link="PanelClickThrough.cs" />
+    <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelPlacement.cs" Link="PanelPlacement.cs" />
     <Compile Include="..\DimensionalRadio.Plugins.Shared\SpectrumFollowers.cs" Link="SpectrumFollowers.cs" />
     <Compile Include="..\DimensionalRadio.Plugins.Shared\SpectrumPresenter.cs" Link="SpectrumPresenter.cs" />
   </ItemGroup>

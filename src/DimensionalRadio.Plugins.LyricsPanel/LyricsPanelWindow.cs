@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -20,9 +19,6 @@ using DimensionalRadio.Plugins.Shared;
 using Ellipse = System.Windows.Shapes.Ellipse;
 
 namespace DimensionalRadio.Plugins.LyricsPanel;
-
-/// <summary>窗口位置的记忆。Manual 为真表示用户拖过，不再按默认落点摆。</summary>
-internal sealed record PanelWindowMemory(double Left, double Top, bool Manual);
 
 /// <summary>
 /// 歌词面板窗口。词、行号、句内进度都由宿主每帧推过来，这里只管排版和动画：
@@ -102,7 +98,8 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
     private readonly AdaptiveToneWatcher? _toneWatcher;
     private readonly Grid _surface;
     private readonly bool _embedded;
-    private readonly bool _leftAligned;
+    private string _alignment;
+    private StackPanel? _breathRow;
 
     // 和声三层：底字常在，唱过的字一层，正在唱的那个字单独一层。
     private readonly TextBlock _background = SubText(12.5, 0.75, FontWeights.Normal, null);
@@ -162,15 +159,9 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         bool leftAligned = false)
     {
         _embedded = embedded;
-        _leftAligned = leftAligned;
+        _alignment = leftAligned ? "Left" : "Center";
         _writeSetting = writeSetting;
-
-        // 演出里歌词靠左起排，桌面挂件仍是居中；只改对齐，逐字量格跟着同一个块走。
-        if (leftAligned)
-        {
-            foreach (var block in new[] { _background, _backgroundDone, _backgroundCurrent, _translation, _romanization })
-                block.TextAlignment = TextAlignment.Left;
-        }
+        ApplyAlignmentVisuals();
         _locked = readSetting("locked") is "1" or "true" or "True";
         _autoInverse = readSetting("autoInverse") is not ("0" or "false" or "False");
 
@@ -210,7 +201,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         echoGroup.Children.Add(_echoScale);
         echoGroup.Children.Add(_echoMove);
         _echoLayer.RenderTransform = echoGroup;
-        _echoLayer.RenderTransformOrigin = _leftAligned ? new Point(0, 0.5) : new Point(0.5, 0.5);
+        _echoLayer.RenderTransformOrigin = LineOrigin;
         _echoLayer.IsHitTestVisible = false;
         _echoLayer.Opacity = 0;
         _echoLayer.Visibility = Visibility.Collapsed;
@@ -488,6 +479,54 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         if (subtitlesChanged) UpdateSubtitles(_activeIndex);
     }
 
+    /// <summary>演出版式改译文、罗马音、和声和对齐。桌面挂件仍走自己的设置，不经过这里。</summary>
+    public void SetDisplay(bool translation, bool romanization, string alignment, bool showBackground = true)
+    {
+        if (_closed) return;
+
+        var next = alignment is "Center" or "Right" ? alignment : "Left";
+        var alignmentChanged = !string.Equals(_alignment, next, StringComparison.Ordinal);
+        var subtitlesChanged = translation != _showTranslation
+            || romanization != _showRomanization
+            || showBackground != _showBackground;
+        if (!alignmentChanged && !subtitlesChanged) return;
+
+        _showTranslation = translation;
+        _showRomanization = romanization;
+        _showBackground = showBackground;
+        if (alignmentChanged)
+        {
+            _alignment = next;
+            ApplyAlignmentVisuals();
+            if (_document is not null) Rebuild(_document);
+        }
+
+        UpdateSubtitles(_activeIndex);
+    }
+
+    private bool IsLeftAligned => _alignment == "Left";
+    private bool IsRightAligned => _alignment == "Right";
+    private TextAlignment LineTextAlignment => IsLeftAligned ? TextAlignment.Left : IsRightAligned ? TextAlignment.Right : TextAlignment.Center;
+    private Point LineOrigin => IsLeftAligned ? new Point(0, 0.5) : IsRightAligned ? new Point(1, 0.5) : new Point(0.5, 0.5);
+
+    private void ApplyAlignmentVisuals()
+    {
+        foreach (var block in new[] { _background, _backgroundDone, _backgroundCurrent, _translation, _romanization })
+            block.TextAlignment = LineTextAlignment;
+
+        _echoLayer.RenderTransformOrigin = LineOrigin;
+        _dots.RenderTransformOrigin = LineOrigin;
+        if (_breathRow is not null)
+        {
+            _breathRow.HorizontalAlignment = IsLeftAligned ? HorizontalAlignment.Left
+                : IsRightAligned ? HorizontalAlignment.Right
+                : HorizontalAlignment.Center;
+            _breathRow.Margin = IsLeftAligned ? new Thickness(-6, 0, 0, 0)
+                : IsRightAligned ? new Thickness(0, 0, -6, 0)
+                : new Thickness(0);
+        }
+    }
+
     /// <summary>取面板里每行文字之间的空带。取窗外两侧会把旁边亮着的菜单、窗口也算进来，字色就会判反。</summary>
     private IReadOnlyList<Int32Rect> ToneRegions()
     {
@@ -755,7 +794,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
             Height = TextHeight,
             // 左对齐时以左缘为缩放轴，当前句放大后右扩，不会被推到面板外；
             // 居中布局仍按原来的中心轴放大。
-            RenderTransformOrigin = _leftAligned ? new Point(0, 0.5) : new Point(0.5, 0.5),
+            RenderTransformOrigin = LineOrigin,
             IsHitTestVisible = false
         };
         root.Children.Add(baseText);
@@ -813,7 +852,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         var block = new TextBlock
         {
             Width = _layoutWidth,
-            TextAlignment = _leftAligned ? TextAlignment.Left : TextAlignment.Center,
+            TextAlignment = LineTextAlignment,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             FontFamily = LyricsFont,
@@ -897,7 +936,9 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         if (glyphs.Count == 0 && text.Length > 0)
         {
             var width = Math.Max(1, TextWidth(measure, text, FontWeights.SemiBold) + 0.5);
-            var left = _leftAligned ? 0 : Math.Max(0, (_layoutWidth - width) / 2);
+            var left = IsLeftAligned ? 0
+                : IsRightAligned ? Math.Max(0, _layoutWidth - width)
+                : Math.Max(0, (_layoutWidth - width) / 2);
             glyphs.Add(CreateGlyph(text, left, width, line.Start, line.End, false, layer,
                 baseColor, primaryColor));
         }
@@ -1282,8 +1323,8 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         const double marqueeShare = 0.75;
         var span = Math.Max(0.1, (view.Source.End - view.Source.Start) * marqueeShare);
         var progress = Math.Clamp(elapsed / span, 0, 1);
-        var from = _leftAligned ? 0 : view.MarqueeOverflow / 2;
-        var to = _leftAligned ? -view.MarqueeOverflow : -view.MarqueeOverflow / 2;
+        var from = IsLeftAligned ? 0 : IsRightAligned ? view.MarqueeOverflow : view.MarqueeOverflow / 2;
+        var to = IsLeftAligned ? -view.MarqueeOverflow : IsRightAligned ? 0 : -view.MarqueeOverflow / 2;
 
         view.Slide.X = from + (to - from) * progress;
     }
@@ -1860,10 +1901,14 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            HorizontalAlignment = _leftAligned ? HorizontalAlignment.Left : HorizontalAlignment.Center,
+            HorizontalAlignment = IsLeftAligned ? HorizontalAlignment.Left
+                : IsRightAligned ? HorizontalAlignment.Right
+                : HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            // 左对齐时把第一颗点的外边距吃掉，三点跟歌词左缘起在同一条线上。
-            Margin = _leftAligned ? new Thickness(-6, 0, 0, 0) : new Thickness(0)
+            // 左对齐时把第一颗点的外边距吃掉，三点跟歌词左缘起在同一条线上；右对齐同理贴右缘。
+            Margin = IsLeftAligned ? new Thickness(-6, 0, 0, 0)
+                : IsRightAligned ? new Thickness(0, 0, -6, 0)
+                : new Thickness(0)
         };
         var dots = new Ellipse[3];
 
@@ -1889,13 +1934,14 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
     {
         var breath = CreateBreathingDots();
         _gapDots = breath.Dots;
+        _breathRow = breath.Row;
         _dots.Width = _layoutWidth;
         _dots.Height = TextHeight;
         _dots.Children.Add(breath.Row);
         _dots.HorizontalAlignment = HorizontalAlignment.Left;
         _dots.VerticalAlignment = VerticalAlignment.Top;
         _dots.RenderTransform = _dotsScale;
-        _dots.RenderTransformOrigin = _leftAligned ? new Point(0, 0.5) : new Point(0.5, 0.5);
+        _dots.RenderTransformOrigin = LineOrigin;
         _dots.Margin = new Thickness(0);
         _dots.Opacity = 0;
         _dots.Visibility = Visibility.Collapsed;
@@ -2147,11 +2193,11 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
     /// <summary>有记忆用记忆，没有摆到工作区底部居中，往上留一点给任务栏。</summary>
     private void PlaceInitial()
     {
-        var memory = ReadMemory();
-        if (memory is { Manual: true })
+        var slot = PanelPlacement.Restore(PanelPlacement.Read(MemoryPath), this, Width, Height);
+        if (slot is not null)
         {
-            Left = memory.Left;
-            Top = memory.Top;
+            Left = slot.Left;
+            Top = slot.Top;
             _placed = true;
             return;
         }
@@ -2167,28 +2213,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
         if (_closed || !_placed) return;
 
         UpdateButtonEdge();
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(MemoryPath)!);
-            File.WriteAllText(MemoryPath, JsonSerializer.Serialize(new PanelWindowMemory(Left, Top, Manual: true)));
-        }
-        catch (Exception)
-        {
-            // 位置记不住就记不住，下次回到默认落点，不值得弹错。
-        }
-    }
-
-    private static PanelWindowMemory? ReadMemory()
-    {
-        try
-        {
-            if (!File.Exists(MemoryPath)) return null;
-            return JsonSerializer.Deserialize<PanelWindowMemory>(File.ReadAllText(MemoryPath));
-        }
-        catch (Exception)
-        {
-            return null;
-        }
+        PanelPlacement.Remember(MemoryPath, this, Left, Top);
     }
 
     private static MenuItem MenuItem(string header, Action click)

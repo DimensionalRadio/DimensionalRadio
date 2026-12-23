@@ -788,8 +788,13 @@
                                VerticalAlignment="Center" />
 
                     <!-- 频谱走插件面板，和唱片共用同一个工厂 -->
-                    <Border x:Name="CrimeSpectrumHost" Grid.Row="1" Grid.Column="1" Height="44"
-                            Margin="12,12,12,0" ClipToBounds="True" />
+                    <Grid Grid.Row="1" Grid.Column="1" Height="44" Margin="12,12,12,0">
+                        <Border x:Name="CrimeSpectrumHost" ClipToBounds="True" />
+                        <TextBlock x:Name="CrimeSpectrumMissing" Text="需要频谱插件"
+                                   Foreground="#80FFFFFF" FontSize="{StaticResource Fs12}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Visibility="Collapsed" />
+                    </Grid>
                 </Grid>
             </StackPanel>
         </Grid>
@@ -1065,6 +1070,10 @@
         <Grid x:Name="VinylSpectrumLayer" Height="96" VerticalAlignment="Bottom"
               Visibility="{Binding IsVinylSpectrumVisible, Converter={StaticResource BoolToVisibility}}">
             <Border x:Name="VinylSpectrumHost" ClipToBounds="True" />
+            <TextBlock x:Name="VinylSpectrumMissing" Text="需要频谱插件"
+                       Foreground="#80FFFFFF" FontSize="{StaticResource Fs14}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Visibility="Collapsed" />
         </Grid>
         </Grid>
         </Grid>

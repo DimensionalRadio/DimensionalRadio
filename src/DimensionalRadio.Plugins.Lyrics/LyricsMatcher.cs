@@ -7,7 +7,7 @@ internal static class LyricsMatcher
 {
     /// <summary>
     /// 挑最像的一条，连分数一起给出来。
-    /// 几个源并列搜的时候，靠这个分数在源之间比高低。
+    /// 几个源之间再叠加内容质量分算总分，这个分数只当身份分用。
     /// </summary>
     public static (ISearchResult? Result, int Score) PickBest(LyricRequest request, List<ISearchResult>? candidates)
     {

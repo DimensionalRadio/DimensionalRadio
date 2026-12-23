@@ -40,12 +40,4 @@
     <EmbeddedResource Include="Media\Notes\tracks.v1.json" LogicalName="DimensionalRadio.Core.Media.Notes.tracks.v1.json" />
   </ItemGroup>
 
-  <!-- WebView2 包默认把 WPF/WinForms 包装程序集也塞给 Core，Core 只用 CoreWebView2，去掉免得拉进 WindowsBase 5.0 冲突。 -->
-  <Target Name="TrimWebView2DesktopReferences" BeforeTargets="ResolveAssemblyReferences">
-    <ItemGroup>
-      <_WebView2DesktopReference Include="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf' Or '%(Filename)' == 'Microsoft.Web.WebView2.WinForms'" />
-      <Reference Remove="@(_WebView2DesktopReference)" />
-    </ItemGroup>
-  </Target>
-
 </Project>

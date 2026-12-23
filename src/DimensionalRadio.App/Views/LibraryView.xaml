@@ -61,9 +61,13 @@
                 </StackPanel>
 
                 <!-- 作品列表 -->
+                <!-- 虚拟化要求按项滚动；关掉 CanContentScroll 会让整列作品连同缩略图一次全生成。 -->
                 <ListBox x:Name="WorkList" Grid.Row="1" Style="{StaticResource PlainList}" ItemsSource="{Binding Works}"
                          SelectedItem="{Binding SelectedWork}"
-                         ScrollViewer.CanContentScroll="False"
+                         ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.ScrollUnit="Pixel"
                          ScrollViewer.VerticalScrollBarVisibility="Hidden">
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem">

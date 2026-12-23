@@ -25,9 +25,4 @@
     <ProjectReference Include="..\..\src\DimensionalRadio.Core\DimensionalRadio.Core.csproj" />
   </ItemGroup>
 
-
-  <ItemGroup>
-    <ProjectReference Include="..\..\src\DimensionalRadio.Plugins.Bilibili\DimensionalRadio.Plugins.Bilibili.csproj" />
-  </ItemGroup>
-
 </Project>

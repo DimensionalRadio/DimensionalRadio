@@ -1,6 +1,5 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -27,8 +26,6 @@ internal sealed record WeatherWidgetConfig(
     bool Topmost,
     bool Locked,
     bool ClickThrough);
-
-internal sealed record WeatherWindowMemory(double Left, double Top, bool Manual);
 
 /// <summary>
 /// 动态天气桌面挂件窗口：毛玻璃圆角卡片、实时天气粒子、窗口拖拽惯性、昼夜配色自适应与未来预报。
@@ -772,23 +769,13 @@ internal sealed class DynamicWeatherWindow : Window, IManagedPanelWindow
 
     private void RestorePosition()
     {
-        try
+        var slot = PanelPlacement.Restore(PanelPlacement.Read(MemoryPath), this, CardWidth, 160);
+        if (slot is not null)
         {
-            if (File.Exists(MemoryPath))
-            {
-                var mem = JsonSerializer.Deserialize<WeatherWindowMemory>(File.ReadAllText(MemoryPath));
-                if (mem is not null && mem.Manual)
-                {
-                    Left = mem.Left;
-                    Top = mem.Top;
-                    _manualMoved = true;
-                    return;
-                }
-            }
-        }
-        catch
-        {
-            // 读位置失败落回默认
+            Left = slot.Left;
+            Top = slot.Top;
+            _manualMoved = true;
+            return;
         }
 
         var area = SystemParameters.WorkArea;
@@ -796,17 +783,8 @@ internal sealed class DynamicWeatherWindow : Window, IManagedPanelWindow
         Top = area.Top + 28;
     }
 
-    private void SavePosition()
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(MemoryPath)!);
-            File.WriteAllText(MemoryPath, JsonSerializer.Serialize(new WeatherWindowMemory(Left, Top, _manualMoved)));
-        }
-        catch
-        {
-        }
-    }
+    private void SavePosition() =>
+        PanelPlacement.Remember(MemoryPath, this, Left, Top, manual: _manualMoved);
 
     protected override void OnClosed(EventArgs e)
     {

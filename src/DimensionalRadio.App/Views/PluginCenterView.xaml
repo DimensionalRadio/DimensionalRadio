@@ -643,9 +643,14 @@
                                    FontSize="{StaticResource Fs12}" Foreground="{DynamicResource MutedBrush}"
                                    VerticalAlignment="Center" Margin="12,0,0,0" />
                     </StackPanel>
-                    <Button Grid.Column="1" Content="打开扩展目录" Style="{StaticResource GhostButton}"
-                            Padding="10,5" VerticalAlignment="Center"
-                            Command="{Binding OpenPluginDirectoryCommand}" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button Content="重载扩展" Style="{StaticResource GhostButton}"
+                                Padding="10,5" VerticalAlignment="Center"
+                                Command="{Binding ReloadPluginsCommand}" />
+                        <Button Content="打开扩展目录" Style="{StaticResource GhostButton}"
+                                Padding="10,5" VerticalAlignment="Center" Margin="8,0,0,0"
+                                Command="{Binding OpenPluginDirectoryCommand}" />
+                    </StackPanel>
                 </Grid>
             </Border>
         </Grid>

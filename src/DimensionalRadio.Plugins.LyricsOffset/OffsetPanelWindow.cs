@@ -4,7 +4,6 @@
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -16,9 +15,6 @@ using System.Windows.Shell;
 using DimensionalRadio.Plugins.Shared;
 
 namespace DimensionalRadio.Plugins.LyricsOffset;
-
-/// <summary>窗口位置的记忆。Manual 为真表示用户拖过，不再按默认落点摆。</summary>
-internal sealed record PanelWindowMemory(double Left, double Top, bool Manual);
 
 /// <summary>
 /// 偏移控制胶囊。布局固定 [− 0.5] [数值] [+ 0.5] [归零]，点按钮写回 offset 设置，
@@ -275,11 +271,11 @@ internal sealed class OffsetPanelWindow : Window, IManagedPanelWindow
     /// <summary>有记忆用记忆，没有摆到工作区底部居中。</summary>
     private void PlaceInitial()
     {
-        var memory = ReadMemory();
-        if (memory is { Manual: true })
+        var slot = PanelPlacement.Restore(PanelPlacement.Read(MemoryPath), this, Width, Height);
+        if (slot is not null)
         {
-            Left = memory.Left;
-            Top = memory.Top;
+            Left = slot.Left;
+            Top = slot.Top;
             _placed = true;
             return;
         }
@@ -294,28 +290,7 @@ internal sealed class OffsetPanelWindow : Window, IManagedPanelWindow
     {
         if (_closed || !_placed) return;
 
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(MemoryPath)!);
-            File.WriteAllText(MemoryPath, JsonSerializer.Serialize(new PanelWindowMemory(Left, Top, Manual: true)));
-        }
-        catch (Exception)
-        {
-            // 位置记不住就记不住，下次回到默认落点，不值得弹错。
-        }
-    }
-
-    private static PanelWindowMemory? ReadMemory()
-    {
-        try
-        {
-            if (!File.Exists(MemoryPath)) return null;
-            return JsonSerializer.Deserialize<PanelWindowMemory>(File.ReadAllText(MemoryPath));
-        }
-        catch (Exception)
-        {
-            return null;
-        }
+        PanelPlacement.Remember(MemoryPath, this, Left, Top);
     }
 
     protected override void OnClosed(EventArgs e)

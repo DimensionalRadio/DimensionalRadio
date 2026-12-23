@@ -11,7 +11,7 @@ internal static class DradioBridgeScript
 {
     public static string Build(JsonObject? properties, bool lightingEnabled, WeWebProject? project = null)
     {
-        var propertiesJson = (properties ?? new JsonObject()).ToJsonString();
+        var propertiesJson = WebPropertyVisibility.ForPage(properties).ToJsonString();
         var projectJson = new JsonObject
         {
             ["title"] = project?.Title ?? string.Empty,
@@ -40,6 +40,19 @@ internal static class DradioBridgeScript
                     try { fn(arg); } catch (error) { setTimeout(() => { throw error; }, 0); }
                 };
 
+                // file 属性只认资产库生成的媒体地址，页面回传本地路径或其他文件一律不接。
+                const assetOrigin = 'https://dradio-assets.local/';
+                const assetFileNamePattern = /^[0-9a-f]{16,64}\.(?:png|jpe?g|webp|gif|bmp|avif|mp4|webm|mkv|mov|mp3|ogg|wav|m4a|flac)$/i;
+                const isMediaAssetUrl = (candidate) => {
+                    if (typeof candidate !== 'string' || !candidate.startsWith(assetOrigin)) return false;
+                    if (candidate.indexOf('..') >= 0 || candidate.indexOf('\\') >= 0) return false;
+                    let parsed;
+                    try { parsed = new URL(candidate); } catch (_) { return false; }
+                    if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'dradio-assets.local' ||
+                        parsed.username || parsed.password || parsed.port) return false;
+                    return assetFileNamePattern.test(parsed.pathname.slice(1));
+                };
+
                 const userDefinitions = {{propertiesJson}};
                 const userValues = {};
                 const unwrapDefinitions = (source) => {
@@ -53,6 +66,20 @@ internal static class DradioBridgeScript
                     }
                     return result;
                 };
+                const propertyType = (key) => {
+                    const definition = userDefinitions && userDefinitions[key];
+                    return definition && typeof definition === 'object'
+                        ? String(definition.type || '').toLowerCase()
+                        : '';
+                };
+                // directory 属性不把本机路径交给页面，选了哪个文件夹只通过变更通知表达，取文件走 randomFile。
+                const publicValues = () => {
+                    const result = {};
+                    for (const key of Object.keys(userValues)) {
+                        result[key] = propertyType(key) === 'directory' ? '' : clone(userValues[key]);
+                    }
+                    return result;
+                };
                 Object.assign(userValues, unwrapDefinitions(userDefinitions));
                 const general = { fps: 30, language: 'zh-cn', isWallpaper: true };
                 const projectInfo = {{projectJson}};
@@ -62,8 +89,11 @@ internal static class DradioBridgeScript
                     enabled: false,
                     title: '',
                     artist: '',
+                    subTitle: '',
                     album: '',
                     albumArtist: '',
+                    genres: '',
+                    contentType: '',
                     artwork: '',
                     colors: { primary: '', secondary: '', tertiary: '', text: '', highContrast: '' },
                     playbackState: 0,
@@ -98,7 +128,11 @@ internal static class DradioBridgeScript
                 const audioListeners = [];
                 const pausedListeners = [];
                 const lightingListeners = [];
+                const errorListeners = [];
                 const pendingFilePicks = new Map();
+                const pendingRandomFiles = new Map();
+                let nextFilePickId = 1;
+                let nextRandomFileId = 1;
                 let lastPageErrorAt = 0;
                 const reportPageError = (kind, rawMessage) => {
                     const now = Date.now();
@@ -116,7 +150,6 @@ internal static class DradioBridgeScript
                     const msg = (reason && reason.message) || String(reason || 'Unhandled rejection');
                     reportPageError('unhandledrejection', msg);
                 });
-                let nextFilePickId = 1;
                 let mediaRequested = false;
                 let lyricsRequested = false;
                 let audioRequested = false;
@@ -160,8 +193,11 @@ internal static class DradioBridgeScript
                     enabled: media.enabled,
                     title: media.title,
                     artist: media.artist,
+                    subTitle: media.subTitle,
                     album: media.album,
                     albumArtist: media.albumArtist,
+                    genres: media.genres,
+                    contentType: media.contentType,
                     artwork: media.artwork,
                     colors: {
                         primary: media.colors.primary,
@@ -172,6 +208,8 @@ internal static class DradioBridgeScript
                     },
                     playbackState: media.playbackState,
                     playing: media.playing,
+                    canSeek: media.canSeek,
+                    canSeekBackward: media.canSeekBackward,
                     position: media.position,
                     duration: media.duration,
                     positionMs: media.positionMs,
@@ -180,7 +218,7 @@ internal static class DradioBridgeScript
                     work: media.work ? { name: media.work.name, kind: media.work.kind } : null
                 });
                 const emitProperties = () => {
-                    const snapshot = clone(userValues);
+                    const snapshot = publicValues();
                     for (const fn of propertyListeners.slice()) call(fn, clone(snapshot));
                 };
                 const setProperties = (patch) => {
@@ -189,8 +227,15 @@ internal static class DradioBridgeScript
                     let count = 0;
                     for (const key of Object.keys(patch)) {
                         if (!Object.prototype.hasOwnProperty.call(userDefinitions, key)) continue;
-                        const value = patch[key];
+                        const type = propertyType(key);
+                        if (type === 'directory') continue;
+                        let value = patch[key];
                         if (value === undefined || typeof value === 'function') continue;
+                        if (type === 'file') {
+                            if (typeof value !== 'string') continue;
+                            value = value.trim();
+                            if (value.length > 0 && !isMediaAssetUrl(value)) continue;
+                        }
                         if (JSON.stringify(userValues[key]) === JSON.stringify(value)) continue;
                         userValues[key] = value;
                         changed[key] = clone(value);
@@ -290,11 +335,263 @@ internal static class DradioBridgeScript
                     lightingEnabled = enabled;
                     emitLighting();
                 };
+                const emitError = (info) => {
+                    for (const fn of errorListeners.slice()) call(fn, clone(info));
+                };
+
+                // 桌面壁纸窗口是点击穿透的，系统鼠标消息到不了 WebView2；
+                // 宿主用低级鼠标钩子看到桌面上的操作后，通过消息桥让页面自己派发指针事件。
+                const desktopPointerId = 1;
+                const pointerState = {
+                    down: false,
+                    buttons: 0,
+                    captured: null,
+                    lastTarget: null,
+                    lastX: 0,
+                    lastY: 0,
+                    clickCount: 0,
+                    lastDownAt: 0,
+                    lastDownX: 0,
+                    lastDownY: 0,
+                    downTarget: null
+                };
+                try {
+                    if (typeof Element !== 'undefined' && Element.prototype) {
+                        const nativeSetPointerCapture = Element.prototype.setPointerCapture;
+                        const nativeReleasePointerCapture = Element.prototype.releasePointerCapture;
+                        if (typeof nativeSetPointerCapture === 'function') {
+                            Element.prototype.setPointerCapture = function (id) {
+                                if (Number(id) === desktopPointerId) pointerState.captured = this;
+                                try { return nativeSetPointerCapture.apply(this, arguments); } catch (_) { return undefined; }
+                            };
+                        }
+                        if (typeof nativeReleasePointerCapture === 'function') {
+                            Element.prototype.releasePointerCapture = function (id) {
+                                if (Number(id) === desktopPointerId && pointerState.captured === this) pointerState.captured = null;
+                                try { return nativeReleasePointerCapture.apply(this, arguments); } catch (_) { return undefined; }
+                            };
+                        }
+                    }
+                } catch (_) {}
+
+                const pointerPoint = (msg) => {
+                    const bounds = msg.bounds && typeof msg.bounds === 'object' ? msg.bounds : null;
+                    let clientX = Number(msg.clientX);
+                    let clientY = Number(msg.clientY);
+                    if (bounds) {
+                        const width = Number(bounds.width);
+                        const height = Number(bounds.height);
+                        if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+                            clientX = (Number(msg.x) - Number(bounds.left)) * (window.innerWidth / width);
+                            clientY = (Number(msg.y) - Number(bounds.top)) * (window.innerHeight / height);
+                        }
+                    }
+                    if (!Number.isFinite(clientX)) clientX = pointerState.lastX;
+                    if (!Number.isFinite(clientY)) clientY = pointerState.lastY;
+                    return {
+                        clientX,
+                        clientY,
+                        screenX: Number.isFinite(Number(msg.x)) ? Number(msg.x) : clientX,
+                        screenY: Number.isFinite(Number(msg.y)) ? Number(msg.y) : clientY
+                    };
+                };
+
+                const pointerTarget = (point) => {
+                    if (pointerState.captured) return pointerState.captured;
+                    let target = null;
+                    try { target = document.elementFromPoint(point.clientX, point.clientY); } catch (_) {}
+                    if (!target) target = pointerState.lastTarget;
+                    if (!target) target = document.documentElement || document.body;
+                    if (target) pointerState.lastTarget = target;
+                    return target;
+                };
+
+                const firePointer = (target, type, point, extra, bubbles = true) => {
+                    if (!target || typeof PointerEvent !== 'function') return;
+                    try {
+                        target.dispatchEvent(new PointerEvent(type, Object.assign({
+                            bubbles,
+                            cancelable: bubbles,
+                            composed: bubbles,
+                            view: window,
+                            clientX: point.clientX,
+                            clientY: point.clientY,
+                            screenX: point.screenX,
+                            screenY: point.screenY,
+                            pointerId: desktopPointerId,
+                            pointerType: 'mouse',
+                            isPrimary: true,
+                            button: -1,
+                            buttons: pointerState.buttons
+                        }, extra || {})));
+                    } catch (error) {
+                        setTimeout(() => { throw error; }, 0);
+                    }
+                };
+
+                const fireMouse = (target, type, point, extra, bubbles = true) => {
+                    if (!target || typeof MouseEvent !== 'function') return;
+                    try {
+                        target.dispatchEvent(new MouseEvent(type, Object.assign({
+                            bubbles,
+                            cancelable: bubbles,
+                            composed: bubbles,
+                            view: window,
+                            clientX: point.clientX,
+                            clientY: point.clientY,
+                            screenX: point.screenX,
+                            screenY: point.screenY,
+                            button: 0,
+                            buttons: pointerState.buttons
+                        }, extra || {})));
+                    } catch (error) {
+                        setTimeout(() => { throw error; }, 0);
+                    }
+                };
+
+                const pointerAncestors = (target) => {
+                    const chain = [];
+                    let current = target;
+                    while (current && chain.length < 64) {
+                        chain.push(current);
+                        current = current.parentElement;
+                    }
+                    return chain;
+                };
+
+                const firePointerLeave = () => {
+                    const target = pointerState.lastTarget;
+                    if (target) {
+                        const point = { clientX: pointerState.lastX, clientY: pointerState.lastY, screenX: pointerState.lastX, screenY: pointerState.lastY };
+                        firePointer(target, 'pointerout', point, { relatedTarget: null }, true);
+                        for (const element of pointerAncestors(target))
+                            firePointer(element, 'pointerleave', point, { relatedTarget: null }, false);
+                        fireMouse(target, 'mouseout', point, { relatedTarget: null }, true);
+                        for (const element of pointerAncestors(target))
+                            fireMouse(element, 'mouseleave', point, { relatedTarget: null }, false);
+                    }
+                    pointerState.lastTarget = null;
+                };
+
+                const commonPointerTarget = (first, second) => {
+                    if (!first) return second;
+                    if (!second) return first;
+                    if (first === second) return first;
+                    if (typeof first.contains === 'function' && first.contains(second)) return first;
+                    if (typeof second.contains === 'function' && second.contains(first)) return second;
+                    let current = first.parentElement;
+                    while (current) {
+                        if (typeof current.contains === 'function' && current.contains(second)) return current;
+                        current = current.parentElement;
+                    }
+                    return document.documentElement || document.body;
+                };
+
+                const handleDesktopPointer = (msg) => {
+                    const action = String(msg.action || '');
+                    if (action === 'leave') {
+                        firePointerLeave();
+                        return;
+                    }
+                    const point = pointerPoint(msg);
+                    const target = pointerTarget(point);
+                    if (!target) return;
+
+                    if (action === 'move') {
+                        pointerState.lastX = point.clientX;
+                        pointerState.lastY = point.clientY;
+                        firePointer(target, 'pointermove', point, { button: -1, buttons: pointerState.buttons });
+                        fireMouse(target, 'mousemove', point, { button: 0, buttons: pointerState.buttons });
+                        return;
+                    }
+
+                    if (action === 'down') {
+                        const now = performance.now();
+                        const isDouble = now - pointerState.lastDownAt <= 500 &&
+                            Math.hypot(point.clientX - pointerState.lastDownX, point.clientY - pointerState.lastDownY) <= 5;
+                        pointerState.clickCount = isDouble ? Math.min(2, pointerState.clickCount + 1) : 1;
+                        pointerState.lastDownAt = now;
+                        pointerState.lastDownX = point.clientX;
+                        pointerState.lastDownY = point.clientY;
+                        pointerState.down = true;
+                        pointerState.buttons = 1;
+                        pointerState.downTarget = target;
+                        pointerState.lastX = point.clientX;
+                        pointerState.lastY = point.clientY;
+                        firePointer(target, 'pointerdown', point, { button: 0, buttons: 1, detail: pointerState.clickCount });
+                        fireMouse(target, 'mousedown', point, { button: 0, buttons: 1, detail: pointerState.clickCount });
+                        return;
+                    }
+
+                    if (action === 'up') {
+                        if (!pointerState.down) return;
+                        const detail = pointerState.clickCount || 1;
+                        pointerState.down = false;
+                        pointerState.buttons = 0;
+                        pointerState.lastX = point.clientX;
+                        pointerState.lastY = point.clientY;
+                        const downTarget = pointerState.downTarget;
+                        pointerState.downTarget = null;
+                        firePointer(target, 'pointerup', point, { button: 0, buttons: 0, detail });
+                        fireMouse(target, 'mouseup', point, { button: 0, buttons: 0, detail });
+                        const clickTarget = commonPointerTarget(downTarget, target);
+                        if (clickTarget) {
+                            fireMouse(clickTarget, 'click', point, { button: 0, buttons: 0, detail });
+                            if (detail >= 2) {
+                                fireMouse(clickTarget, 'dblclick', point, { button: 0, buttons: 0, detail: 2 });
+                                pointerState.clickCount = 0;
+                            }
+                        }
+                        const captured = pointerState.captured;
+                        if (captured) {
+                            pointerState.captured = null;
+                            firePointer(captured, 'lostpointercapture', point, { button: -1, buttons: 0 }, false);
+                        }
+                        return;
+                    }
+
+                    if (action === 'wheel') {
+                        const delta = Number(msg.delta) || 0;
+                        if (delta === 0 || typeof WheelEvent !== 'function') return;
+                        pointerState.lastX = point.clientX;
+                        pointerState.lastY = point.clientY;
+                        try {
+                            target.dispatchEvent(new WheelEvent('wheel', {
+                                bubbles: true,
+                                cancelable: true,
+                                composed: true,
+                                view: window,
+                                clientX: point.clientX,
+                                clientY: point.clientY,
+                                screenX: point.screenX,
+                                screenY: point.screenY,
+                                deltaX: 0,
+                                deltaY: -delta,
+                                deltaZ: 0,
+                                deltaMode: 0
+                            }));
+                        } catch (error) {
+                            setTimeout(() => { throw error; }, 0);
+                        }
+                    }
+                };
 
                 if (host && typeof host.addEventListener === 'function') {
                     host.addEventListener('message', (event) => {
                         const msg = event && event.data;
                         if (!msg || typeof msg !== 'object') return;
+
+                        if (msg.kind === 'desktopPointer') {
+                            handleDesktopPointer(msg);
+                            return;
+                        }
+
+                        if (msg.kind === 'bridgeError') {
+                            const info = { code: msg.code || '', message: String(msg.message || '') };
+                            try { console.warn('[dradio] ' + info.message); } catch (_) {}
+                            emitError(info);
+                            return;
+                        }
 
                         if (msg.kind === 'paused') {
                             paused = !!msg.paused;
@@ -336,6 +633,16 @@ internal static class DradioBridgeScript
                             return;
                         }
 
+                        if (msg.kind === 'bridgeRandomFileResult' && typeof msg.requestId === 'number') {
+                            const entry = pendingRandomFiles.get(msg.requestId);
+                            if (entry) {
+                                pendingRandomFiles.delete(msg.requestId);
+                                clearTimeout(entry.timer);
+                                entry.resolve(msg.file || null);
+                            }
+                            return;
+                        }
+
                         if (msg.kind === 'lyricsLines') {
                             lyrics.lines = Array.isArray(msg.lines) ? msg.lines : [];
                             return;
@@ -366,8 +673,11 @@ internal static class DradioBridgeScript
                             case 'properties':
                                 media.title = data.title || '';
                                 media.artist = data.artist || '';
+                                media.subTitle = data.subTitle || '';
                                 media.album = data.albumTitle || '';
                                 media.albumArtist = data.albumArtist || '';
+                                media.genres = data.genres || '';
+                                media.contentType = data.contentType || '';
                                 media.work = data.workName ? { name: data.workName, kind: data.workKind || '' } : null;
                                 break;
                             case 'thumbnail':
@@ -409,7 +719,8 @@ internal static class DradioBridgeScript
                 };
 
                 const api = {
-                    version: '1.3.0',
+                    version: '1.4.0',
+                    PLAYBACK_STATE: Object.freeze({ STOPPED: 0, PLAYING: 1, PAUSED: 2 }),
                     isWallpaper: () => true,
                     ready: (callback) => {
                         const run = () => { if (typeof callback === 'function') setTimeout(() => call(callback), 0); };
@@ -418,14 +729,14 @@ internal static class DradioBridgeScript
                     },
                     getGeneral: () => clone(general),
                     getProject: () => clone(projectInfo),
-                    getProperties: () => clone(userValues),
-                    getProperty: (key) => clone(userValues[key]),
+                    getProperties: () => publicValues(),
+                    getProperty: (key) => propertyType(key) === 'directory' ? '' : clone(userValues[key]),
                     setProperty: (key, value) => setProperties({ [key]: value }),
                     setProperties: (patch) => setProperties(patch),
                     onProperties: (callback) => {
                         if (typeof callback !== 'function') return () => {};
                         const off = subscribe(propertyListeners, callback);
-                        setTimeout(() => call(callback, clone(userValues)), 0);
+                        setTimeout(() => call(callback, publicValues()), 0);
                         return off;
                     },
                     getMedia: () => mediaSnapshot(),
@@ -457,6 +768,10 @@ internal static class DradioBridgeScript
                         setTimeout(() => call(callback, paused), 0);
                         return off;
                     },
+                    onError: (callback) => {
+                        if (typeof callback !== 'function') return () => {};
+                        return subscribe(errorListeners, callback);
+                    },
                     playback: Object.freeze({
                         playPause: () => send({ type: 'dradio.bridge.playback', action: 'playPause' }),
                         next: () => send({ type: 'dradio.bridge.playback', action: 'next' }),
@@ -471,7 +786,7 @@ internal static class DradioBridgeScript
                     }),
                     pickFile: (options) => new Promise((resolve) => {
                         const rawAccept = options && typeof options === 'object' ? options.accept : 'media';
-                        const accept = rawAccept === 'image' || rawAccept === 'video' ? rawAccept : 'media';
+                        const accept = rawAccept === 'image' || rawAccept === 'video' || rawAccept === 'audio' ? rawAccept : 'media';
                         const requestId = nextFilePickId++;
                         const timer = setTimeout(() => {
                             if (pendingFilePicks.has(requestId)) {
@@ -481,6 +796,22 @@ internal static class DradioBridgeScript
                         }, 300000);
                         pendingFilePicks.set(requestId, { resolve, timer });
                         send({ type: 'dradio.bridge.pickFile', requestId, accept });
+                    }),
+                    randomFile: (propertyName) => new Promise((resolve) => {
+                        const key = typeof propertyName === 'string' ? propertyName : '';
+                        if (!key) {
+                            resolve(null);
+                            return;
+                        }
+                        const requestId = nextRandomFileId++;
+                        const timer = setTimeout(() => {
+                            if (pendingRandomFiles.has(requestId)) {
+                                pendingRandomFiles.delete(requestId);
+                                resolve(null);
+                            }
+                        }, 5000);
+                        pendingRandomFiles.set(requestId, { resolve, timer });
+                        send({ type: 'dradio.bridge.randomFile', requestId, property: key });
                     }),
                     lighting: Object.freeze({
                         isAvailable: () => lightingEnabled,

@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DimensionalRadio.Core.Lighting;
@@ -16,10 +15,6 @@ internal sealed class WebScreenRenderer : IDisposable
 {
     private const string VirtualHost = "dradio.local";
     private const string OriginPrefix = "https://dradio.local/";
-    private const int WmMouseMove = 0x0200;
-    private const int WmLeftButtonDown = 0x0201;
-    private const int WmLeftButtonUp = 0x0202;
-    private const int WmMouseLeave = 0x02A3;
 
     private readonly int _monitorIndex;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -28,8 +23,17 @@ internal sealed class WebScreenRenderer : IDisposable
     private CoreWebView2Controller? _controller; // 只在壁纸线程碰
     private CoreWebView2? _core;                 // 同上
     private MonitorBounds? _bounds;
-    private IntPtr _viewHwnd;                    // WebView2 真正收鼠标的子窗口，只在壁纸线程碰
-    private bool _leftButtonDown;                // 同上
+    private readonly object _scenePropertyGate = new();
+    private JsonObject _sceneProperties = new();
+    private WeWebProject? _sceneProject;
+    private string? _bridgeScriptId;
+    private string? _shimScriptId;
+    private readonly WebRateWindow _pageMessageRate = new(WebBridgeLimits.MaxPageMessagesPerSecond);
+    private readonly WebRateWindow _pageCharRate = new(int.MaxValue, WebBridgeLimits.MaxPageCharsPerSecond);
+    private readonly WebRateWindow _randomFileRate = new(WebBridgeLimits.MaxRandomFileCallsPerSecond);
+    private int _randomFileImports;
+    private long _lastRateErrorAt;
+    private long _lastRandomFileErrorAt;
     private volatile bool _interactive;
     private volatile string? _currentPath;
     private volatile bool _playing = true;
@@ -63,13 +67,13 @@ internal sealed class WebScreenRenderer : IDisposable
                y >= bounds.Top && y < bounds.Top + bounds.Height;
     }
 
-    public void ForwardMouse(DesktopMouseAction action, int screenX, int screenY)
+    public void ForwardMouse(DesktopMouseAction action, int screenX, int screenY, int delta = 0)
     {
         if (!_interactive) return;
         var window = _window;
         if (window is null) return;
 
-        window.Post(() => ForwardMouseOnThread(action, screenX, screenY));
+        window.Post(() => ForwardMouseOnThread(action, screenX, screenY, delta));
     }
 
     public void ForwardMouseLeave()
@@ -77,7 +81,7 @@ internal sealed class WebScreenRenderer : IDisposable
         var window = _window;
         if (window is null) return;
 
-        window.Post(() => ForwardMouseOnThread(DesktopMouseAction.Leave, 0, 0));
+        window.Post(() => ForwardMouseOnThread(DesktopMouseAction.Leave, 0, 0, 0));
     }
 
     public bool WantsAudio => _audioRequested;
@@ -186,9 +190,11 @@ internal sealed class WebScreenRenderer : IDisposable
                     var initialProperties = project is not null
                         ? effectiveProperties ?? project.DefaultProperties
                         : new JsonObject();
-                    await core.AddScriptToExecuteOnDocumentCreatedAsync(DradioBridgeScript.Build(initialProperties, _lightingEnabled, project));
+                    lock (_scenePropertyGate) _sceneProperties = (JsonObject)initialProperties.DeepClone();
+                    _sceneProject = project;
+                    _bridgeScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(DradioBridgeScript.Build(initialProperties, _lightingEnabled, project));
                     if (project is not null)
-                        await core.AddScriptToExecuteOnDocumentCreatedAsync(WeShimScript.Build(project, effectiveProperties, !playing, _lightingEnabled));
+                        _shimScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(WeShimScript.Build(project, effectiveProperties, !playing, _lightingEnabled));
 
                     var navigation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     CoreWebView2WebErrorStatus navError = CoreWebView2WebErrorStatus.Unknown;
@@ -233,7 +239,6 @@ internal sealed class WebScreenRenderer : IDisposable
                     window.Show(true);
 
                     _bounds = monitor;
-                    _viewHwnd = FindRenderWidgetHwnd(window.Handle);
                     _interactive = true;
 
                     if (!playing)
@@ -275,7 +280,84 @@ internal sealed class WebScreenRenderer : IDisposable
     }
 
     /// <summary>把属性变更消息送到页面；属性面板改完值实时生效，不重新加载网页。</summary>
-    public void PushWebProperties(string payloadJson) => PushWebMessage(payloadJson);
+    public void PushWebProperties(string payloadJson)
+    {
+        // 宿主留完整属性表给 randomFile 找目录，发给页面的那份抹掉 directory 的本机路径。
+        MergeSceneProperties(payloadJson);
+        var message = WebPropertyVisibility.MessageForPage(payloadJson);
+        var window = _window;
+        if (window is null) return;
+
+        // 页面若自己刷新，启动脚本必须带上刚改过的属性。打开壁纸时写入的那份不会跟着变。
+        window.Post(async () =>
+        {
+            await RefreshDocumentScriptsAsync();
+            PushWebMessageOnThread(message);
+        });
+    }
+
+    /// <summary>用当前属性表重写页面启动脚本，避免刷新后仍读到打开壁纸时的旧值。</summary>
+    private async Task RefreshDocumentScriptsAsync()
+    {
+        var core = _core;
+        if (_disposed || core is null) return;
+
+        JsonObject properties;
+        lock (_scenePropertyGate) properties = (JsonObject)_sceneProperties.DeepClone();
+        var project = _sceneProject;
+
+        try
+        {
+            if (!string.IsNullOrEmpty(_bridgeScriptId))
+            {
+                core.RemoveScriptToExecuteOnDocumentCreated(_bridgeScriptId);
+                _bridgeScriptId = null;
+            }
+            if (!string.IsNullOrEmpty(_shimScriptId))
+            {
+                core.RemoveScriptToExecuteOnDocumentCreated(_shimScriptId);
+                _shimScriptId = null;
+            }
+
+            _bridgeScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                DradioBridgeScript.Build(properties, _lightingEnabled, project));
+            if (project is not null)
+            {
+                _shimScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    WeShimScript.Build(project, properties, !_playing, _lightingEnabled));
+            }
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("网页壁纸启动脚本更新失败", exception);
+        }
+    }
+
+    private void MergeSceneProperties(string payloadJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(payloadJson);
+            if (!document.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                return;
+            lock (_scenePropertyGate)
+            {
+                foreach (var property in data.EnumerateObject())
+                {
+                    if (property.Value.ValueKind != JsonValueKind.Object) continue;
+                    var node = JsonNode.Parse(property.Value.GetRawText());
+                    if (node is not null) _sceneProperties[property.Name] = node;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+        }
+    }
+
+    /// <summary>宿主 → 页面单条消息的字符数上限；超了不发，回一条 bridgeError 让页面能收到。</summary>
+    private const int MaxHostMessageChars = WebBridgeLimits.MaxHostMessageChars;
+    private const int MaxPageMessageChars = WebBridgeLimits.MaxPageMessageChars;
 
     /// <summary>无条件发给页面的宿主消息；页面自己按消息内容分流。</summary>
     public void PushWebMessage(string payloadJson)
@@ -284,18 +366,50 @@ internal sealed class WebScreenRenderer : IDisposable
         var window = _window;
         if (window is null) return;
 
-        window.Post(() =>
+        window.Post(() => PushWebMessageOnThread(payloadJson));
+    }
+
+    private void PushWebMessageOnThread(string payloadJson)
+    {
+        if (_disposed || _core is null) return;
+        if (!WebBridgeLimits.IsHostMessageAllowed(payloadJson.Length))
         {
-            if (_disposed || _core is null) return;
-            try
+            ReportBridgeError("host_message_too_large", $"宿主消息过大（{payloadJson.Length} 字符，上限 {MaxHostMessageChars}），已丢弃");
+            return;
+        }
+
+        try
+        {
+            _core.PostWebMessageAsJson(payloadJson);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("网页壁纸消息发送失败", exception);
+            ReportBridgeError("host_message_failed", $"宿主消息发送失败：{exception.Message}");
+        }
+    }
+
+    /// <summary>通道出错：写日志并给页面回一条 bridgeError（页面可挂 dradio.onError 收）。</summary>
+    private void ReportBridgeError(string code, string message)
+    {
+        RadioLog.Warn($"[网页壁纸] {message}（{code}）");
+        var core = _core;
+        if (core is null) return;
+
+        try
+        {
+            var payload = new JsonObject
             {
-                _core.PostWebMessageAsJson(payloadJson);
-            }
-            catch (Exception exception)
-            {
-                RadioLog.Warn("网页壁纸消息发送失败", exception);
-            }
-        });
+                ["kind"] = "bridgeError",
+                ["code"] = code,
+                ["message"] = message
+            }.ToJsonString();
+            core.PostWebMessageAsJson(payload);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("网页壁纸错误消息发送失败", exception);
+        }
     }
 
     /// <summary>灯效开关变化时通知已打开的页面，补发或停用 WE LED 插件的 onPluginLoaded。</summary>
@@ -307,9 +421,10 @@ internal sealed class WebScreenRenderer : IDisposable
         if (window is null) return;
 
         var flag = enabled ? "true" : "false";
-        window.Post(() =>
+        window.Post(async () =>
         {
             if (_disposed || _core is null) return;
+            await RefreshDocumentScriptsAsync();
             try
             {
                 _ = _core.ExecuteScriptAsync(
@@ -451,6 +566,11 @@ internal sealed class WebScreenRenderer : IDisposable
         window.Post(() =>
         {
             if (_core is null) return;
+            if (!WebBridgeLimits.IsHostMessageAllowed(json.Length))
+            {
+                ReportBridgeError("host_message_too_large", $"宿主响应消息过大（{json.Length} 字符，上限 {MaxHostMessageChars}），已丢弃");
+                return;
+            }
             try { _core.PostWebMessageAsJson(json); }
             catch (Exception exception) { RadioLog.Warn("网页壁纸响应消息发送失败", exception); }
         });
@@ -523,84 +643,35 @@ internal sealed class WebScreenRenderer : IDisposable
         return window;
     }
 
-    private void ForwardMouseOnThread(DesktopMouseAction action, int screenX, int screenY)
+    private void ForwardMouseOnThread(DesktopMouseAction action, int screenX, int screenY, int delta)
     {
-        if (_disposed || _controller is null) return;
+        if (_disposed || _core is null) return;
 
-        var target = _viewHwnd;
-        if (target == IntPtr.Zero || !IsWindow(target))
+        // 直接给 WebView2 子窗口 PostMessage 鼠标消息会被 Chromium 当成非活跃输入丢掉，
+        // 统一走页面里的指针桥派发 PointerEvent / MouseEvent / WheelEvent。
+        var payload = action switch
         {
-            target = FindRenderWidgetHwnd(_window?.Handle ?? IntPtr.Zero);
-            _viewHwnd = target;
-            if (target == IntPtr.Zero) return;
-        }
-
-        if (action == DesktopMouseAction.Leave)
-        {
-            if (_leftButtonDown) return;
-            PostMessage(target, WmMouseLeave, IntPtr.Zero, IntPtr.Zero);
-            return;
-        }
-
-        var point = new NativePoint { X = screenX, Y = screenY };
-        if (!ScreenToClient(target, ref point)) return;
-        var lParam = (IntPtr)(((point.Y & 0xFFFF) << 16) | (point.X & 0xFFFF));
-
-        switch (action)
-        {
-            case DesktopMouseAction.Move:
-                PostMessage(target, WmMouseMove, _leftButtonDown ? (IntPtr)1 : IntPtr.Zero, lParam);
-                break;
-            case DesktopMouseAction.LeftDown:
-                _leftButtonDown = true;
-                PostMessage(target, WmLeftButtonDown, (IntPtr)1, lParam);
-                break;
-            case DesktopMouseAction.LeftUp:
-                if (!_leftButtonDown) return;
-                _leftButtonDown = false;
-                PostMessage(target, WmLeftButtonUp, IntPtr.Zero, lParam);
-                break;
-        }
+            DesktopMouseAction.Leave => JsonSerializer.Serialize(new { kind = "desktopPointer", action = "leave" }),
+            DesktopMouseAction.Move when _bounds is { } bounds => BuildPointerPayload("move", screenX, screenY, 0, bounds),
+            DesktopMouseAction.LeftDown when _bounds is { } bounds => BuildPointerPayload("down", screenX, screenY, 0, bounds),
+            DesktopMouseAction.LeftUp when _bounds is { } bounds => BuildPointerPayload("up", screenX, screenY, 0, bounds),
+            DesktopMouseAction.Wheel when _bounds is { } bounds => BuildPointerPayload("wheel", screenX, screenY, delta, bounds),
+            _ => null
+        };
+        if (payload is null) return;
+        try { _core.PostWebMessageAsJson(payload); } catch { }
     }
 
-    private static IntPtr FindRenderWidgetHwnd(IntPtr parent)
-    {
-        if (parent == IntPtr.Zero) return IntPtr.Zero;
-
-        var found = IntPtr.Zero;
-        EnumChildWindows(parent, (hwnd, _) =>
+    private static string BuildPointerPayload(string action, int screenX, int screenY, int delta, MonitorBounds bounds) =>
+        JsonSerializer.Serialize(new
         {
-            var buffer = new char[64];
-            var length = GetClassName(hwnd, buffer, buffer.Length);
-            if (length == 0 || new string(buffer, 0, length) != "Chrome_RenderWidgetHostHWND") return true;
-            found = hwnd;
-            return false;
-        }, IntPtr.Zero);
-        return found;
-    }
-
-    private struct NativePoint
-    {
-        public int X;
-        public int Y;
-    }
-
-    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc callback, IntPtr lParam);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetClassNameW")]
-    private static extern int GetClassName(IntPtr hwnd, char[] buffer, int maxCount);
-
-    [DllImport("user32.dll")]
-    private static extern bool IsWindow(IntPtr hwnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool ScreenToClient(IntPtr hwnd, ref NativePoint point);
-
-    [DllImport("user32.dll")]
-    private static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+            kind = "desktopPointer",
+            action,
+            x = screenX,
+            y = screenY,
+            delta,
+            bounds = new { left = bounds.Left, top = bounds.Top, width = bounds.Width, height = bounds.Height }
+        });
 
     private static async Task<CoreWebView2Controller> CreateControllerAsync(IntPtr hwnd)
     {
@@ -689,6 +760,16 @@ internal sealed class WebScreenRenderer : IDisposable
                        uri.StartsWith("blob:", StringComparison.OrdinalIgnoreCase);
         if (isInline) return;
 
+        // 资产域名只放行资产库生成的媒体文件，避免页面借 file 映射读取资产目录里的其他文件。
+        if (uri.StartsWith(WebAssetStore.AssetsOriginPrefix, StringComparison.OrdinalIgnoreCase) &&
+            !WebAssetStore.IsAssetUrl(uri))
+        {
+            var env = _core?.Environment;
+            if (env is not null)
+                args.Response = env.CreateWebResourceResponse(null, 403, "Forbidden", string.Empty);
+            return;
+        }
+
         if (!IsLocalSource(uri))
         {
             var env = _core?.Environment;
@@ -731,9 +812,28 @@ internal sealed class WebScreenRenderer : IDisposable
     {
         if (!IsLocalSource(args.Source)) return;
 
+        var rawMessage = args.WebMessageAsJson;
+        if (!WebBridgeLimits.IsPageMessageAllowed(rawMessage.Length))
+        {
+            ReportBridgeError("page_message_too_large", $"页面消息过大（{rawMessage.Length} 字符，上限 {MaxPageMessageChars}），已丢弃");
+            return;
+        }
+
+        // 超频的消息直接丢，错误提示每秒最多回一条，免得报错本身又刷爆通道。
+        if (!_pageMessageRate.TryTake(rawMessage.Length) || !_pageCharRate.TryTake(rawMessage.Length))
+        {
+            var now = Environment.TickCount64;
+            if (now - _lastRateErrorAt >= 1000)
+            {
+                _lastRateErrorAt = now;
+                ReportBridgeError("page_message_rate_limited", "页面消息发送太频繁，超出的部分已丢弃");
+            }
+            return;
+        }
+
         try
         {
-            using var document = JsonDocument.Parse(args.WebMessageAsJson);
+            using var document = JsonDocument.Parse(rawMessage);
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return;
             if (!root.TryGetProperty("type", out var typeElement)) return;
@@ -751,19 +851,42 @@ internal sealed class WebScreenRenderer : IDisposable
                 return;
             }
 
+            if (messageType == "dradio.we.randomFile")
+            {
+                HandleRandomFileMessage(root);
+                return;
+            }
+
+            if (messageType == "dradio.bridge.randomFile")
+            {
+                HandleBridgeRandomFileMessage(root);
+                return;
+            }
+
             if (messageType == "dradio.bridge.setProperties")
             {
                 if (!root.TryGetProperty("values", out var valuesElement) || valuesElement.ValueKind != JsonValueKind.Object)
                     return;
 
                 var values = new JsonObject();
+                var dropped = 0;
                 foreach (var property in valuesElement.EnumerateObject())
                 {
-                    if (values.Count >= 64) break;
+                    if (values.Count >= WebBridgeLimits.MaxPropertyCount)
+                    {
+                        dropped++;
+                        continue;
+                    }
                     var raw = property.Value.GetRawText();
-                    if (raw.Length > 4096) continue;
+                    if (raw.Length > WebBridgeLimits.MaxPropertyValueChars)
+                    {
+                        dropped++;
+                        continue;
+                    }
                     values[property.Name] = JsonNode.Parse(raw);
                 }
+                if (dropped > 0)
+                    ReportBridgeError("property_update_dropped", $"属性更新有 {dropped} 项超过上限（单项 4096 字符、整次 64 项），已忽略");
                 if (values.Count > 0) PropertyUpdateRequested?.Invoke(values);
                 return;
             }
@@ -780,7 +903,7 @@ internal sealed class WebScreenRenderer : IDisposable
             {
                 if (!root.TryGetProperty("requestId", out var reqIdEl) || !reqIdEl.TryGetInt32(out var requestId)) return;
                 var accept = root.TryGetProperty("accept", out var acceptEl) ? acceptEl.GetString() : "media";
-                accept = accept is "image" or "video" ? accept : "media";
+                accept = accept is "image" or "video" or "audio" ? accept : "media";
                 PickFileRequested?.Invoke(new WebPickFileRequest(requestId, accept));
                 return;
             }
@@ -851,7 +974,12 @@ internal sealed class WebScreenRenderer : IDisposable
         if (op != "image") return;
         if (!root.TryGetProperty("data", out var dataElement) || dataElement.ValueKind != JsonValueKind.String) return;
         var base64 = dataElement.GetString();
-        if (string.IsNullOrEmpty(base64) || base64.Length > 400000) return;
+        if (string.IsNullOrEmpty(base64)) return;
+        if (base64.Length > WebBridgeLimits.MaxLedImageChars)
+        {
+            ReportBridgeError("led_image_too_large", $"LED 图像数据 {base64.Length} 字符，超过上限 400000，已忽略");
+            return;
+        }
 
         var width = ReadInt(root, "width");
         var height = ReadInt(root, "height");
@@ -882,11 +1010,134 @@ internal sealed class WebScreenRenderer : IDisposable
         if (root.TryGetProperty("args", out var argsElement) && argsElement.ValueKind == JsonValueKind.Object)
         {
             var raw = argsElement.GetRawText();
-            if (raw.Length > 600000) return;
+            if (raw.Length > WebBridgeLimits.MaxCueArgsChars)
+            {
+                // 回一条失败结果，别让页面干等 10 秒超时
+                var failed = new JsonObject
+                {
+                    ["kind"] = "cueResult",
+                    ["requestId"] = requestId,
+                    ["ok"] = false,
+                    ["data"] = null,
+                    ["message"] = $"cue 参数过大（{raw.Length} 字符，上限 600000），已丢弃"
+                }.ToJsonString();
+                try { _core?.PostWebMessageAsJson(failed); } catch { }
+                ReportBridgeError("cue_args_too_large", $"cue 参数 {raw.Length} 字符，超过上限 600000，请求已丢弃");
+                return;
+            }
             try { args = JsonNode.Parse(raw) as JsonObject; } catch (JsonException) { }
         }
 
         CueRequested?.Invoke(new WebCueRequest(requestId, op, args ?? []));
+    }
+
+    /// <summary>directory 属性只让页面按属性名要一张随机图，路径永远取宿主存盘值，不接受页面传路径。</summary>
+    private void HandleRandomFileMessage(JsonElement root)
+    {
+        if (!root.TryGetProperty("requestId", out var idElement) || !idElement.TryGetInt32(out var requestId)) return;
+        var propertyName = root.TryGetProperty("property", out var propertyElement) ? propertyElement.GetString() : null;
+        var file = PickRandomDirectoryFile(propertyName);
+        var payload = new JsonObject
+        {
+            ["kind"] = "randomFileResult",
+            ["requestId"] = requestId,
+            ["path"] = file is null ? string.Empty : "file:///" + file.Url
+        }.ToJsonString();
+        try { _core?.PostWebMessageAsJson(payload); } catch { }
+    }
+
+    /// <summary>次元电台自己的目录随机媒体接口，直接返回资产库里的 URL，不暴露本机路径。</summary>
+    private void HandleBridgeRandomFileMessage(JsonElement root)
+    {
+        if (!root.TryGetProperty("requestId", out var idElement) || !idElement.TryGetInt32(out var requestId)) return;
+        var propertyName = root.TryGetProperty("property", out var propertyElement) ? propertyElement.GetString() : null;
+        var file = PickRandomDirectoryFile(propertyName);
+        var payload = new JsonObject
+        {
+            ["kind"] = "bridgeRandomFileResult",
+            ["requestId"] = requestId
+        };
+        payload["file"] = file is null
+            ? null
+            : new JsonObject
+            {
+                ["url"] = file.Url,
+                ["name"] = file.Name,
+                ["kind"] = file.Kind
+            };
+        try { _core?.PostWebMessageAsJson(payload.ToJsonString()); } catch { }
+    }
+
+    /// <summary>randomFile 的频率和总量闸门。超了返回 false，并每秒最多提示一次。</summary>
+    private bool AllowRandomFileCall()
+    {
+        if (_randomFileRate.TryTake() && _randomFileImports < WebBridgeLimits.MaxRandomFileImportsPerLoad) return true;
+
+        var now = Environment.TickCount64;
+        if (now - _lastRandomFileErrorAt >= 1000)
+        {
+            _lastRandomFileErrorAt = now;
+            ReportBridgeError("random_file_limited",
+                $"randomFile 调用太频繁，或本次加载已导入 {WebBridgeLimits.MaxRandomFileImportsPerLoad} 个文件，已拒绝");
+        }
+        return false;
+    }
+
+    private WebPickedFile? PickRandomDirectoryFile(string? propertyName)
+    {
+        if (string.IsNullOrWhiteSpace(propertyName)) return null;
+        if (!AllowRandomFileCall()) return null;
+        string directory;
+        lock (_scenePropertyGate)
+        {
+            if (!_sceneProperties.TryGetPropertyValue(propertyName, out var node) ||
+                node is not JsonObject definition ||
+                definition["value"] is not JsonValue value ||
+                !value.TryGetValue<string>(out var raw) ||
+                string.IsNullOrWhiteSpace(raw))
+                return null;
+            var type = definition["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var typeText)
+                ? typeText
+                : string.Empty;
+            if (!string.Equals(type, "directory", StringComparison.OrdinalIgnoreCase))
+                return null;
+            directory = raw;
+        }
+
+        try
+        {
+            var files = Directory.EnumerateFiles(directory)
+                .Where(WebAssetStore.IsSupportedMediaFile)
+                .ToList();
+            if (files.Count == 0) return null;
+            var picked = files[Random.Shared.Next(files.Count)];
+            var alreadyStored = IsAlreadyStored(picked);
+            var imported = WebAssetStore.ImportFile(picked);
+            // 只数真正新复制进来的文件，反复抽到同一个文件不占额度。
+            if (imported is not null && !alreadyStored) _randomFileImports++;
+            return imported;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>粗略判断这个文件是不是已经在素材库里：按大小找同后缀文件，找不到就当新文件。</summary>
+    private static bool IsAlreadyStored(string sourcePath)
+    {
+        try
+        {
+            var size = new FileInfo(sourcePath).Length;
+            var ext = Path.GetExtension(sourcePath);
+            return Directory.Exists(AppPaths.WebAssetDirectory) &&
+                   Directory.EnumerateFiles(AppPaths.WebAssetDirectory, "*" + ext)
+                       .Any(file => new FileInfo(file).Length == size);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static int ReadInt(JsonElement root, string name)
@@ -903,6 +1154,11 @@ internal sealed class WebScreenRenderer : IDisposable
 
     private void ResetListenerFlags()
     {
+        // 每次重新加载页面，消息频率窗口和 randomFile 导入额度都重新算。
+        _pageMessageRate.Reset();
+        _pageCharRate.Reset();
+        _randomFileRate.Reset();
+        _randomFileImports = 0;
         _audioRequested = false;
         _wantsStatus = false;
         _wantsProperties = false;
@@ -917,9 +1173,11 @@ internal sealed class WebScreenRenderer : IDisposable
     private void CloseControllerOnThread()
     {
         _interactive = false;
-        _viewHwnd = IntPtr.Zero;
-        _leftButtonDown = false;
         BrowserProcessId = 0;
+        lock (_scenePropertyGate) _sceneProperties = new();
+        _sceneProject = null;
+        _bridgeScriptId = null;
+        _shimScriptId = null;
 
         var controller = _controller;
         var core = _core;

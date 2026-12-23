@@ -22,6 +22,7 @@
     <!-- 点击穿透只放过锁钮，与频谱/时钟共用同一套轮询 -->
     <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelClickThrough.cs" Link="PanelClickThrough.cs" />
     <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelDesktopPin.cs" Link="PanelDesktopPin.cs" />
+    <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelPlacement.cs" Link="PanelPlacement.cs" />
   </ItemGroup>
 
 </Project>

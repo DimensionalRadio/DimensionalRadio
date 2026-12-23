@@ -53,7 +53,8 @@ public sealed record ShowOptions(
     double EffectOpacity = 1.0,
     bool ShowLyricsTranslation = true,
     bool ShowLyricsRomanization = true,
-    bool ShowStageHeader = true)
+    bool ShowStageHeader = true,
+    string VinylColor = ShowVinylColors.Default)
 {
     public static ShowOptions From(RadioSettings settings) => new(
         settings.ShowPresetId,
@@ -71,7 +72,8 @@ public sealed record ShowOptions(
         settings.ShowEffectOpacity,
         settings.ShowLyricsTranslation,
         settings.ShowLyricsRomanization,
-        settings.ShowStageHeader);
+        settings.ShowStageHeader,
+        ShowVinylColors.Normalize(settings.ShowVinylColor));
 }
 
 /// <summary>内置套装。以后外部套装接插件时，这里换成注册表即可。</summary>

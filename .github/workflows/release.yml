@@ -58,7 +58,7 @@ jobs:
           Write-Host "Target Version: $ver (Tag: v$ver)"
 
       - name: Run unit tests
-        run: dotnet test tests/DimensionalRadio.Core.Tests/DimensionalRadio.Core.Tests.csproj -c Release -m:1 -nodeReuse:false
+        run: dotnet test DimensionalRadio.slnx -c Release -m:1 -nodeReuse:false
 
       - name: Fetch bundled libmpv
         shell: pwsh

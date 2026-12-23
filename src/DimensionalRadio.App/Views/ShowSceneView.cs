@@ -19,6 +19,8 @@ public sealed class ShowSceneView : Canvas
 {
     public const double StageWidth = 1600;
     public const double StageHeight = 900;
+    private const double LyricsPanelDesignWidth = 780;
+    private const double LyricsPanelDesignHeight = 420;
 
     private const double DefaultAccentR = 0x7F, DefaultAccentG = 0xB6, DefaultAccentB = 0xFF;
 
@@ -39,6 +41,10 @@ public sealed class ShowSceneView : Canvas
         public string Style = string.Empty;
         public string Accent = string.Empty;
         public ILyricsShowPanel? Lyrics;
+        public bool ShowTranslation = true;
+        public bool ShowRomanization = true;
+        public bool ShowBackground = true;
+        public string Alignment = string.Empty;
     }
 
     private sealed class ImageHost
@@ -78,9 +84,39 @@ public sealed class ShowSceneView : Canvas
     private object? _source;
     private INotifyPropertyChanged? _sourceNotifier;
     private INotifyPropertyChanged? _progressNotifier;
+    private INotifyPropertyChanged? _panelNotifier;
+
+    /// <summary>桌面舞台用：快照背后的 ShowViewModel，用来听插件装卸。</summary>
+    public object? PanelSource
+    {
+        get => _panelSource;
+        set
+        {
+            if (ReferenceEquals(_panelSource, value)) return;
+            _panelSource = value;
+            if (_source is not null)
+            {
+                AttachSource();
+                SyncElements();
+            }
+        }
+    }
+
+    private object? _panelSource;
     private System.Windows.Threading.DispatcherTimer? _animTimer;
     private readonly Dictionary<string, PluginHost> _pluginHosts = new();
     private readonly Dictionary<string, ImageHost> _imageHosts = new();
+    // 插件没装时，频谱和歌词面板的位置放一块提示，不然画布上只剩一片空白。
+    private readonly Dictionary<string, MissingHost> _missingHosts = new();
+
+    private sealed class MissingHost
+    {
+        public required Grid Root;
+        public required ScaleTransform Scale;
+        public required RotateTransform Rotate;
+        public required TranslateTransform Translate;
+        public ShowSceneElement? Element;
+    }
 
     /// <summary>没有歌词或媒体时画示例文字，只给编辑器用，真实舞台上没数据就不画。</summary>
     public bool UseSampleText { get; set; }
@@ -151,6 +187,11 @@ public sealed class ShowSceneView : Canvas
         _sourceNotifier = notifier;
         notifier.PropertyChanged += OnSourcePropertyChanged;
 
+        // 桌面舞台的数据源是快照，插件装卸的通知要从舞台背后的 ShowViewModel 上听。
+        _panelNotifier = _source is StageSnapshot && _panelSource is INotifyPropertyChanged panels ? panels : null;
+        if (_panelNotifier is not null)
+            _panelNotifier.PropertyChanged += OnPanelSourcePropertyChanged;
+
         _progressNotifier = _source switch
         {
             ShowViewModel viewModel => viewModel.Progress,
@@ -167,8 +208,16 @@ public sealed class ShowSceneView : Canvas
             _sourceNotifier.PropertyChanged -= OnSourcePropertyChanged;
         if (_progressNotifier is not null)
             _progressNotifier.PropertyChanged -= OnSourcePropertyChanged;
+        if (_panelNotifier is not null)
+            _panelNotifier.PropertyChanged -= OnPanelSourcePropertyChanged;
         _sourceNotifier = null;
         _progressNotifier = null;
+        _panelNotifier = null;
+    }
+
+    private void OnPanelSourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ShowViewModel.ShowPanelsRevision)) SyncElements();
     }
 
     private Func<string, IShowPanel?>? ResolvePanelFactory() => _source switch
@@ -193,37 +242,43 @@ public sealed class ShowSceneView : Canvas
 
         var factory = ResolvePanelFactory();
         var used = new HashSet<string>();
-        var pending = new List<ShowSceneElement>();
         var nextChildren = new List<UIElement>();
 
-        foreach (var element in scene.Elements)
+        foreach (var element in ShowSceneLimits.VisibleElements(scene.Elements))
         {
             if (!element.IsVisible) continue;
 
             if (element.Kind is ShowElementKind.Spectrum or ShowElementKind.LyricsPanel or ShowElementKind.Image)
             {
-                if (pending.Count > 0)
+                UIElement? hostRoot;
+                if (element.Kind == ShowElementKind.Image)
                 {
-                    nextChildren.Add(new SceneLayer(this, pending));
-                    pending = [];
+                    hostRoot = EnsureImageHost(element)?.Root;
                 }
-
-                UIElement? hostRoot = element.Kind == ShowElementKind.Image
-                    ? EnsureImageHost(element)?.Root
-                    : EnsurePluginHost(element, factory)?.Root;
+                else if (EnsurePluginHost(element, factory) is { } pluginHost)
+                {
+                    // 插件装回来了，之前的缺插件提示就撤掉。
+                    _missingHosts.Remove(element.Id);
+                    hostRoot = pluginHost.Root;
+                }
+                else
+                {
+                    hostRoot = EnsureMissingHost(element).Root;
+                }
                 if (hostRoot is not null)
                 {
                     used.Add(element.Id);
+                    ApplyShadow(hostRoot, element);
                     nextChildren.Add(hostRoot);
                 }
             }
             else
             {
-                pending.Add(element);
+                var layer = new SceneLayer(this, [element]);
+                ApplyShadow(layer, element);
+                nextChildren.Add(layer);
             }
         }
-
-        if (pending.Count > 0) nextChildren.Add(new SceneLayer(this, pending));
 
         foreach (var id in _pluginHosts.Keys.Where(id => !used.Contains(id)).ToList())
         {
@@ -236,6 +291,9 @@ public sealed class ShowSceneView : Canvas
             _imageHosts[id].Playback?.Dispose();
             _imageHosts.Remove(id);
         }
+
+        foreach (var id in _missingHosts.Keys.Where(id => !used.Contains(id)).ToList())
+            _missingHosts.Remove(id);
 
         Children.Clear();
         foreach (var child in nextChildren)
@@ -332,14 +390,47 @@ public sealed class ShowSceneView : Canvas
 
         var width = Math.Max(1, element.Width);
         var height = Math.Max(1, element.Height);
-        var radius = Math.Clamp(element.CornerRadius, 0, Math.Min(width, height) / 2);
-        host.Shape.RadiusX = radius;
-        host.Shape.RadiusY = radius;
+        ApplyImageShape(host, element, width, height);
         host.Root.Width = width;
         host.Root.Height = height;
         host.Element = element;
         UpdateImageHostVisual(host);
         return host;
+    }
+
+    private static void ApplyImageShape(ImageHost host, ShowSceneElement element, double width, double height)
+    {
+        var style = element.CoverStyle;
+        var framed = style is "Frame" or "RoundedFrame" or "CircleFrame" or "Polaroid";
+        var inset = framed ? Math.Max(6, Math.Min(width, height) * (style == "Polaroid" ? 0.06 : 0.028)) : 0;
+        var bottomExtra = style == "Polaroid" ? Math.Max(10, height * 0.08) : 0;
+        host.Shape.Width = Math.Max(1, width - inset * 2);
+        host.Shape.Height = Math.Max(1, height - inset * 2 - bottomExtra);
+        host.Shape.HorizontalAlignment = HorizontalAlignment.Center;
+        host.Shape.VerticalAlignment = style == "Polaroid" ? VerticalAlignment.Top : VerticalAlignment.Center;
+        host.Shape.Margin = style == "Polaroid" ? new Thickness(0, inset, 0, 0) : new Thickness(0);
+
+        if (style is "Circle" or "CircleFrame")
+        {
+            var side = Math.Min(host.Shape.Width, host.Shape.Height);
+            host.Shape.Width = side;
+            host.Shape.Height = side;
+            host.Shape.RadiusX = side / 2;
+            host.Shape.RadiusY = side / 2;
+            host.Root.Clip = new EllipseGeometry(new Point(width / 2, height / 2), width / 2, height / 2);
+        }
+        else
+        {
+            var radius = style is "Square" or "Frame" ? 0
+                : Math.Clamp(element.CornerRadius, 0, Math.Min(host.Shape.Width, host.Shape.Height) / 2);
+            host.Shape.RadiusX = radius;
+            host.Shape.RadiusY = radius;
+            host.Root.Clip = null;
+        }
+
+        host.Root.Background = style == "Polaroid"
+            ? new SolidColorBrush(Color.FromRgb(0xF4, 0xF1, 0xEA))
+            : style == "Frame" ? new SolidColorBrush(Color.FromRgb(0x12, 0x14, 0x1A)) : Brushes.Transparent;
     }
 
     private void UpdateImageHostVisual(ImageHost host)
@@ -364,6 +455,54 @@ public sealed class ShowSceneView : Canvas
         foreach (var host in _imageHosts.Values)
             host.Playback?.Dispose();
         _imageHosts.Clear();
+        _missingHosts.Clear();
+    }
+
+    /// <summary>插件面板建不出来时的占位：元素框里居中写一句需要哪个插件，位置、旋转、透明度跟元素走。</summary>
+    private MissingHost EnsureMissingHost(ShowSceneElement element)
+    {
+        if (!_missingHosts.TryGetValue(element.Id, out var host))
+        {
+            var scale = new ScaleTransform();
+            var rotate = new RotateTransform();
+            var translate = new TranslateTransform();
+            var root = new Grid
+            {
+                ClipToBounds = true,
+                IsHitTestVisible = false,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new TransformGroup { Children = { scale, rotate, translate } }
+            };
+            root.Children.Add(new TextBlock
+            {
+                Text = element.Kind == ShowElementKind.LyricsPanel ? "需要歌词面板插件" : "需要频谱插件",
+                FontFamily = RegularFace.FontFamily,
+                FontSize = 18,
+                Foreground = new SolidColorBrush(Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            });
+
+            host = new MissingHost { Root = root, Scale = scale, Rotate = rotate, Translate = translate };
+            _missingHosts[element.Id] = host;
+        }
+
+        host.Element = element;
+        host.Root.Width = Math.Max(1, element.Width);
+        host.Root.Height = Math.Max(1, element.Height);
+        UpdateMissingHostVisual(host);
+        return host;
+    }
+
+    private static void UpdateMissingHostVisual(MissingHost host)
+    {
+        if (host.Element is not { } element) return;
+
+        host.Root.Opacity = Math.Clamp(element.Opacity, 0, 1);
+        host.Rotate.Angle = element.Rotation;
+        host.Translate.X = element.X;
+        host.Translate.Y = element.Y;
     }
 
     private PluginHost? EnsurePluginHost(ShowSceneElement element, Func<string, IShowPanel?>? factory)
@@ -378,14 +517,46 @@ public sealed class ShowSceneView : Canvas
                 return null;
             }
 
-            var viewbox = new Viewbox { Child = content, Stretch = Stretch.Fill };
+            // 频谱内容自带固定宽高，套 Viewbox 才能跟着元素框缩放。
+            // 歌词面板内部是 Canvas，期望尺寸是 0，不能直接丢进 Viewbox。
+            // 先放进 780×420 的设计框，再整块等比缩放到元素大小，拉大拉小字号都会跟着变。
+            UIElement hosted;
+            if (element.Kind == ShowElementKind.LyricsPanel)
+            {
+                if (content is FrameworkElement lyricsRoot)
+                {
+                    lyricsRoot.Width = LyricsPanelDesignWidth;
+                    lyricsRoot.Height = LyricsPanelDesignHeight;
+                    lyricsRoot.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    lyricsRoot.VerticalAlignment = VerticalAlignment.Stretch;
+                }
+
+                var design = new Grid
+                {
+                    Width = LyricsPanelDesignWidth,
+                    Height = LyricsPanelDesignHeight,
+                    ClipToBounds = true
+                };
+                design.Children.Add(content);
+                hosted = new Viewbox
+                {
+                    Child = design,
+                    Stretch = Stretch.Uniform,
+                    StretchDirection = StretchDirection.Both
+                };
+            }
+            else
+            {
+                hosted = new Viewbox { Child = content, Stretch = Stretch.Fill };
+            }
+
             var root = new Grid
             {
                 ClipToBounds = true,
                 IsHitTestVisible = false,
                 RenderTransformOrigin = new Point(0.5, 0.5)
             };
-            root.Children.Add(viewbox);
+            root.Children.Add(hosted);
 
             var scale = new ScaleTransform();
             var rotate = new RotateTransform();
@@ -416,6 +587,22 @@ public sealed class ShowSceneView : Canvas
             host.Accent = element.Color;
         }
 
+        if (element.Kind == ShowElementKind.LyricsPanel && host.Panel is ILyricsShowPanelOptions lyricsOptions)
+        {
+            var alignment = element.Alignment is "Center" or "Right" ? element.Alignment : "Left";
+            if (host.ShowTranslation != element.ShowTranslation
+                || host.ShowRomanization != element.ShowRomanization
+                || host.ShowBackground != element.ShowBackground
+                || !string.Equals(host.Alignment, alignment, StringComparison.Ordinal))
+            {
+                lyricsOptions.SetDisplay(element.ShowTranslation, element.ShowRomanization, alignment, element.ShowBackground);
+                host.ShowTranslation = element.ShowTranslation;
+                host.ShowRomanization = element.ShowRomanization;
+                host.ShowBackground = element.ShowBackground;
+                host.Alignment = alignment;
+            }
+        }
+
         host.Element = element;
         host.Root.Width = Math.Max(1, element.Width);
         host.Root.Height = Math.Max(1, element.Height);
@@ -440,11 +627,18 @@ public sealed class ShowSceneView : Canvas
 
     private void OnSourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        // 编辑器的数据源就是 ShowViewModel，插件装卸直接在这里收到。
+        if (e.PropertyName == nameof(ShowViewModel.ShowPanelsRevision))
+        {
+            SyncElements();
+            return;
+        }
+
         // 只有画面会用到的字段才重画，像 EffectTitle 之类的不用管。
-        if (e.PropertyName is "Cover" or "CoverAccentHex" or "Title" or "Artist" or "LyricText"
+        if (e.PropertyName is "Cover" or "CoverAccentHex" or "Title" or "Artist" or "Album" or "SourceName" or "LyricText"
             or "LyricTranslation" or "LyricRomanization" or "ShowName" or "ShowEnglishName"
             or "PlaybackStateText" or "IsPlaying" or "BeatPulse" or "Scene" or null
-            or "Fraction" or "PositionText" or "DurationText" or "LyricsPanel")
+            or "Fraction" or "PositionText" or "DurationText" or "RemainingText" or "LyricsPanel")
         {
             foreach (var child in Children)
                 if (child is SceneLayer layer) layer.InvalidateVisual();
@@ -457,6 +651,8 @@ public sealed class ShowSceneView : Canvas
             }
             foreach (var host in _imageHosts.Values)
                 UpdateImageHostVisual(host);
+            foreach (var host in _missingHosts.Values)
+                UpdateMissingHostVisual(host);
         }
     }
 
@@ -494,14 +690,24 @@ public sealed class ShowSceneView : Canvas
                             break;
                         case ShowElementKind.Title:
                             DrawText(dc, element, width, height, ResolveTitle(), element.FontSize <= 0 ? 56 : element.FontSize,
-                                BoldFace, pixelsPerDip, 1.0);
+                                ResolveFace(element, BoldFace), pixelsPerDip, 1.0);
                             break;
                         case ShowElementKind.Artist:
                             DrawText(dc, element, width, height, ResolveArtist(), element.FontSize <= 0 ? 24 : element.FontSize,
-                                RegularFace, pixelsPerDip, 1.0);
+                                ResolveFace(element, RegularFace), pixelsPerDip, 1.0);
                             break;
                         case ShowElementKind.Header:
                             DrawHeader(dc, element, width, height, accent, pixelsPerDip);
+                            break;
+                        case ShowElementKind.ShowTitle:
+                            DrawShowTitle(dc, element, width, height, pixelsPerDip);
+                            break;
+                        case ShowElementKind.PlaybackStatus:
+                            DrawPlaybackStatus(dc, element, width, height, accent, pixelsPerDip);
+                            break;
+                        case ShowElementKind.MediaText:
+                            DrawText(dc, element, width, height, ResolveMediaText(element),
+                                element.FontSize <= 0 ? 28 : element.FontSize, ResolveFace(element, RegularFace), pixelsPerDip, 1.0);
                             break;
                         case ShowElementKind.Lyrics:
                             DrawLyrics(dc, element, width, height, pixelsPerDip);
@@ -533,7 +739,15 @@ public sealed class ShowSceneView : Canvas
                         case ShowElementKind.WarningTape:
                             DrawWarningTape(dc, element, width, height);
                             break;
+                        case ShowElementKind.SealTape:
+                            DrawSealTape(dc, element, width, height, pixelsPerDip);
+                            break;
                     }
+
+                    if (element.StrokeEnabled)
+                        DrawTextStroke(dc, element, width, height, pixelsPerDip);
+                    if (element.BorderEnabled)
+                        DrawElementBorder(dc, element, width, height);
                 }
                 finally
                 {
@@ -551,13 +765,49 @@ public sealed class ShowSceneView : Canvas
 
     private void DrawCover(DrawingContext dc, ShowSceneElement element, double width, double height, Color accent, double pixelsPerDip)
     {
-        var radius = Math.Clamp(element.CornerRadius, 0, Math.Min(width, height) / 2);
+        var style = element.CoverStyle;
+        var framed = style is "Frame" or "RoundedFrame" or "CircleFrame";
+        var polaroid = style == "Polaroid";
+        var circle = style is "Circle" or "CircleFrame";
         var rect = new Rect(0, 0, width, height);
-        var geometry = new RectangleGeometry(rect, radius, radius);
+        var inset = framed || polaroid ? Math.Max(6, Math.Min(width, height) * (polaroid ? 0.06 : 0.028)) : 0;
+        var bottomExtra = polaroid ? Math.Max(10, height * 0.08) : 0;
+        var imageRect = inset > 0
+            ? new Rect(inset, inset, Math.Max(1, width - inset * 2), Math.Max(1, height - inset * 2 - bottomExtra))
+            : rect;
+        var radius = style switch
+        {
+            "Square" or "Frame" => 0,
+            "Circle" or "CircleFrame" => Math.Min(imageRect.Width, imageRect.Height) / 2,
+            _ => Math.Clamp(element.CornerRadius, 0, Math.Min(imageRect.Width, imageRect.Height) / 2)
+        };
+        Geometry geometry = circle
+            ? new EllipseGeometry(
+                new Point(imageRect.X + imageRect.Width / 2, imageRect.Y + imageRect.Height / 2),
+                imageRect.Width / 2, imageRect.Height / 2)
+            : new RectangleGeometry(imageRect, radius, radius);
 
-        // 一层浅投影，封面浮起来一点。
-        dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(0x40, 0, 0, 0)), null,
-            new Rect(0, Math.Min(14, height * 0.03), width, height), radius, radius);
+        if (polaroid)
+        {
+            dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(0x40, 0, 0, 0)), null,
+                ShiftGeometry(new RectangleGeometry(rect, 4, 4), Math.Min(14, height * 0.03)));
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(0xF4, 0xF1, 0xEA)),
+                new Pen(new SolidColorBrush(Color.FromArgb(0x40, 0, 0, 0)), 1), rect, 4, 4);
+        }
+        else if (style == "Frame")
+        {
+            // 方形四角框沿用证物框的深色底板。圆形框和圆角框不能铺这块方板，否则圆外面会露出黑边。
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x12, 0x14, 0x1A)),
+                new Pen(new SolidColorBrush(Color.FromRgb(0x2E, 0x32, 0x3C)), 1), rect);
+        }
+        else if (framed)
+        {
+            dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(0x40, 0, 0, 0)), null, ShiftGeometry(geometry, Math.Min(14, height * 0.03)));
+        }
+        else
+        {
+            dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(0x40, 0, 0, 0)), null, ShiftGeometry(geometry, Math.Min(14, height * 0.03)));
+        }
 
         var fallback = new LinearGradientBrush
         {
@@ -569,14 +819,14 @@ public sealed class ShowSceneView : Canvas
                 new GradientStop(Color.FromRgb(0x12, 0x18, 0x28), 1)
             }
         };
-        dc.DrawRoundedRectangle(fallback, null, rect, radius, radius);
+        dc.DrawGeometry(fallback, null, geometry);
 
         dc.PushClip(geometry);
         try
         {
             var cover = DataImage("Cover");
             if (cover is not null)
-                DrawImageFilled(dc, cover, rect);
+                DrawImageFilled(dc, cover, imageRect);
             else
                 DrawCoverPlaceholder(dc, width, height, pixelsPerDip);
         }
@@ -585,8 +835,82 @@ public sealed class ShowSceneView : Canvas
             dc.Pop();
         }
 
-        dc.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), 1.5),
-            rect, radius, radius);
+        var frameColor = ParseColor(element.Color, Color.FromRgb(0xF5, 0xC8, 0x00));
+        if (style is "Frame" or "RoundedFrame")
+        {
+            DrawCornerFrame(dc, width, height, frameColor);
+            return;
+        }
+
+        if (style == "CircleFrame")
+        {
+            var ring = Math.Max(3, Math.Min(width, height) * 0.018);
+            dc.DrawEllipse(null, new Pen(new SolidColorBrush(frameColor), ring),
+                new Point(width / 2, height / 2), width / 2 - ring, height / 2 - ring);
+            dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)), 1.2),
+                new Point(width / 2, height / 2), Math.Min(imageRect.Width, imageRect.Height) / 2, Math.Min(imageRect.Width, imageRect.Height) / 2);
+            return;
+        }
+
+        if (!polaroid)
+            dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), 1.5), geometry);
+    }
+
+    private static Geometry ShiftGeometry(Geometry geometry, double dy)
+    {
+        var shifted = geometry.Clone();
+        shifted.Transform = new TranslateTransform(0, dy);
+        return shifted;
+    }
+
+    /// <summary>四角粗 L 线，臂长和线宽随封面大小缩放。</summary>
+    private static void DrawCornerFrame(DrawingContext dc, double width, double height, Color color)
+    {
+        var side = Math.Min(width, height);
+        var arm = Math.Max(12, side * 0.13);
+        var pen = new Pen(new SolidColorBrush(color), Math.Max(2, side * 0.011))
+        {
+            StartLineCap = PenLineCap.Square,
+            EndLineCap = PenLineCap.Square
+        };
+        pen.Freeze();
+
+        var corners = new StreamGeometry();
+        using (var ctx = corners.Open())
+        {
+            ctx.BeginFigure(new Point(0, arm), false, false);
+            ctx.LineTo(new Point(0, 0), true, false);
+            ctx.LineTo(new Point(arm, 0), true, false);
+
+            ctx.BeginFigure(new Point(width - arm, 0), false, false);
+            ctx.LineTo(new Point(width, 0), true, false);
+            ctx.LineTo(new Point(width, arm), true, false);
+
+            ctx.BeginFigure(new Point(0, height - arm), false, false);
+            ctx.LineTo(new Point(0, height), true, false);
+            ctx.LineTo(new Point(arm, height), true, false);
+
+            ctx.BeginFigure(new Point(width - arm, height), false, false);
+            ctx.LineTo(new Point(width, height), true, false);
+            ctx.LineTo(new Point(width, height - arm), true, false);
+        }
+        corners.Freeze();
+        dc.DrawGeometry(null, pen, corners);
+    }
+
+    /// <summary>封条：一条纯色横带，中间写字，斜着贴就靠元素自己的旋转。</summary>
+    private void DrawSealTape(DrawingContext dc, ShowSceneElement element, double width, double height, double pixelsPerDip)
+    {
+        var tape = ParseColor(element.Color, Color.FromRgb(0xF5, 0xC8, 0x00));
+        dc.DrawRectangle(new SolidColorBrush(tape), null, new Rect(0, 0, width, height));
+
+        var text = string.IsNullOrWhiteSpace(element.Text) ? "DO NOT CROSS" : element.Text;
+        var fontSize = element.FontSize <= 0 ? Math.Max(10, height * 0.5) : element.FontSize;
+        // 浅色封条配深字，深色封条配白字。
+        var luminance = 0.299 * tape.R + 0.587 * tape.G + 0.114 * tape.B;
+        var ink = luminance > 150 ? Color.FromRgb(0x0D, 0x0E, 0x11) : Colors.White;
+        var line = MakeLine(text, fontSize, new SolidColorBrush(ink), BoldFace, TextAlignment.Center, width, pixelsPerDip);
+        dc.DrawText(line, new Point(0, Math.Max(0, (height - line.Height) / 2)));
     }
 
     private static void DrawImageFilled(DrawingContext dc, ImageSource image, Rect dest)
@@ -641,17 +965,19 @@ public sealed class ShowSceneView : Canvas
         var fontSize = element.FontSize <= 0 ? 42 : element.FontSize;
         var alignment = ParseAlignment(element.Alignment);
         var color = ParseColor(element.Color, Colors.White);
+        var regular = ResolveFace(element, RegularFace);
+        var bold = ResolveFace(element, SemiBoldFace);
         var lines = new List<(FormattedText Text, double GapBefore)>();
 
         if (element.ShowRomanization && !string.IsNullOrWhiteSpace(romanization))
         {
-            lines.Add((MakeLine(romanization, fontSize * 0.46, new SolidColorBrush(WithAlpha(color, 0x8C)), RegularFace, alignment, width, pixelsPerDip), 0));
+            lines.Add((MakeLine(romanization, fontSize * 0.46, new SolidColorBrush(WithAlpha(color, 0x8C)), regular, alignment, width, pixelsPerDip), 0));
         }
-        lines.Add((MakeLine(main, fontSize, new SolidColorBrush(color), SemiBoldFace, alignment, width, pixelsPerDip),
+        lines.Add((MakeLine(main, fontSize, new SolidColorBrush(color), bold, alignment, width, pixelsPerDip),
             lines.Count > 0 ? fontSize * 0.12 : 0));
         if (element.ShowTranslation && !string.IsNullOrWhiteSpace(translation))
         {
-            lines.Add((MakeLine(translation, fontSize * 0.56, new SolidColorBrush(WithAlpha(color, 0xB8)), RegularFace, alignment, width, pixelsPerDip), fontSize * 0.16));
+            lines.Add((MakeLine(translation, fontSize * 0.56, new SolidColorBrush(WithAlpha(color, 0xB8)), regular, alignment, width, pixelsPerDip), fontSize * 0.16));
         }
 
         var totalHeight = lines.Sum(line => line.Text.Height + line.GapBefore);
@@ -671,22 +997,29 @@ public sealed class ShowSceneView : Canvas
         var showTimes = element.ShowTimes && height >= 26;
         var timeSize = Math.Min(16, Math.Max(11, element.FontSize <= 0 ? 13 : Math.Min(16, element.FontSize)));
         var timeHeight = showTimes ? timeSize * 1.5 : 0;
-        var trackHeight = Math.Min(10, Math.Max(4, (height - timeHeight) * 0.24));
+        var thick = element.CoverStyle == "Thick";
+        var square = element.CoverStyle == "Square";
+        var trackHeight = thick
+            ? Math.Min(18, Math.Max(8, (height - timeHeight) * 0.42))
+            : Math.Min(10, Math.Max(4, (height - timeHeight) * 0.24));
+        var radius = square ? 0 : trackHeight / 2;
         var trackY = showTimes ? Math.Max(0, (height - timeHeight - trackHeight) / 2) : (height - trackHeight) / 2;
 
         dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)), null,
-            new Rect(0, trackY, width, trackHeight), trackHeight / 2, trackHeight / 2);
+            new Rect(0, trackY, width, trackHeight), radius, radius);
 
         if (fraction > 0.001)
         {
             var fillWidth = Math.Max(trackHeight, width * fraction);
             dc.DrawRoundedRectangle(new SolidColorBrush(color), null,
-                new Rect(0, trackY, Math.Min(width, fillWidth), trackHeight), trackHeight / 2, trackHeight / 2);
+                new Rect(0, trackY, Math.Min(width, fillWidth), trackHeight), radius, radius);
         }
 
         if (!showTimes) return;
 
-        var timeBrush = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF));
+        var timeColor = color;
+        if (timeColor.A == 255) timeColor.A = 0x99;
+        var timeBrush = new SolidColorBrush(timeColor);
         var position = DataString("ProgressPosition");
         var duration = DataString("ProgressDuration");
         var top = height - timeHeight;
@@ -750,6 +1083,73 @@ public sealed class ShowSceneView : Canvas
             dc.DrawText(englishText, new Point(englishX, nameY + (nameFormatted.Height - englishText.Height) / 2 + 1));
     }
 
+    private void DrawShowTitle(DrawingContext dc, ShowSceneElement element, double width, double height, double pixelsPerDip)
+    {
+        var fontSize = element.FontSize <= 0 ? 17 : element.FontSize;
+        var color = ParseColor(element.Color, Colors.White);
+        var name = DataString("ShowName");
+        if (string.IsNullOrWhiteSpace(name)) name = "次元电台";
+        var english = DataString("ShowEnglishName");
+        var alignment = ParseAlignment(element.Alignment);
+        var nameBrush = new SolidColorBrush(color);
+
+        if (alignment != TextAlignment.Left || string.IsNullOrWhiteSpace(english))
+        {
+            var line = alignment == TextAlignment.Left || string.IsNullOrWhiteSpace(english)
+                ? name
+                : $"{name}  {english}";
+            var formatted = MakeLine(line, fontSize, nameBrush, SemiBoldFace, alignment, width, pixelsPerDip);
+            dc.DrawText(formatted, new Point(0, Math.Max(0, (height - formatted.Height) / 2)));
+            return;
+        }
+
+        var nameText = new FormattedText(name, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+            SemiBoldFace, fontSize, nameBrush, pixelsPerDip);
+        var nameWidth = nameText.WidthIncludingTrailingWhitespace;
+        var nameFormatted = MakeLine(name, fontSize, nameBrush, SemiBoldFace, TextAlignment.Left, width, pixelsPerDip);
+        var nameY = Math.Max(0, (height - nameFormatted.Height) / 2);
+        dc.DrawText(nameFormatted, new Point(0, nameY));
+
+        var englishText = new FormattedText(english, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+            RegularFace, fontSize * 0.58, new SolidColorBrush(Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF)), pixelsPerDip);
+        var englishX = nameWidth + 12;
+        if (englishX + englishText.WidthIncludingTrailingWhitespace <= width)
+            dc.DrawText(englishText, new Point(englishX, nameY + (nameFormatted.Height - englishText.Height) / 2 + 1));
+    }
+
+    private void DrawPlaybackStatus(DrawingContext dc, ShowSceneElement element, double width, double height, Color accent, double pixelsPerDip)
+    {
+        var state = DataString("PlaybackStateText");
+        if (string.IsNullOrWhiteSpace(state))
+        {
+            if (!UseSampleText) return;
+            state = "PLAYING";
+        }
+
+        var fontSize = element.FontSize <= 0 ? 12 : element.FontSize;
+        var color = ParseColor(element.Color, Colors.White);
+        var alignment = ParseAlignment(element.Alignment);
+        var textBrush = new SolidColorBrush(Color.FromArgb(0xB8, color.R, color.G, color.B));
+        var formatted = MakeLine(state, fontSize, textBrush, SemiBoldFace, alignment, Math.Max(1, width - 16), pixelsPerDip);
+        var textY = Math.Max(0, (height - formatted.Height) / 2);
+        var textWidth = formatted.WidthIncludingTrailingWhitespace;
+        var dotX = alignment switch
+        {
+            TextAlignment.Right => Math.Max(4, width - textWidth - 12),
+            TextAlignment.Center => Math.Max(4, (width - textWidth) / 2 - 10),
+            _ => 5
+        };
+        var textX = alignment switch
+        {
+            TextAlignment.Right => 16,
+            TextAlignment.Center => 10,
+            _ => 14
+        };
+
+        dc.DrawEllipse(new SolidColorBrush(accent), null, new Point(dotX, height / 2), 3.2, 3.2);
+        dc.DrawText(formatted, new Point(textX, textY));
+    }
+
     /// <summary>自由文本控件：内容来自元素本身，支持换行，竖向居中。</summary>
     private void DrawFreeText(DrawingContext dc, ShowSceneElement element, double width, double height, double pixelsPerDip)
     {
@@ -758,7 +1158,7 @@ public sealed class ShowSceneView : Canvas
         var fontSize = element.FontSize <= 0 ? 32 : element.FontSize;
         var brush = new SolidColorBrush(ParseColor(element.Color, Colors.White));
         var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            RegularFace, Math.Max(1, fontSize), brush, pixelsPerDip)
+            ResolveFace(element, RegularFace), Math.Max(1, fontSize), brush, pixelsPerDip)
         {
             MaxTextWidth = Math.Max(1, width),
             MaxTextHeight = Math.Max(1, height),
@@ -771,7 +1171,7 @@ public sealed class ShowSceneView : Canvas
     private void DrawClock(DrawingContext dc, ShowSceneElement element, double width, double height, double pixelsPerDip)
     {
         var text = DateTime.Now.ToString(element.ShowSeconds ? "HH:mm:ss" : "HH:mm", CultureInfo.InvariantCulture);
-        DrawSimpleText(dc, element, width, height, text, element.FontSize <= 0 ? 44 : element.FontSize, SemiBoldFace, pixelsPerDip);
+        DrawSimpleText(dc, element, width, height, text, element.FontSize <= 0 ? 44 : element.FontSize, ResolveFace(element, SemiBoldFace), pixelsPerDip);
     }
 
     private static readonly string[] WeekdayNames = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
@@ -781,7 +1181,7 @@ public sealed class ShowSceneView : Canvas
         var now = DateTime.Now;
         var text = $"{now.Month}月{now.Day}日";
         if (element.ShowWeekday) text += " " + WeekdayNames[(int)now.DayOfWeek];
-        DrawSimpleText(dc, element, width, height, text, element.FontSize <= 0 ? 20 : element.FontSize, RegularFace, pixelsPerDip);
+        DrawSimpleText(dc, element, width, height, text, element.FontSize <= 0 ? 20 : element.FontSize, ResolveFace(element, RegularFace), pixelsPerDip);
     }
 
     private void DrawSimpleText(DrawingContext dc, ShowSceneElement element, double width, double height, string text,
@@ -792,6 +1192,24 @@ public sealed class ShowSceneView : Canvas
         var formatted = MakeLine(text, fontSize, brush, face, ParseAlignment(element.Alignment), width, pixelsPerDip);
         dc.DrawText(formatted, new Point(0, Math.Max(0, (height - formatted.Height) / 2)));
     }
+
+    private static Color ResolveVinylColor(ShowSceneElement element) => element.CoverStyle switch
+    {
+        "Black" => Color.FromRgb(0x1C, 0x1C, 0x22),
+        "White" => Color.FromRgb(0xF1, 0xED, 0xF6),
+        _ => ParseColor(ShowVinylColors.Normalize(element.Color), Color.FromRgb(0xF1, 0xED, 0xF6))
+    };
+
+    private static Color MixVinyl(Color from, Color to, double amount)
+    {
+        amount = Math.Clamp(amount, 0, 1);
+        return Color.FromRgb(
+            (byte)Math.Round(from.R + (to.R - from.R) * amount),
+            (byte)Math.Round(from.G + (to.G - from.G) * amount),
+            (byte)Math.Round(from.B + (to.B - from.B) * amount));
+    }
+
+    private static double VinylLuminance(Color color) => 0.299 * color.R + 0.587 * color.G + 0.114 * color.B;
 
     private void DrawVinylRecord(DrawingContext dc, ShowSceneElement element, double width, double height, Color accent, double pixelsPerDip)
     {
@@ -815,18 +1233,20 @@ public sealed class ShowSceneView : Canvas
                 RadiusX = 0.86,
                 RadiusY = 0.86
             };
-            disc.GradientStops.Add(new GradientStop(Color.FromRgb(0xFC, 0xFA, 0xFE), 0));
-            disc.GradientStops.Add(new GradientStop(Color.FromRgb(0xF1, 0xED, 0xF6), 0.46));
-            disc.GradientStops.Add(new GradientStop(Color.FromRgb(0xDC, 0xD7, 0xE4), 0.82));
-            disc.GradientStops.Add(new GradientStop(Color.FromRgb(0xC3, 0xBC, 0xD0), 0.97));
-            disc.GradientStops.Add(new GradientStop(Color.FromRgb(0xAD, 0xA5, 0xBE), 1));
+            var discColor = ResolveVinylColor(element);
+            disc.GradientStops.Add(new GradientStop(MixVinyl(discColor, Colors.White, 0.28), 0));
+            disc.GradientStops.Add(new GradientStop(discColor, 0.46));
+            disc.GradientStops.Add(new GradientStop(MixVinyl(discColor, Colors.Black, 0.18), 0.82));
+            disc.GradientStops.Add(new GradientStop(MixVinyl(discColor, Colors.Black, 0.32), 0.97));
+            disc.GradientStops.Add(new GradientStop(MixVinyl(discColor, Colors.Black, 0.46), 1));
             dc.DrawEllipse(disc, new Pen(new SolidColorBrush(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF)), Math.Max(1, size * 0.0048)), center, radius, radius);
 
+            var groove = VinylLuminance(discColor) < 140 ? Colors.White : Color.FromRgb(12, 12, 20);
             for (var index = 0; index < 26; index++)
             {
                 var ratio = 0.30 + index / 25.0 * 0.66;
                 var alpha = (byte)(index % 5 == 0 ? 0x24 : 0x0F);
-                var pen = new Pen(new SolidColorBrush(Color.FromArgb(alpha, 12, 12, 20)), Math.Max(0.7, size * 0.0024));
+                var pen = new Pen(new SolidColorBrush(Color.FromArgb(alpha, groove.R, groove.G, groove.B)), Math.Max(0.7, size * 0.0024));
                 dc.DrawEllipse(null, pen, center, radius * ratio, radius * ratio);
             }
 
@@ -1038,6 +1458,118 @@ public sealed class ShowSceneView : Canvas
         };
     }
 
+    private static void ApplyShadow(UIElement visual, ShowSceneElement element)
+    {
+        if (!element.ShadowEnabled)
+        {
+            visual.Effect = null;
+            return;
+        }
+
+        var color = ParseColor(element.ShadowColor, Colors.Black);
+        var offsetX = element.ShadowOffsetX;
+        var offsetY = element.ShadowOffsetY;
+        var depth = Math.Sqrt(offsetX * offsetX + offsetY * offsetY);
+        var direction = depth < 0.01 ? 270 : Math.Atan2(-offsetY, offsetX) * 180 / Math.PI;
+        if (direction < 0) direction += 360;
+
+        visual.Effect = new System.Windows.Media.Effects.DropShadowEffect
+        {
+            Color = color,
+            Opacity = Math.Clamp(element.ShadowOpacity, 0, 1),
+            BlurRadius = Math.Clamp(element.ShadowBlur, 0, 80),
+            ShadowDepth = depth,
+            Direction = direction,
+            RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
+        };
+    }
+
+    private static Typeface ResolveFace(ShowSceneElement element, Typeface fallback)
+    {
+        if (string.IsNullOrWhiteSpace(element.FontFamily)) return fallback;
+        try
+        {
+            return new Typeface(new FontFamily(element.FontFamily), fallback.Style, fallback.Weight, fallback.Stretch);
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
+    private string ResolveMediaText(ShowSceneElement element)
+    {
+        var field = ShowMediaFields.Normalize(element.MediaField);
+        var text = field switch
+        {
+            "Artist" => DataString("Artist"),
+            "Album" => DataString("Album"),
+            "Position" => DataString("ProgressPosition"),
+            "Duration" => DataString("ProgressDuration"),
+            "Remaining" => DataString("ProgressRemaining"),
+            "SourceName" => DataString("SourceName"),
+            "PlaybackStatus" => DataString("PlaybackStateText"),
+            "ShowTitle" => DataString("ShowName"),
+            _ => DataString("Title")
+        };
+
+        if (!string.IsNullOrWhiteSpace(text)) return text;
+        if (!UseSampleText) return string.Empty;
+        return field switch
+        {
+            "Artist" => "歌手名",
+            "Album" => "专辑名",
+            "Position" => "1:23",
+            "Duration" => "4:05",
+            "Remaining" => "2:42",
+            "SourceName" => "播放器",
+            "PlaybackStatus" => "PLAYING",
+            "ShowTitle" => "次元电台",
+            _ => "歌曲标题"
+        };
+    }
+
+    private void DrawTextStroke(DrawingContext dc, ShowSceneElement element, double width, double height, double pixelsPerDip)
+    {
+        var text = element.Kind switch
+        {
+            ShowElementKind.Title => ResolveTitle(),
+            ShowElementKind.Artist => ResolveArtist(),
+            ShowElementKind.MediaText => ResolveMediaText(element),
+            ShowElementKind.Text or ShowElementKind.SealTape => element.Text,
+            ShowElementKind.ShowTitle => string.IsNullOrWhiteSpace(DataString("ShowName")) ? "次元电台" : DataString("ShowName"),
+            ShowElementKind.PlaybackStatus => string.IsNullOrWhiteSpace(DataString("PlaybackStateText"))
+                ? (UseSampleText ? "PLAYING" : string.Empty)
+                : DataString("PlaybackStateText"),
+            ShowElementKind.Clock => DateTime.Now.ToString(element.ShowSeconds ? "HH:mm:ss" : "HH:mm", CultureInfo.InvariantCulture),
+            ShowElementKind.Date => DateTime.Now.Month + "月" + DateTime.Now.Day + "日",
+            ShowElementKind.Lyrics => string.IsNullOrWhiteSpace(DataString("LyricText")) && UseSampleText
+                ? "当前歌词会显示在这里"
+                : DataString("LyricText"),
+            _ => string.Empty
+        };
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        var fontSize = element.FontSize <= 0 ? 28 : element.FontSize;
+        var face = ResolveFace(element, RegularFace);
+        var formatted = MakeLine(text, fontSize, Brushes.Transparent, face, ParseAlignment(element.Alignment), width, pixelsPerDip);
+        var geometry = formatted.BuildGeometry(new Point(0, Math.Max(0, (height - formatted.Height) / 2)));
+        var pen = new Pen(new SolidColorBrush(ParseColor(element.StrokeColor, Colors.White)), Math.Max(0.5, element.StrokeThickness))
+        {
+            LineJoin = PenLineJoin.Round
+        };
+        dc.DrawGeometry(null, pen, geometry);
+    }
+
+    private static void DrawElementBorder(DrawingContext dc, ShowSceneElement element, double width, double height)
+    {
+        var thickness = Math.Max(0.5, element.BorderThickness);
+        var pen = new Pen(new SolidColorBrush(ParseColor(element.BorderColor, Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF))), thickness);
+        var inset = thickness / 2;
+        dc.DrawRoundedRectangle(null, pen, new Rect(inset, inset, Math.Max(0, width - thickness), Math.Max(0, height - thickness)),
+            Math.Max(0, element.CornerRadius), Math.Max(0, element.CornerRadius));
+    }
+
     private string ResolveTitle()
     {
         var title = DataString("Title");
@@ -1061,6 +1593,8 @@ public sealed class ShowSceneView : Canvas
                 "CoverAccentHex" => vm.CoverAccentHex ?? string.Empty,
                 "Title" => vm.Title,
                 "Artist" => vm.Artist,
+                "Album" => vm.Album,
+                "SourceName" => vm.SourceName,
                 "LyricText" => vm.LyricText,
                 "LyricTranslation" => vm.LyricTranslation,
                 "LyricRomanization" => vm.LyricRomanization,
@@ -1069,6 +1603,7 @@ public sealed class ShowSceneView : Canvas
                 "PlaybackStateText" => vm.PlaybackStateText,
                 "ProgressPosition" => vm.Progress.PositionText,
                 "ProgressDuration" => vm.Progress.DurationText,
+                "ProgressRemaining" => vm.Progress.RemainingText,
                 _ => string.Empty
             },
             StageSnapshot snapshot => property switch
@@ -1076,6 +1611,8 @@ public sealed class ShowSceneView : Canvas
                 "CoverAccentHex" => snapshot.CoverAccentHex ?? string.Empty,
                 "Title" => snapshot.Title,
                 "Artist" => snapshot.Artist,
+                "Album" => snapshot.Album,
+                "SourceName" => snapshot.SourceName,
                 "LyricText" => snapshot.LyricText,
                 "LyricTranslation" => snapshot.LyricTranslation,
                 "LyricRomanization" => snapshot.LyricRomanization,
@@ -1084,6 +1621,7 @@ public sealed class ShowSceneView : Canvas
                 "PlaybackStateText" => snapshot.PlaybackStateText,
                 "ProgressPosition" => snapshot.Progress.PositionText,
                 "ProgressDuration" => snapshot.Progress.DurationText,
+                "ProgressRemaining" => snapshot.Progress.RemainingText,
                 _ => string.Empty
             },
             _ => string.Empty
@@ -1110,12 +1648,36 @@ public sealed class ShowSceneView : Canvas
         };
     }
 
-    private LyricsPanelFrame? DataLyricsPanel() => _source switch
+    private LyricsPanelFrame? DataLyricsPanel()
     {
-        ShowViewModel viewModel => viewModel.LyricsPanel,
-        StageSnapshot snapshot => snapshot.LyricsPanel,
-        _ => null
-    };
+        var live = _source switch
+        {
+            ShowViewModel viewModel => viewModel.LyricsPanel,
+            StageSnapshot snapshot => snapshot.LyricsPanel,
+            _ => null
+        };
+
+        // 编辑器没歌、或当前曲目还没词时，歌词面板自己会整块收成透明。
+        // 预览要能看见这块元素，所以这时改喂一份示例词。
+        if (!UseSampleText) return live;
+        if (live is { HasTrack: true, Document.Lines.Count: > 0 }) return live;
+        return SampleLyricsFrame;
+    }
+
+    private static readonly LyricsPanelFrame SampleLyricsFrame = new(
+        false,
+        true,
+        new LyricDocument(
+        [
+            new LyricLine(0, 4, "上一句歌词会停在这里", "The previous line stays here", "shang yi ju ge ci hui ting zai zhe li", []),
+            new LyricLine(4, 8, "当前歌词会显示在这里", "译文会跟着歌词一起出现", "dang qian ge ci hui xian shi zai zhe li", [],
+                new LyricBackground("（和声会显示在这里）", [])),
+            new LyricLine(8, 12, "下一句歌词会跟着上来", "The next line follows", "xia yi ju ge ci hui gen zhe shang lai", []),
+            new LyricLine(12, 16, "编辑器里先用这几句预览", "Preview uses these sample lines", "bian ji qi li xian yong zhe ji ju yu lan", [])
+        ], "预览"),
+        1,
+        5.2,
+        1.2);
 
     private bool DataBool(string property)
     {

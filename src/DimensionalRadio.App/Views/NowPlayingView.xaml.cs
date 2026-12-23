@@ -41,6 +41,11 @@ public partial class NowPlayingView : UserControl
     private DateTimeOffset _lastTickAt;
     private string _lastHdHintKey = string.Empty;
     private string _lastAnimatedCoverTrackKey = string.Empty;
+    private bool _progressSeeking;
+    private double _progressFloorFraction;
+    private double _progressDragFraction;
+    private double _progressDurationSeconds;
+    private double _progressFraction;
 
     public NowPlayingView()
     {
@@ -87,10 +92,12 @@ public partial class NowPlayingView : UserControl
         {
             _boundVm.PropertyChanged += OnVmPropertyChanged;
             _boundVm.PanelFrameUpdated += OnPanelFrameUpdated;
+            _boundVm.Progress.PropertyChanged += OnProgressChanged;
         }
         ApplySpectrumBrush();
         UpdateSpectrumRunning();
         ApplyViewMode(animate: false);
+        RefreshProgressBar();
     }
 
     private void Unhook()
@@ -98,7 +105,10 @@ public partial class NowPlayingView : UserControl
         if (_boundVm is null) return;
         _boundVm.PropertyChanged -= OnVmPropertyChanged;
         _boundVm.PanelFrameUpdated -= OnPanelFrameUpdated;
+        _boundVm.Progress.PropertyChanged -= OnProgressChanged;
         _boundVm = null;
+        _progressSeeking = false;
+        if (ProgressHit.IsMouseCaptured) ProgressHit.ReleaseMouseCapture();
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -271,6 +281,98 @@ public partial class NowPlayingView : UserControl
 
     private void OnSpectrumSizeChanged(object sender, SizeChangedEventArgs e) =>
         RebuildSpectrumIfNeeded(force: false);
+
+    private void OnProgressChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_progressSeeking) return;
+        RefreshProgressBar();
+    }
+
+    /// <summary>按当前进度和播放器报的跳转能力刷新进度条：不支持回跳的只让往前走。</summary>
+    private void RefreshProgressBar()
+    {
+        if (_boundVm is null) return;
+        var progress = _boundVm.Progress;
+        _progressFraction = Math.Clamp(progress.Fraction, 0, 1);
+        _progressDurationSeconds = progress.DurationSeconds;
+
+        var canSeek = progress.CanSeek && progress.DurationSeconds > 0;
+        var canBackward = canSeek && progress.CanSeekBackward;
+        ProgressHit.Cursor = canSeek ? Cursors.Hand : Cursors.Arrow;
+        ProgressThumb.Visibility = canSeek ? Visibility.Visible : Visibility.Collapsed;
+        ProgressFill.Opacity = canSeek ? 1 : 0.55;
+        ProgressHit.ToolTip = !canSeek
+            ? "当前播放器不支持拖动进度"
+            : canBackward ? "点击跳转播放进度" : "点击向前跳转播放进度（当前播放器不支持回跳）";
+        ApplyProgressVisual(_progressFraction);
+    }
+
+    private void ApplyProgressVisual(double fraction)
+    {
+        var width = ProgressHit.ActualWidth;
+        if (width <= 0) return;
+        ProgressFill.Width = width * fraction;
+        ProgressThumb.Margin = new Thickness(width * fraction - 5, 0, 0, 0);
+    }
+
+    private double FractionAtProgress(double x) => Math.Clamp(
+        ProgressHit.ActualWidth > 0 ? x / ProgressHit.ActualWidth : 0,
+        _progressSeeking ? _progressFloorFraction : 0.0, 1.0);
+
+    private void OnProgressSeekDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_boundVm is null || _progressSeeking) return;
+        var progress = _boundVm.Progress;
+        if (!progress.CanSeek || progress.DurationSeconds <= 0) return;
+
+        _progressSeeking = true;
+        _progressDurationSeconds = progress.DurationSeconds;
+        // 不支持回跳的播放器，往左点或拖都夹在当前进度上，跟通知面板、网页壁纸一个规矩
+        _progressFloorFraction = progress.CanSeekBackward ? 0 : Math.Clamp(progress.Fraction, 0, 1);
+        ProgressHit.CaptureMouse();
+        PreviewProgressSeek(FractionAtProgress(e.GetPosition(ProgressHit).X));
+        e.Handled = true;
+    }
+
+    private void OnProgressSeekMove(object sender, MouseEventArgs e)
+    {
+        if (!_progressSeeking) return;
+        PreviewProgressSeek(FractionAtProgress(e.GetPosition(ProgressHit).X));
+    }
+
+    private void OnProgressSeekUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_progressSeeking) return;
+        EndProgressSeek(commit: true);
+        e.Handled = true;
+    }
+
+    private void OnProgressSeekLost(object sender, MouseEventArgs e)
+    {
+        if (_progressSeeking) EndProgressSeek(commit: true);
+    }
+
+    private void OnProgressSeekSizeChanged(object sender, SizeChangedEventArgs e) =>
+        ApplyProgressVisual(_progressSeeking ? _progressDragFraction : _progressFraction);
+
+    private void PreviewProgressSeek(double fraction)
+    {
+        _progressDragFraction = Math.Clamp(fraction, 0, 1);
+        ApplyProgressVisual(_progressDragFraction);
+    }
+
+    private void EndProgressSeek(bool commit)
+    {
+        if (!_progressSeeking) return;
+        _progressSeeking = false;
+        if (ProgressHit.IsMouseCaptured) ProgressHit.ReleaseMouseCapture();
+        if (!commit || _boundVm is null || _progressDurationSeconds <= 0) return;
+        if (!_boundVm.Progress.CanSeek) return;
+
+        _progressFraction = _progressDragFraction;
+        ApplyProgressVisual(_progressFraction);
+        _ = _boundVm.SeekToAsync(_progressDragFraction * _progressDurationSeconds);
+    }
 
     private void UpdateSpectrumRunning()
     {

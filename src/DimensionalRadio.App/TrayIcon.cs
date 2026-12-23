@@ -260,7 +260,7 @@ internal sealed class TrayIcon : IDisposable
 
             var autoLabel = board.ActiveSource is null && board.CurrentSource is { } currentSource
                 ? $"自动（{currentSource}）"
-                : "自动（本地优先）";
+                : "自动（最高分）";
             AddSubItem(board.ActiveSource is null ? "\uE73E" : string.Empty, autoLabel, () => board.SetSource(null));
 
             foreach (var source in board.Sources)

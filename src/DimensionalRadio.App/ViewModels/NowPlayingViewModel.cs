@@ -28,6 +28,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
     private readonly RadioRuntime _runtime;
     private readonly PluginHost _host;
     private readonly LyricsBoard _lyricsBoard;
+    private readonly WallpaperCenterViewModel _wallpaperCenter;
     private byte[]? _lastArtworkBytes;
     private string _lastTrackKey = string.Empty;
     private int? _lastMatchedWorkId;
@@ -48,11 +49,12 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
     private static readonly string SystemLanguage = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
 
     /// <summary>只在程序集里创建，LyricsBoard 是 internal 的，构造也跟着 internal。</summary>
-    internal NowPlayingViewModel(RadioRuntime runtime, PlaybackProgress progress, PluginHost host, LyricsBoard lyricsBoard)
+    internal NowPlayingViewModel(RadioRuntime runtime, PlaybackProgress progress, PluginHost host, LyricsBoard lyricsBoard, WallpaperCenterViewModel wallpaperCenter)
     {
         _runtime = runtime;
         _host = host;
         _lyricsBoard = lyricsBoard;
+        _wallpaperCenter = wallpaperCenter;
         Progress = progress;
         _noteEnabled = runtime.Settings.NowPlayingShowHotComments;
         _runtime.SettingsChanged += OnSettingsChanged;
@@ -164,6 +166,9 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
 
     /// <summary>和底部条共用同一个进度对象，两处显示不会打架。</summary>
     public PlaybackProgress Progress { get; }
+
+    /// <summary>正在播放页点进度条：把目标秒数交给当前播放器。</summary>
+    public Task<bool> SeekToAsync(double seconds) => _runtime.TrySeekAsync(seconds);
 
     public event EventHandler<int>? LibraryRequested;
     public event EventHandler<string>? OpenLyricsSettingsRequested;
@@ -595,7 +600,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
 
         if (choiceWindow.Choice == VideoSourceChoice.WallpaperCenter)
         {
-            var picker = new WallpaperPickerWindow(_runtime, _host);
+            var picker = new WallpaperPickerWindow(_runtime, _host, _wallpaperCenter);
             if (owner is not null) picker.Owner = owner;
             else picker.WindowStartupLocation = WindowStartupLocation.CenterScreen;
 

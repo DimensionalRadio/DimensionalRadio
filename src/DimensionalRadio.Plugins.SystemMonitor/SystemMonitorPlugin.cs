@@ -28,19 +28,19 @@ public sealed class SystemMonitorPlugin : IDesktopPanelPlugin, ILockablePanelPlu
     [
         new("enabled", "启用性能监视器", "", PluginSettingType.Flag, "false"),
         new("layout", "卡片形态", "双击卡片可快速切换", PluginSettingType.Choice, "仪表盘",
-            ["仪表盘", "双环极简", "灵动细条", "次元终端"], "外观"),
+            ["仪表盘", "双环极简", "灵动细条", "次元终端"]),
         new("theme", "卡片配色", "", PluginSettingType.Choice, "深色玻璃",
-            ["跟随程序主题", "深色玻璃", "极夜霓虹", "跟随封面", "浅色玻璃", "透明"], "外观"),
+            ["跟随程序主题", "深色玻璃", "极夜霓虹", "跟随封面", "浅色玻璃", "透明"]),
+        new("showNetwork", "显示实时网速", "", PluginSettingType.Flag, "true", Group: "显示"),
         new("heatColor", "高负载动态变色", "占用超过 65% / 85% 时曲线与圆环渐变为琥珀/珊瑚红",
-            PluginSettingType.Flag, "true", null, "外观"),
-        new("showNetwork", "显示实时网速", "", PluginSettingType.Flag, "true", null, "外观"),
+            PluginSettingType.Flag, "true", Group: "显示"),
         new("intervalMs", "采样周期（毫秒）", "", PluginSettingType.Choice, "1000",
-            ["500", "1000", "2000"], "采样"),
+            ["500", "1000", "2000"], "显示"),
+        new("pinToDesktop", "固定于桌面", "贴在桌面底层，不遮挡其他窗口", PluginSettingType.Flag, "false", Group: "位置与窗口"),
+        new("topmost", "窗口置顶", "", PluginSettingType.Flag, "true", Group: "位置与窗口", ShowWhen: "pinToDesktop=false"),
         new("clickThrough", "透明点击穿透", "透明配色且锁定后点击落到桌面",
-            PluginSettingType.Flag, "false", null, null, null, "theme=透明"),
-        new("pinToDesktop", "固定于桌面", "贴在桌面底层，不遮挡其他窗口", PluginSettingType.Flag, "false"),
-        new("topmost", "窗口置顶", "", PluginSettingType.Flag, "true", null, null, null, "pinToDesktop=false"),
-        new("locked", "锁定位置", "", PluginSettingType.Flag, "false")
+            PluginSettingType.Flag, "false", Group: "位置与窗口", ShowWhen: "theme=透明"),
+        new("locked", "锁定位置", "", PluginSettingType.Flag, "false", Group: "位置与窗口")
     ];
 
     public void Initialize(IPluginContext context) => _context = context;

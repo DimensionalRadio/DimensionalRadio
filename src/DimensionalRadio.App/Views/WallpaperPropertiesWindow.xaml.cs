@@ -12,7 +12,7 @@ namespace DimensionalRadio.App.Views;
 
 /// <summary>
 /// 网页壁纸的自定义属性面板：按 project.json 的属性定义动态画表单，
-/// 改动实时写盘并推给正在桌面跑的网页；文件/目录属性暂时只显示不支持。
+/// 改动实时写盘并推给正在桌面跑的网页；文件和目录属性选完后走资产库或本地目录。
 /// </summary>
 public partial class WallpaperPropertiesWindow : Window
 {
@@ -21,8 +21,10 @@ public partial class WallpaperPropertiesWindow : Window
     private readonly string _storeKey;
     private readonly WeWebProject _project;
     private readonly Dictionary<string, string> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, FrameworkElement> _sections = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer _applyTimer;
     private JsonObject _effective;
+    private Panel? _targetPanel;
     private bool _closed;
 
     private WallpaperPropertiesWindow(RadioRuntime runtime, string resourcePath, WeWebProject project)
@@ -37,18 +39,22 @@ public partial class WallpaperPropertiesWindow : Window
         _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _applyTimer.Tick += (_, _) => FlushPending();
 
-        var caption = string.IsNullOrWhiteSpace(project.Title)
+        var title = string.IsNullOrWhiteSpace(project.Title)
             ? System.IO.Path.GetFileName(project.RootDirectory)
-            : project.Title;
-        if (!string.IsNullOrWhiteSpace(project.Author)) caption += $" · {project.Author}";
+            : project.Title.Trim();
+        ProjectText.Text = title;
+        ProjectText.ToolTip = string.IsNullOrWhiteSpace(project.Description) ? title : project.Description;
+
+        var meta = new List<string>();
+        if (!string.IsNullOrWhiteSpace(project.Author)) meta.Add(project.Author.Trim());
         if (!string.IsNullOrWhiteSpace(project.Version))
         {
             var version = project.Version.Trim();
-            caption += version.StartsWith('v') || version.StartsWith('V') ? $" · {version}" : $" · v{version}";
+            meta.Add(version.StartsWith('v') || version.StartsWith('V') ? version : $"v{version}");
         }
-        ProjectText.Text = caption;
-        if (!string.IsNullOrWhiteSpace(project.Description)) ProjectText.ToolTip = project.Description;
-        Title = $"壁纸设置 - {caption}";
+        ProjectMeta.Text = string.Join(" · ", meta);
+        ProjectMeta.Visibility = meta.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        Title = $"壁纸设置 - {title}";
 
         Closed += OnClosed;
         _runtime.WallpaperPropertiesChanged += OnWallpaperPropertiesChanged;
@@ -93,8 +99,37 @@ public partial class WallpaperPropertiesWindow : Window
     {
         _effective = _runtime.BuildEffectiveWallpaperProperties(_resourcePath, _project);
         ContentPanel.Children.Clear();
+        _sections.Clear();
         foreach (var definition in _project.Properties)
+        {
+            var section = new StackPanel();
+            _targetPanel = section;
             AddDefinition(definition);
+            _targetPanel = null;
+            if (section.Children.Count == 0) continue;
+            ContentPanel.Children.Add(section);
+            if (!string.IsNullOrWhiteSpace(definition.Key))
+                _sections[definition.Key] = section;
+        }
+        UpdateConditions();
+    }
+
+    private void AddControl(UIElement element)
+    {
+        if (_targetPanel is not null) _targetPanel.Children.Add(element);
+        else ContentPanel.Children.Add(element);
+    }
+
+    /// <summary>按当前属性值刷新 condition 控制的分组显隐，别让无关设置项一直挤在面板里。</summary>
+    private void UpdateConditions()
+    {
+        foreach (var definition in _project.Properties)
+        {
+            if (!_sections.TryGetValue(definition.Key, out var section)) continue;
+            section.Visibility = WePropertyCondition.IsVisible(definition.Condition, _effective)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
     }
 
     private void AddDefinition(WePropertyDefinition definition)
@@ -105,16 +140,17 @@ public partial class WallpaperPropertiesWindow : Window
             case "group":
                 if (!string.IsNullOrWhiteSpace(definition.Text) &&
                     !string.Equals(definition.Text, definition.Key, StringComparison.OrdinalIgnoreCase))
-                    ContentPanel.Children.Add(new TextBlock
+                    AddControl(new TextBlock
                     {
                         Text = definition.Text,
                         Style = (Style)FindResource("SectionTitle"),
+                        TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(0, 12, 0, 6)
                     });
                 break;
 
             case "divider":
-                ContentPanel.Children.Add(new Border
+                AddControl(new Border
                 {
                     Height = 1,
                     Background = (Brush)FindResource("BorderBrush"),
@@ -127,10 +163,11 @@ public partial class WallpaperPropertiesWindow : Window
                 if (string.IsNullOrWhiteSpace(definition.Text) ||
                     string.Equals(definition.Text, definition.Key, StringComparison.OrdinalIgnoreCase))
                     break;
-                ContentPanel.Children.Add(new TextBlock
+                AddControl(new TextBlock
                 {
                     Text = definition.Text,
                     Style = (Style)FindResource("Caption"),
+                    TextWrapping = TextWrapping.Wrap,
                     LineHeight = 20,
                     Margin = new Thickness(0, 2, 0, 10)
                 });
@@ -141,13 +178,7 @@ public partial class WallpaperPropertiesWindow : Window
                 break;
 
             case "directory":
-                if (!string.IsNullOrWhiteSpace(definition.Text))
-                    ContentPanel.Children.Add(new TextBlock
-                    {
-                        Text = $"{definition.Text}（暂不支持）",
-                        Style = (Style)FindResource("Caption"),
-                        Margin = new Thickness(0, 2, 0, 8)
-                    });
+                AddDirectory(definition);
                 break;
 
             case "bool":
@@ -177,14 +208,14 @@ public partial class WallpaperPropertiesWindow : Window
         var current = read is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
         var check = new CheckBox
         {
-            Content = definition.Text,
+            Content = new TextBlock { Text = definition.Text, TextWrapping = TextWrapping.Wrap },
             Style = (Style)FindResource("Check"),
             IsChecked = current,
             Margin = new Thickness(0, 2, 0, 10)
         };
         check.Checked += (_, _) => QueueSave(definition.Key, "true");
         check.Unchecked += (_, _) => QueueSave(definition.Key, "false");
-        ContentPanel.Children.Add(check);
+        AddControl(check);
     }
 
     private void AddSlider(WePropertyDefinition definition)
@@ -210,7 +241,7 @@ public partial class WallpaperPropertiesWindow : Window
         Grid.SetColumn(valueText, 1);
         labelRow.Children.Add(label);
         labelRow.Children.Add(valueText);
-        ContentPanel.Children.Add(labelRow);
+        AddControl(labelRow);
 
         var decimals = Math.Clamp(definition.Decimals, 0, 4);
         var format = decimals == 0 ? "0" : "0." + new string('#', decimals);
@@ -236,7 +267,7 @@ public partial class WallpaperPropertiesWindow : Window
             valueText.Text = value.ToString(format, CultureInfo.InvariantCulture);
             QueueSave(definition.Key, value.ToString(CultureInfo.InvariantCulture));
         };
-        ContentPanel.Children.Add(slider);
+        AddControl(slider);
     }
 
     private void AddColor(WePropertyDefinition definition)
@@ -246,7 +277,7 @@ public partial class WallpaperPropertiesWindow : Window
         var hasColor = WeColor.TryParse(raw, out var r, out var g, out var b);
         if (!hasColor) (r, g, b) = ((byte)255, (byte)255, (byte)255);
 
-        var row = new Grid { Margin = new Thickness(0, 4, 0, 12) };
+        var row = new Grid { Margin = new Thickness(0, 2, 0, 8) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -255,18 +286,20 @@ public partial class WallpaperPropertiesWindow : Window
             Text = definition.Text,
             Style = (Style)FindResource("Body"),
             TextWrapping = TextWrapping.Wrap,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 12, 0)
         };
         row.Children.Add(label);
 
         var swatch = new Border
         {
-            Width = 18,
-            Height = 18,
+            Width = 16,
+            Height = 16,
             CornerRadius = new CornerRadius(4),
             BorderBrush = (Brush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(1),
-            Background = new SolidColorBrush(Color.FromRgb(r, g, b))
+            Background = new SolidColorBrush(Color.FromRgb(r, g, b)),
+            VerticalAlignment = VerticalAlignment.Center
         };
         var hexText = new TextBlock
         {
@@ -283,7 +316,9 @@ public partial class WallpaperPropertiesWindow : Window
         {
             Content = content,
             Style = (Style)FindResource("GhostButton"),
-            Padding = new Thickness(10, 6, 10, 6)
+            Padding = new Thickness(10, 6, 10, 6),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "打开取色器"
         };
         button.Click += (_, _) =>
         {
@@ -297,7 +332,7 @@ public partial class WallpaperPropertiesWindow : Window
         };
         Grid.SetColumn(button, 1);
         row.Children.Add(button);
-        ContentPanel.Children.Add(row);
+        AddControl(row);
     }
 
     private void AddCombo(WePropertyDefinition definition)
@@ -312,7 +347,7 @@ public partial class WallpaperPropertiesWindow : Window
             Style = (Style)FindResource("Body"),
             TextWrapping = TextWrapping.Wrap
         };
-        ContentPanel.Children.Add(label);
+        AddControl(label);
 
         var combo = new ComboBox
         {
@@ -336,7 +371,7 @@ public partial class WallpaperPropertiesWindow : Window
             if (combo.SelectedIndex >= 0 && combo.SelectedIndex < definition.Options.Count)
                 QueueSave(definition.Key, definition.Options[combo.SelectedIndex].RawJson);
         };
-        ContentPanel.Children.Add(combo);
+        AddControl(combo);
     }
 
     private void AddTextInput(WePropertyDefinition definition)
@@ -352,7 +387,7 @@ public partial class WallpaperPropertiesWindow : Window
             Style = (Style)FindResource("Body"),
             TextWrapping = TextWrapping.Wrap
         };
-        ContentPanel.Children.Add(label);
+        AddControl(label);
 
         var box = new TextBox
         {
@@ -362,7 +397,7 @@ public partial class WallpaperPropertiesWindow : Window
         };
         box.TextChanged += (_, _) =>
             QueueSave(definition.Key, JsonSerializer.Serialize(box.Text));
-        ContentPanel.Children.Add(box);
+        AddControl(box);
     }
 
     private void AddFile(WePropertyDefinition definition)
@@ -378,7 +413,7 @@ public partial class WallpaperPropertiesWindow : Window
             Style = (Style)FindResource("Body"),
             TextWrapping = TextWrapping.Wrap
         };
-        ContentPanel.Children.Add(label);
+        AddControl(label);
 
         var row = new Grid { Margin = new Thickness(0, 5, 0, 12) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -438,7 +473,93 @@ public partial class WallpaperPropertiesWindow : Window
         row.Children.Add(status);
         row.Children.Add(pickBtn);
         row.Children.Add(clearBtn);
-        ContentPanel.Children.Add(row);
+        AddControl(row);
+    }
+
+    private void AddDirectory(WePropertyDefinition definition)
+    {
+        var current = ReadValue(definition.Key);
+        var folder = current is JsonValue value && value.TryGetValue<string>(out var stringValue)
+            ? stringValue
+            : ScalarString(current);
+
+        var label = new TextBlock
+        {
+            Text = definition.Text,
+            Style = (Style)FindResource("Body"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        AddControl(label);
+
+        var row = new Grid { Margin = new Thickness(0, 5, 0, 12) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        string FolderDisplay(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "未选择文件夹";
+            var trimmed = path.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+            var name = System.IO.Path.GetFileName(trimmed);
+            return string.IsNullOrWhiteSpace(name) ? path : name;
+        }
+
+        var status = new TextBlock
+        {
+            Text = FolderDisplay(folder),
+            Style = (Style)FindResource("Caption"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = string.IsNullOrWhiteSpace(folder) ? null : folder
+        };
+        Grid.SetColumn(status, 0);
+
+        var pickBtn = new Button
+        {
+            Content = "选择文件夹",
+            Style = (Style)FindResource("GhostButton"),
+            Padding = new Thickness(10, 4, 10, 4),
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        Grid.SetColumn(pickBtn, 1);
+
+        var clearBtn = new Button
+        {
+            Content = "清除",
+            Style = (Style)FindResource("GhostButton"),
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(6, 0, 0, 0),
+            IsEnabled = !string.IsNullOrWhiteSpace(folder)
+        };
+        Grid.SetColumn(clearBtn, 2);
+
+        pickBtn.Click += (_, _) =>
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog
+            {
+                Title = definition.Text
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            var picked = dialog.FolderName;
+            if (string.IsNullOrWhiteSpace(picked)) return;
+            status.Text = FolderDisplay(picked);
+            status.ToolTip = picked;
+            clearBtn.IsEnabled = true;
+            QueueSave(definition.Key, JsonSerializer.Serialize(picked));
+        };
+
+        clearBtn.Click += (_, _) =>
+        {
+            status.Text = "未选择文件夹";
+            status.ToolTip = null;
+            clearBtn.IsEnabled = false;
+            QueueSave(definition.Key, JsonSerializer.Serialize(string.Empty));
+        };
+
+        row.Children.Add(status);
+        row.Children.Add(pickBtn);
+        row.Children.Add(clearBtn);
+        AddControl(row);
     }
 
     private JsonNode? ReadValue(string key) =>
@@ -468,6 +589,12 @@ public partial class WallpaperPropertiesWindow : Window
     private void QueueSave(string key, string rawJson)
     {
         _pending[key] = rawJson;
+        if (_effective[key] is JsonObject definition)
+        {
+            try { definition["value"] = JsonNode.Parse(rawJson); }
+            catch (JsonException) { }
+        }
+        UpdateConditions();
         _applyTimer.Stop();
         _applyTimer.Start();
     }

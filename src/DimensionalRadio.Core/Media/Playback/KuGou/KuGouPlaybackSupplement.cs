@@ -10,8 +10,6 @@ namespace DimensionalRadio.Core.Media.Playback;
 /// </summary>
 public sealed class KuGouPlaybackSupplement : IPlaybackSupplement, IDisposable
 {
-    private const string SourceMarker = "kugou";
-
     // 找不到酷狗进程才值得等；切歌瞬间读空只是过渡，别跟着罚站 20 秒。
     private static readonly TimeSpan AttachRetryDelay = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ReadRetryDelay = TimeSpan.FromMilliseconds(500);
@@ -22,7 +20,7 @@ public sealed class KuGouPlaybackSupplement : IPlaybackSupplement, IDisposable
     private DateTimeOffset _retryAfter = DateTimeOffset.MinValue;
     private bool _disposed;
 
-    public bool Matches(string sourceId) => sourceId.Contains(SourceMarker, StringComparison.OrdinalIgnoreCase);
+    public bool Matches(string sourceId) => PlaybackSourceCatalog.Resolve(sourceId).Key == "kugou";
 
     public TrackProgress? TryRead(PlaybackSnapshot smtc)
     {

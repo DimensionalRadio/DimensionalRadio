@@ -169,6 +169,9 @@ public sealed class RadioSettings
     /// <summary>启动时清掉下载目录里好几天没被任何作品绑定的视频。</summary>
     public bool CleanUnusedVideos { get; set; } = true;
 
+    /// <summary>启动时清掉超过 3 天的运行日志，保留最近几天的排查记录。</summary>
+    public bool CleanOldLogs { get; set; } = true;
+
     /// <summary>任务栏缩略图显示正在播的封面。关着就是系统默认的窗口快照。</summary>
     public bool TaskbarCover { get; set; } = true;
 
@@ -313,6 +316,9 @@ public sealed class RadioSettings
     /// <summary>唱片演出底部频谱的样式名，沿用频谱插件自己的叫法；默认镜像柱（Core 不引用 UI 层的样式表，这里写字面值）。</summary>
     public string ShowSpectrumStyle { get; set; } = "镜像柱";
 
+    /// <summary>唱片演出的盘面颜色。默认白胶；旧设置缺这个字段时也走白胶。</summary>
+    public string ShowVinylColor { get; set; } = ShowVinylColors.Default;
+
     /// <summary>当前在桌面跑的演出套装 id。</summary>
     public string ShowPresetId { get; set; } = ShowCatalog.Default.Id;
 
@@ -363,6 +369,9 @@ public sealed class RadioSettings
 
     /// <summary>用户是否已看过左下角封面「展开正在播放」的首次引导气泡。</summary>
     public bool NowPlayingCoverHintSeen { get; set; }
+
+    /// <summary>用户是否已看过导入 Wallpaper Engine 网页壁纸前的兼容性说明。</summary>
+    public bool WeImportCompatibilityNoticeSeen { get; set; }
 
     /// <summary>下载视频实际落在哪个目录。设置里没填就是数据目录下的 videos。</summary>
     [JsonIgnore]
@@ -433,7 +442,7 @@ public sealed class RadioSettings
     public bool NowPlayingShowHotComments { get; set; } = true;
 
     /// <summary>当前随程序发布的隐私政策版本（修改 PRIVACY.md 需要老用户重新确认时同步更新）。</summary>
-    public const string CurrentPrivacyPolicyVersion = "2026-12-22";
+    public const string CurrentPrivacyPolicyVersion = "2026-12-23";
 
     /// <summary>是否已完成首次启动引导（同意隐私政策并完成初始偏好）。</summary>
     public bool OnboardingCompleted { get; set; } = false;
@@ -540,6 +549,7 @@ public sealed class SettingsStore
             settings.PluginValues ?? [], StringComparer.OrdinalIgnoreCase);
         settings.Hotkeys = new Dictionary<string, string>(
             settings.Hotkeys ?? [], StringComparer.OrdinalIgnoreCase);
+        settings.ShowVinylColor = ShowVinylColors.Normalize(settings.ShowVinylColor);
     }
 
     /// <summary>
