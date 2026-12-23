@@ -1,12 +1,15 @@
 ﻿using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using DimensionalRadio.App.Themes;
 using DimensionalRadio.App.ViewModels;
+using DimensionalRadio.App.Views;
 using DimensionalRadio.Core;
+using DimensionalRadio.Core.Show;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DimensionalRadio.Core.Diagnostics;
@@ -76,8 +79,10 @@ public partial class App : Application
             return;
         }
 
-        // 为当前用户注册 .drpack 原生文件关联（绿色版 / 安装版均生效），双击直接用次元电台打开。
+        // 为当前用户注册作品包、演出包和网页壁纸包关联，双击直接用次元电台打开。
         EnsureDrPackFileAssociation();
+        EnsurePackFileAssociation(ShowPresetTransfer.FileExtension, "DimensionalRadio.ShowPack", "次元电台演出套装");
+        EnsurePackFileAssociation(WebWallpaperPackager.FileExtension, "DimensionalRadio.WebWallpaper", "次元电台网页壁纸包");
 
         // 所有窗口——包括插件自己弹的——统一圆角和标题栏配色，别每个窗口抄一遍。
         WindowAppearance.RegisterForAllWindows();
@@ -179,10 +184,14 @@ public partial class App : Application
             // 用户可能在程序关着的时候手动删了视频：启动先按文件系统把壁纸记忆对一遍。
             _ = _runtime.ReconcileVideoMemoriesAsync();
 
+            // 网页壁纸包装好后只留解开的项目，下载目录里残留的 .drweb 启动时清掉。
+            _ = Task.Run(() => DeleteInstalledWebPackages(settings.Current.VideoDirectory));
+
             // 先开始监听再建界面：界面初始化时读到的监听状态才是准的。
             if (settings.Current.MonitorOnStartup) _runtime.StartMonitoring();
 
-            // 下载目录里三天没播放也没绑成壁纸的视频，启动时在后台清一次，别耽误开窗。
+            // 下载目录里三天没播放也没绑成壁纸的 B 站视频，启动时在后台清一次。
+            // 壁纸中心下载的视频和网页壁纸都不走这项。
             if (settings.Current.CleanUnusedVideos)
             {
                 var current = settings.Current;
@@ -190,8 +199,24 @@ public partial class App : Application
                 {
                     var deleted = DownloadSweeper.Clean(
                         current.VideoDirectory, library.BoundResourcePaths(), library.ReadResourceUsage(),
-                        TimeSpan.FromDays(3), current.DefaultScenePath);
+                        TimeSpan.FromDays(3), current.DefaultScenePath, bilibiliOnly: true);
                     if (deleted.Count > 0) library.DeleteVideoMemories(deleted);
+                });
+            }
+
+            // WE 网页壁纸默认不自动清。打开后也只删导入到本机的副本，壁纸中心下载的网页壁纸不动。
+            if (settings.Current.CleanUnusedWebWallpapers)
+            {
+                var current = settings.Current;
+                _ = Task.Run(() =>
+                {
+                    var deleted = WebWallpaperSweeper.Clean(
+                        current.VideoDirectory,
+                        WallpaperEngineLibrary.LoadImportIndex().Values.ToList(),
+                        library.BoundResourcePaths(), library.ReadResourceUsage(),
+                        TimeSpan.FromDays(3), current.DefaultScenePath, AppPaths.WebWallpapersDirectory);
+                    foreach (var path in deleted)
+                        _runtime.ForgetWebWallpaperData(path);
                 });
             }
 
@@ -282,7 +307,7 @@ public partial class App : Application
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, async () =>
                 {
                     if (MainWindow?.DataContext is MainViewModel vm)
-                        await vm.Library.ImportDroppedPackFileAsync(pathToOpen);
+                        await OpenImportedPackageAsync(vm, pathToOpen);
                 });
             }
         }
@@ -606,6 +631,50 @@ public partial class App : Application
         }
     }
 
+    /// <summary>已经装好的网页壁纸，下载目录里不该再留着原来的 .drweb。</summary>
+    private static void DeleteInstalledWebPackages(string videoDirectory)
+    {
+        try
+        {
+            var indexPath = Path.Combine(AppPaths.Root, "wallpaper-downloads.json");
+            if (!File.Exists(indexPath)) return;
+
+            using var document = JsonDocument.Parse(File.ReadAllText(indexPath));
+            var installedMd5s = new List<string>();
+            foreach (var item in document.RootElement.EnumerateObject())
+            {
+                if (!TryReadIndexString(item.Value, "path", out var path) ||
+                    string.IsNullOrWhiteSpace(path) ||
+                    !File.Exists(path) ||
+                    !AppPaths.IsInside(AppPaths.WebWallpapersDirectory, path))
+                    continue;
+
+                if (TryReadIndexString(item.Value, "md5", out var md5) && !string.IsNullOrWhiteSpace(md5))
+                    installedMd5s.Add(md5);
+            }
+
+            WebWallpaperPackager.DeleteInstalledPackages(videoDirectory, installedMd5s);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn("清理已安装的网页壁纸包失败", exception);
+        }
+    }
+
+    private static bool TryReadIndexString(JsonElement element, string name, out string value)
+    {
+        value = string.Empty;
+        if (element.ValueKind != JsonValueKind.Object) return false;
+        foreach (var property in element.EnumerateObject())
+        {
+            if (!string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+            value = property.Value.GetString() ?? string.Empty;
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>更新完成重启后，自动清理 updates 目录里残留的安装包与未完成临时文件。</summary>
     private static void CleanupUpdatePackages()
     {
@@ -885,16 +954,35 @@ public partial class App : Application
             window.Topmost = true;
             window.Topmost = false;
 
-            // 若是用户双击 .drpack 唤起的，把待打开路径接过来弹出预览确认窗。
+            // 若是用户双击作品包、演出包或网页壁纸包唤起的，把待打开路径接过来弹出确认窗。
             var pendingPack = ConsumePendingPackHandoff();
             if (!string.IsNullOrWhiteSpace(pendingPack) && window.DataContext is MainViewModel vm)
-                _ = vm.Library.ImportDroppedPackFileAsync(pendingPack);
+                _ = OpenImportedPackageAsync(vm, pendingPack);
         }));
 
         return IntPtr.Zero;
     }
 
     private static string PendingPackHandoffPath => Path.Combine(AppPaths.Root, "pending-open-pack.txt");
+
+    private static async Task OpenImportedPackageAsync(MainViewModel vm, string path)
+    {
+        try
+        {
+            var owner = Current.MainWindow;
+            if (PackageImportConfirm.IsWebPack(path))
+                await PackageImportConfirm.ImportConfirmedWebAsync(owner, path);
+            else if (PackageImportConfirm.IsShowPack(path))
+                PackageImportConfirm.ImportConfirmedShow(owner, path);
+            else
+                await vm.Library.ImportDroppedPackFileAsync(path);
+        }
+        catch (Exception exception)
+        {
+            RadioLog.Warn($"打开资源包失败：{path}", exception);
+            ConfirmWindow.Alert(Current.MainWindow, "导入失败", exception.Message);
+        }
+    }
 
     private static string? ExtractPackArgument(string[] args)
     {
@@ -903,7 +991,9 @@ public partial class App : Application
             var trimmed = arg.Trim().Trim('"');
             if (string.IsNullOrWhiteSpace(trimmed)) continue;
             if ((trimmed.EndsWith(WorkPackService.FullExtension, StringComparison.OrdinalIgnoreCase) ||
-                 trimmed.EndsWith(WorkPackService.LightExtension, StringComparison.OrdinalIgnoreCase)) &&
+                 trimmed.EndsWith(WorkPackService.LightExtension, StringComparison.OrdinalIgnoreCase) ||
+                 trimmed.EndsWith(ShowPresetTransfer.FileExtension, StringComparison.OrdinalIgnoreCase) ||
+                 trimmed.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase)) &&
                 File.Exists(trimmed))
             {
                 return trimmed;
@@ -940,14 +1030,16 @@ public partial class App : Application
     }
 
     /// <summary>在 HKCU\Software\Classes 注册 .drpack 关联与图标，无需管理员权限。</summary>
-    private static void EnsureDrPackFileAssociation()
+    private static void EnsureDrPackFileAssociation() =>
+        EnsurePackFileAssociation(WorkPackService.FullExtension, "DimensionalRadio.WorkPack", "次元电台作品包");
+
+    private static void EnsurePackFileAssociation(string extension, string progId, string displayName)
     {
         try
         {
             var exePath = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath)) return;
 
-            const string progId = "DimensionalRadio.WorkPack";
             var desiredCommand = $"\"{exePath}\" \"%1\"";
 
             using var existingCmd = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{progId}\shell\open\command");
@@ -955,13 +1047,13 @@ public partial class App : Application
             if (string.Equals(currentCommand, desiredCommand, StringComparison.OrdinalIgnoreCase))
                 return;
 
-            using (var extKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{WorkPackService.FullExtension}"))
+            using (var extKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{extension}"))
             {
                 extKey.SetValue(null, progId);
             }
             using (var progKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{progId}"))
             {
-                progKey.SetValue(null, "次元电台作品包");
+                progKey.SetValue(null, displayName);
                 using var iconKey = progKey.CreateSubKey("DefaultIcon");
                 iconKey.SetValue(null, $"\"{exePath}\",0");
                 using var cmdKey = progKey.CreateSubKey(@"shell\open\command");
@@ -972,7 +1064,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            RadioLog.Info($"注册 .drpack 文件关联跳过：{ex.Message}");
+            RadioLog.Info($"注册 {extension} 文件关联跳过：{ex.Message}");
         }
     }
 

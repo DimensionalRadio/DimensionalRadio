@@ -16,9 +16,10 @@ public partial class SettingsView : UserControl
     private static readonly IEasingFunction EaseOut = new CubicEase { EasingMode = EasingMode.EaseOut };
     private static readonly string[] StorageTips =
     [
+        "壁纸中心下载的壁纸不会被自动清理，请手动清理。",
         "视频源下载 720P 并开启视频超分（RTX / Intel VSR）或 NIS 锐化，配合画面去色带，体积减半同时保持清晰观感。",
         "在「扩展中心」或「外观」清理长期不用的插件与样式包，释放本地空间。",
-        "开启右侧自动清理策略，3 天未使用的未绑定缓存视频会在启动时自动释放。",
+        "开启右侧自动清理策略后，启动时会自动释放 3 天未使用且未绑定的 B 站视频。WE 网页壁纸副本默认不清理，需单独开启清理开关，且清理范围不包含从壁纸中心下载的网页壁纸。",
         "分享场景给同好时优先使用 DR1 口令，无需附带大体积本地视频文件。"
     ];
 
@@ -261,7 +262,7 @@ public partial class SettingsView : UserControl
 
         var accent = TryFindResource("AccentBrush") as Brush ?? Brushes.CornflowerBlue;
         var border = TryFindResource("BorderBrush") as Brush ?? Brushes.Gray;
-        Border[] dots = [TipDot0, TipDot1, TipDot2, TipDot3];
+        Border[] dots = [TipDot0, TipDot1, TipDot2, TipDot3, TipDot4];
         for (var i = 0; i < dots.Length; i++)
         {
             dots[i].Width = i == index ? 14 : 5;

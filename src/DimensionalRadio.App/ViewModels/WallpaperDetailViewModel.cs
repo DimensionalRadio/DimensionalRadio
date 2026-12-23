@@ -85,8 +85,8 @@ public sealed partial class WallpaperDetailVm : ObservableObject, IDisposable
     public string DownloadText => _online?.DownloadText ?? string.Empty;
     public bool CanDownload => _online?.CanDownload ?? false;
 
-    public bool ShowSettings => _local?.HasWallpaperSettings == true;
-    public bool CanOpenSettings => _local?.CanOperate ?? false;
+    public bool ShowSettings => _local?.HasWallpaperSettings == true || _online?.HasWallpaperSettings == true;
+    public bool CanOpenSettings => _local?.CanOperate ?? _online?.CanOpenSettings ?? false;
 
     public bool ShowBindScene => _local is not null;
     public bool CanBindScene => _local?.CanOperate ?? false;

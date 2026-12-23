@@ -148,7 +148,7 @@
                            Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
                 <Button Content="我也想制作壁纸" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
                         Command="{Binding OpenWebSdkDocsCommand}"
-                        ToolTip="查看次元电台网页壁纸 SDK 文档与示例" />
+                        ToolTip="先选制作视频壁纸还是网页壁纸" />
                 <Button Content="投稿壁纸" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
                         Command="{Binding OpenSubmitCommand}"
                         Visibility="{Binding IsOnlineTab, Converter={StaticResource BoolToVisibility}}" />
@@ -223,6 +223,29 @@
                                                     Visibility="{Binding HasLocalFile, Converter={StaticResource BoolToVisibility}}">
                                                 <TextBlock Text="已下载" FontSize="{StaticResource Fs10_5}" Foreground="White" />
                                             </Border>
+
+                                            <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8"
+                                                    Width="28" Height="28" Cursor="Hand"
+                                                    Tag="{Binding}" Click="OnOnlineWallpaperSettingsClick"
+                                                    ToolTip="壁纸设置"
+                                                    Visibility="{Binding HasWallpaperSettings, Converter={StaticResource BoolToVisibility}}">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border x:Name="GearBg" CornerRadius="{StaticResource R8}"
+                                                                Background="#CC0F1118" BorderBrush="#33FFFFFF" BorderThickness="1">
+                                                            <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets"
+                                                                       FontSize="{StaticResource Fs12}"
+                                                                       Foreground="{DynamicResource AccentBrush}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="GearBg" Property="Background" Value="#E61A1F2E" />
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
                                         </Grid>
 
                                         <TextBlock Grid.Row="1" Text="{Binding Title}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"

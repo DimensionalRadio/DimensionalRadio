@@ -28,7 +28,8 @@ public sealed partial class VideoItemVm : ObservableObject
     public VideoItemVm(string fullPath, long bytes, DateTime modifiedLocal,
         IReadOnlyList<string> boundScenes, int? firstSceneId, bool canRedownload,
         string? displayName = null, SceneResourceType resourceType = SceneResourceType.Video,
-        WeWebProject? webProject = null, bool canDelete = true, bool isInVideoDirectory = true)
+        WeWebProject? webProject = null, bool canDelete = true, bool isInVideoDirectory = true,
+        bool isWallpaperEngineCopy = false)
     {
         FullPath = fullPath;
         ResourceType = resourceType;
@@ -52,6 +53,7 @@ public sealed partial class VideoItemVm : ObservableObject
         CanExportDrweb = resourceType == SceneResourceType.Web && webProject is not null;
         CanDelete = canDelete;
         IsInVideoDirectory = isInVideoDirectory;
+        IsWallpaperEngineCopy = isWallpaperEngineCopy;
         IsBound = boundScenes.Count > 0;
         BindingText = IsBound ? $"已绑定：{string.Join("、", boundScenes)}" : "未绑定场景";
         BadgeBackground = IsBound
@@ -68,6 +70,7 @@ public sealed partial class VideoItemVm : ObservableObject
     public bool CanPreview => !IsWeb;
     public bool CanDelete { get; }
     public bool IsInVideoDirectory { get; }
+    public bool IsWallpaperEngineCopy { get; }
     public bool ShowKindBadge => IsWeb;
     public string FileName { get; }
     public DateTime ModifiedLocal { get; }
@@ -426,8 +429,11 @@ public partial class VideoManagerWindow : Window
         if (item.IsWeb)
         {
             var webMessage = item.IsBound
-                ? $"「{item.FileName}」（{item.SizeText}）已绑定到：{string.Join("、", item.BoundScenes)}。\n删除后对应场景壁纸将失效，确定删除吗？\n仅删除次元电台里的本地副本，不影响 Wallpaper Engine 原文件。"
-                : $"确定删除「{item.FileName}」（{item.SizeText}）？\n仅删除次元电台里的本地副本，不影响 Wallpaper Engine 原文件。";
+                ? $"「{item.FileName}」（{item.SizeText}）已绑定到：{string.Join("、", item.BoundScenes)}。\n删除后对应场景壁纸将失效，确定删除吗？"
+                : $"确定删除「{item.FileName}」（{item.SizeText}）？";
+            webMessage += item.IsWallpaperEngineCopy
+                ? "\n仅删除次元电台里的本地副本，不影响 Wallpaper Engine 原文件。"
+                : item.IsBound ? string.Empty : "此操作不可撤销。";
             if (!ConfirmWindow.Show(this, "删除壁纸", webMessage, "确认删除")) return;
 
             try

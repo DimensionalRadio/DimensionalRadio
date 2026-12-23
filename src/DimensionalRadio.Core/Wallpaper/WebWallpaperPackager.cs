@@ -13,6 +13,12 @@ public sealed record WebWallpaperImportResult(
     string Author,
     string Version);
 
+public sealed record WebWallpaperPackageInfo(
+    string Title,
+    string Author,
+    string Version,
+    byte[]? PreviewBytes = null);
+
 /// <summary>
 /// 网页壁纸单文件加密包（.drweb）：AES-256-GCM 加密与完整性认证，
 /// 导入时强制执行体积上限、条目数上限、扩展名白名单、音视频/图片魔数校验与路径穿越防护。
@@ -143,6 +149,142 @@ public static class WebWallpaperPackager
 
         DrPackageCrypto.WriteEncrypted(destinationPath, WebMagic, WebContainerVersion, WebKey, plainZip);
         return filesToPack.Count;
+    }
+
+    /// <summary>下载目录里已经解开的 .drweb 可以删掉。用户自己放在别处的包不动。</summary>
+    public static bool TryDeleteInstalledPackage(string packagePath, string managedDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(packagePath) || string.IsNullOrWhiteSpace(managedDirectory)) return false;
+        if (!packagePath.EndsWith(FileExtension, StringComparison.OrdinalIgnoreCase)) return false;
+
+        try
+        {
+            var full = Path.GetFullPath(packagePath);
+            if (!AppPaths.IsInside(managedDirectory, full) || !File.Exists(full)) return false;
+            File.Delete(full);
+            RadioLog.Info($"已删除安装完成的网页壁纸包：{Path.GetFileName(full)}");
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            RadioLog.Warn($"安装完成的网页壁纸包没删成：{packagePath}", exception);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 下载目录里如果还留着已经装好的 .drweb，按 MD5 对上已安装记录后删掉。
+    /// </summary>
+    public static int DeleteInstalledPackages(string videoDirectory, IEnumerable<string> installedMd5s)
+    {
+        if (string.IsNullOrWhiteSpace(videoDirectory) || !Directory.Exists(videoDirectory)) return 0;
+
+        var wanted = installedMd5s
+            .Where(md5 => !string.IsNullOrWhiteSpace(md5))
+            .Select(md5 => md5.Trim().ToLowerInvariant())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (wanted.Count == 0) return 0;
+
+        var removed = 0;
+        foreach (var file in Directory.EnumerateFiles(videoDirectory, "*" + FileExtension))
+        {
+            try
+            {
+                using var stream = File.OpenRead(file);
+                var md5 = Convert.ToHexString(MD5.HashData(stream)).ToLowerInvariant();
+                if (!wanted.Contains(md5)) continue;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            if (TryDeleteInstalledPackage(file, videoDirectory)) removed++;
+        }
+
+        return removed;
+    }
+
+    /// <summary>只读出包里的名称、作者和版本，不解开安装。</summary>
+    public static WebWallpaperPackageInfo Peek(string drwebPath)
+    {
+        var plainZip = DrPackageCrypto.ReadDecrypted(
+            drwebPath, WebMagic, WebContainerVersion, WebKey, MaxPackageFileBytes, FileExtension);
+
+        using var archive = new ZipArchive(new MemoryStream(plainZip, writable: false), ZipArchiveMode.Read, leaveOpen: false);
+        var projectEntry = archive.Entries.FirstOrDefault(entry =>
+            string.Equals(entry.FullName.Replace('\\', '/'), "project.json", StringComparison.OrdinalIgnoreCase));
+        if (projectEntry is null)
+            throw new InvalidDataException("壁纸包缺少 project.json");
+
+        using var stream = projectEntry.Open();
+        using var document = JsonDocument.Parse(stream);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("壁纸包里的 project.json 无效");
+
+        var type = ReadJsonString(root, "type");
+        if (!string.Equals(type, "web", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("这个包不是网页壁纸");
+
+        var title = ReadJsonString(root, "title");
+        var author = ReadJsonString(root, "author");
+        var version = ReadJsonString(root, "version");
+        if (string.IsNullOrWhiteSpace(author) &&
+            root.TryGetProperty("general", out var general) &&
+            general.ValueKind == JsonValueKind.Object)
+            author = ReadJsonString(general, "author");
+
+        return new WebWallpaperPackageInfo(
+            string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(drwebPath) : title.Trim(),
+            author.Trim(),
+            version.Trim(),
+            ReadPreviewBytes(archive, ReadJsonString(root, "preview")));
+    }
+
+    private static readonly string[] PreviewFallbackNames = ["preview.jpg", "preview.png", "preview.gif", "preview.webp"];
+    private const long MaxPreviewBytes = 20L * 1024 * 1024;
+
+    private static byte[]? ReadPreviewBytes(ZipArchive archive, string declared)
+    {
+        var entry = FindPreviewEntry(archive, declared);
+        if (entry is null)
+        {
+            foreach (var name in PreviewFallbackNames)
+            {
+                entry = FindPreviewEntry(archive, name);
+                if (entry is not null) break;
+            }
+        }
+
+        if (entry is null || entry.Length <= 0 || entry.Length > MaxPreviewBytes) return null;
+
+        var ext = Path.GetExtension(entry.FullName);
+        if (!ImageHeaderExtensions.Contains(ext)) return null;
+
+        using var stream = entry.Open();
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    private static ZipArchiveEntry? FindPreviewEntry(ZipArchive archive, string relativePath)
+    {
+        var normalized = NormalizeSafeRelativePath(relativePath);
+        if (normalized is null) return null;
+        return archive.Entries.FirstOrDefault(entry =>
+            string.Equals(NormalizeSafeRelativePath(entry.FullName), normalized, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string ReadJsonString(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value)) return string.Empty;
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString() ?? string.Empty,
+            JsonValueKind.Number => value.ToString(),
+            _ => string.Empty
+        };
     }
 
     public static WebWallpaperImportResult Import(string drwebPath)

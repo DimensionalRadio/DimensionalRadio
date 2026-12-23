@@ -588,21 +588,27 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
 
         try
         {
-            var imported = Core.Show.ShowPresetTransfer.Import(dialog.FileName, _show);
-            ActivePresetId = imported.Id;
-            var selected = _show.Select(imported.Id);
-            ApplyPreset(selected);
-            RebuildPresets();
-            NotifyDefinition();
-            System.Windows.MessageBox.Show($"已导入演出「{imported.Name}」。", "次元电台",
-                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+            if (!PackageImportConfirm.ConfirmShow(Application.Current.MainWindow, dialog.FileName)) return;
+            var name = ImportCustomPresetFromFile(dialog.FileName);
+            ConfirmWindow.Alert(Application.Current.MainWindow, "导入完成", $"已导入演出「{name}」。");
         }
         catch (Exception exception)
         {
             RadioLog.Warn("导入自定义演出失败", exception);
-            System.Windows.MessageBox.Show($"导入失败：{exception.Message}", "次元电台",
-                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+            ConfirmWindow.Alert(Application.Current.MainWindow, "导入失败", exception.Message);
         }
+    }
+
+    /// <summary>确认之后把演出包写进本地套装并切过去。</summary>
+    public string ImportCustomPresetFromFile(string path)
+    {
+        var imported = Core.Show.ShowPresetTransfer.Import(path, _show);
+        ActivePresetId = imported.Id;
+        var selected = _show.Select(imported.Id);
+        ApplyPreset(selected);
+        RebuildPresets();
+        NotifyDefinition();
+        return imported.Name;
     }
 
     /// <summary>以默认构图新建一套自定义演出并切过去，供编辑器接手。</summary>

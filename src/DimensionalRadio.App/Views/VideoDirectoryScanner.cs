@@ -19,6 +19,9 @@ internal static class VideoDirectoryScanner
         var dir = runtime.Settings.VideoDirectory;
         var works = runtime.Library.GetWorks().ToDictionary(w => w.Id, w => w.Name);
         var scenes = runtime.Library.GetScenes();
+        var importedCopies = includeWeb
+            ? WallpaperEngineLibrary.LoadImportIndex().Values.ToArray()
+            : [];
 
         var sceneMap = new Dictionary<string, (List<string> Names, int? FirstSceneId)>(StringComparer.OrdinalIgnoreCase);
         var webCandidates = new Dictionary<string, (string Path, WeWebProject? Project)>(StringComparer.OrdinalIgnoreCase);
@@ -100,7 +103,8 @@ internal static class VideoDirectoryScanner
                 resourceType: SceneResourceType.Web,
                 webProject: project,
                 canDelete: canDelete,
-                isInVideoDirectory: inVideoDirectory));
+                isInVideoDirectory: inVideoDirectory,
+                isWallpaperEngineCopy: IsWallpaperEngineCopy(fullPath, copyRoot, importedCopies)));
         }
 
         if (Directory.Exists(dir))
@@ -198,6 +202,34 @@ internal static class VideoDirectoryScanner
             return b.Bytes.CompareTo(a.Bytes);
         });
         return result;
+    }
+
+    /// <summary>只有导入登记里的那份才是 Wallpaper Engine 本地副本。</summary>
+    private static bool IsWallpaperEngineCopy(string fullPath, string root, IReadOnlyList<string> importedCopies)
+    {
+        foreach (var imported in importedCopies)
+        {
+            try
+            {
+                var importedFull = Path.GetFullPath(imported);
+                if (string.Equals(importedFull, fullPath, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(importedFull, root, StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                var importedRoot = Directory.Exists(importedFull)
+                    ? importedFull
+                    : Path.GetDirectoryName(importedFull);
+                if (!string.IsNullOrEmpty(importedRoot) &&
+                    string.Equals(Path.GetFullPath(importedRoot), Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            catch
+            {
+                // 坏路径不算导入副本。
+            }
+        }
+
+        return false;
     }
 
     /// <summary>WE 网页项目按项目根目录归并：选 html 还是 project.json 都算同一个壁纸。</summary>

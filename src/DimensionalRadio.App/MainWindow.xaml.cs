@@ -515,23 +515,38 @@ public partial class MainWindow : Window
 
         e.Handled = true;
 
-        // 1. 拖入 .drpack / .json：先让 OLE IDropTarget::Drop 立刻返回释放资源管理器拖拽状态，再在下一帧弹确认窗。
+        // 1. 拖入作品包、演出包、网页壁纸包：先让拖拽状态结束，再弹出信息确认窗。
         if (kind == DropKind.Pack)
         {
             if (DataContext is MainViewModel mainVm)
             {
                 var packPath = file;
-                _ = Dispatcher.BeginInvoke(async () => await mainVm.Library.ImportDroppedPackFileAsync(packPath));
+                _ = Dispatcher.BeginInvoke(async () =>
+                {
+                    try
+                    {
+                        if (PackageImportConfirm.IsShowPack(packPath))
+                            PackageImportConfirm.ImportConfirmedShow(this, packPath);
+                        else
+                            await mainVm.Library.ImportDroppedPackFileAsync(packPath);
+                    }
+                    catch (Exception ex)
+                    {
+                        ConfirmWindow.Alert(this, "导入失败", ex.Message);
+                    }
+                });
             }
             return;
         }
 
-        // 2. 拖入视频 / 图片 / 网页 / .drweb / Wallpaper Engine 项目：先解析成真正要存的路径和类型。
-        if (file.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase))
+        // 2. 拖入 .drweb：先确认包信息，再按当前页面配壁纸。
+        if (PackageImportConfirm.IsWebPack(file))
         {
             try
             {
-                file = WebWallpaperPackager.Import(file).ProjectJsonPath;
+                var imported = PackageImportConfirm.PrepareUserWebPack(this, file);
+                if (imported is null) return;
+                file = imported;
             }
             catch (Exception ex)
             {
@@ -552,7 +567,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 3. 首页 / 正在播放页：有歌就配当前歌曲，没歌就落成桌面默认场景。
         var runtime = App.Runtime;
         if (type == SceneResourceType.Video && !MpvLibrary.IsAvailable())
         {
@@ -566,13 +580,41 @@ public partial class MainWindow : Window
             return;
         }
 
+        var deskTitle = !string.IsNullOrWhiteSpace(projectTitle)
+            ? projectTitle
+            : WallpaperSource.ResolveDisplayTitle(resolvedPath);
+
         try
         {
+            // 壁纸中心和设置页：拖进来的壁纸直接落成桌面默认场景。
+            if (DataContext is MainViewModel pageVm &&
+                pageVm.CurrentPage is WallpaperCenterViewModel or SettingsViewModel)
+            {
+                var error = await runtime.SetDefaultSceneAsync(resolvedPath, type, deskTitle);
+                if (error is not null)
+                {
+                    ShowDropToast(error);
+                    return;
+                }
+
+                if (pageVm.CurrentPage is SettingsViewModel settings)
+                {
+                    settings.DefaultScenePath = resolvedPath;
+                    settings.DefaultSceneTitle = deskTitle;
+                    settings.DefaultSceneNotice = $"已设为「{deskTitle}」";
+                }
+                else if (pageVm.WallpaperCenter.RefreshLocalCommand.CanExecute(null))
+                {
+                    await pageVm.WallpaperCenter.RefreshLocalCommand.ExecuteAsync(null);
+                }
+
+                ShowDropToast($"已将「{displayName}」设为桌面默认场景");
+                return;
+            }
+
+            // 首页、正在播放、演出页、扩展中心：有歌就配当前歌曲，没歌就落成桌面默认场景。
             if (runtime.State.TrackId is null)
             {
-                var deskTitle = !string.IsNullOrWhiteSpace(projectTitle)
-                ? projectTitle
-                : WallpaperSource.ResolveDisplayTitle(resolvedPath);
                 var error = await runtime.SetDefaultSceneAsync(resolvedPath, type, deskTitle);
                 ShowDropToast(error ?? $"已将「{displayName}」设为桌面默认场景");
                 return;
@@ -590,7 +632,7 @@ public partial class MainWindow : Window
     /// <summary>按当前停留的页面决定是否接受拖放以及浮层标题；返回 null 表示当前页不接受该类型文件。</summary>
     private string? ResolveDropTitle(DropKind kind)
     {
-        if (kind == DropKind.Pack) return "松手导入作品 / 场景包";
+        if (kind == DropKind.Pack) return "松手导入作品包或演出包";
         if (kind != DropKind.Media || DataContext is not MainViewModel vm) return null;
 
         var page = vm.CurrentPage;
@@ -602,12 +644,17 @@ public partial class MainWindow : Window
                 : $"松手为「{workItem.Work.Name}」新建场景";
         }
 
-        if (page is DashboardViewModel or NowPlayingViewModel)
+        if (page is WallpaperCenterViewModel)
+            return "松手导入并设为桌面壁纸";
+
+        if (page is SettingsViewModel)
+            return "松手设为桌面默认场景";
+
+        if (page is DashboardViewModel or NowPlayingViewModel or ShowViewModel or PluginCenterViewModel)
             return App.Runtime?.State.TrackId is null
                 ? "松手设为桌面默认场景"
                 : "松手设为当前歌曲的壁纸";
 
-        // 扩展中心、设置页等不接收视频/图片/网页拖放，避免误触发配壁纸浮层。
         return null;
     }
 
@@ -629,7 +676,7 @@ public partial class MainWindow : Window
             return (DropKind.Media, first);
 
         var ext = Path.GetExtension(first).ToLowerInvariant();
-        if (ext is ".drpack" or ".json") return (DropKind.Pack, first);
+        if (ext is ".drpack" or ".json" or ".drshow") return (DropKind.Pack, first);
 
         if (ext is ".mp4" or ".webm" or ".mkv" or ".mov" or ".avi" or ".wmv"
             or ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif"

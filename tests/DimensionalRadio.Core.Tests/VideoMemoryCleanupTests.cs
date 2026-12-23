@@ -49,6 +49,36 @@ public class VideoMemoryCleanupTests
     }
 
     [Fact]
+    public void 自动清理只删B站视频不动壁纸中心视频()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"dr-sweep-bili-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            var bili = Path.Combine(directory, "BV1TESTVIDE-123.mp4");
+            var catalog = Path.Combine(directory, "genshin-ayaka.mp4");
+            File.WriteAllBytes(bili, [1]);
+            File.WriteAllBytes(catalog, [2]);
+
+            var old = DateTime.UtcNow.AddDays(-4);
+            File.SetLastWriteTimeUtc(bili, old);
+            File.SetLastWriteTimeUtc(catalog, old);
+
+            var deleted = DownloadSweeper.Clean(directory, [],
+                new Dictionary<string, DateTime>(), TimeSpan.FromDays(3), bilibiliOnly: true);
+
+            Assert.Equal([bili], deleted);
+            Assert.False(File.Exists(bili));
+            Assert.True(File.Exists(catalog));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void 删除视频记忆会同时清掉偏差和播放时间()
     {
         using var database = new TestDatabase();

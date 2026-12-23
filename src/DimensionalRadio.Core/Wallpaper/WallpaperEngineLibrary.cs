@@ -137,7 +137,7 @@ public static class WallpaperEngineLibrary
     /// 删除次元电台本地目录里的网页壁纸副本：项目目录整目录删，单个 html 只删文件，
     /// 同时清掉写入时留下的工坊导入登记。Wallpaper Engine 工坊里的原文件不动。
     /// </summary>
-    public static void DeleteLocalWebWallpaper(string resourcePath, string videoDirectory)
+    public static void DeleteLocalWebWallpaper(string resourcePath, string videoDirectory, string? webWallpapersDirectory = null)
     {
         lock (ImportIndexLock)
         {
@@ -148,7 +148,7 @@ public static class WallpaperEngineLibrary
                 .Select(pair => pair.Key)
                 .ToList();
 
-            DeleteLocalCopy(full, videoDirectory, AppPaths.WebWallpapersDirectory);
+            DeleteLocalCopy(full, videoDirectory, webWallpapersDirectory ?? AppPaths.WebWallpapersDirectory);
 
             if (removedIds.Count > 0)
             {

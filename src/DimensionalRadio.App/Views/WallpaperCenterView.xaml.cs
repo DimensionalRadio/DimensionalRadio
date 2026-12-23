@@ -232,6 +232,15 @@ public partial class WallpaperCenterView : UserControl
         vm.OpenLocalWallpaperSettingsCommand.Execute(item);
     }
 
+    private void OnOnlineWallpaperSettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: WallpaperCard card } ||
+            DataContext is not WallpaperCenterViewModel vm)
+            return;
+
+        vm.OpenOnlineWallpaperSettingsCommand.Execute(card);
+    }
+
     private void OnBindLocalSceneClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: VideoItemVm item } button ||

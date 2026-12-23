@@ -2448,6 +2448,7 @@
                                         <Border x:Name="TipDot1" Width="5" Height="5" CornerRadius="{StaticResource R2_5}" Margin="4,0,0,0" Background="{DynamicResource BorderBrush}" />
                                         <Border x:Name="TipDot2" Width="5" Height="5" CornerRadius="{StaticResource R2_5}" Margin="4,0,0,0" Background="{DynamicResource BorderBrush}" />
                                         <Border x:Name="TipDot3" Width="5" Height="5" CornerRadius="{StaticResource R2_5}" Margin="4,0,0,0" Background="{DynamicResource BorderBrush}" />
+                                        <Border x:Name="TipDot4" Width="5" Height="5" CornerRadius="{StaticResource R2_5}" Margin="4,0,0,0" Background="{DynamicResource BorderBrush}" />
                                     </StackPanel>
                                 </Grid>
 
@@ -2538,10 +2539,24 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="自动清理 3 天未使用的下载视频" FontSize="{StaticResource Fs13}" />
-                                        <TextBlock Text="仅清理未绑定场景的视频" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                        <TextBlock Text="自动清理 3 天未使用的 B 站下载视频" FontSize="{StaticResource Fs13}" />
+                                        <TextBlock Text="只清理未绑定场景的 B 站视频。不包括壁纸中心下载的视频，也不包括网页壁纸。" Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" />
                                     </StackPanel>
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding CleanUnusedVideos}" />
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="自动清理3天未绑定场景的WE网页壁纸副本" FontSize="{StaticResource Fs13}" />
+                                        <TextBlock Text="不包括壁纸中心下载的网页壁纸。默认关闭。" Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding CleanUnusedWebWallpapers}" />
                                 </Grid>
 
                                 <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />

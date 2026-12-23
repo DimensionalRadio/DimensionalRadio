@@ -1,17 +1,34 @@
-
 namespace DimensionalRadio.Core.Storage;
 
 /// <summary>
 /// 清掉下载目录里吃灰的视频。判定：三天内既没被摆上桌面、文件本身也没动过，
 /// 又不是任何场景绑定的壁纸，才删。只认视频后缀，别的文件一律不碰。
+/// 自动清理只动 B 站下载的视频；壁纸中心下的视频和网页壁纸都不在这里删。
 /// </summary>
 public static class DownloadSweeper
 {
     private static readonly string[] VideoExtensions = [".mp4", ".flv", ".mkv", ".webm", ".mov"];
 
+    /// <summary>B 站插件落盘文件名是 BVxxx-cid.mp4，旧缓存也可能是 BVxxx.mp4。</summary>
+    public static bool IsBilibiliDownload(string path)
+    {
+        var name = Path.GetFileNameWithoutExtension(path);
+        if (string.IsNullOrWhiteSpace(name) || !name.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var dash = name.IndexOf('-');
+        if (dash < 0) return name.Length >= 10;
+
+        var bvid = name[..dash];
+        return bvid.Length >= 10 &&
+               long.TryParse(name[(dash + 1)..], System.Globalization.NumberStyles.Integer,
+                   System.Globalization.CultureInfo.InvariantCulture, out _);
+    }
+
     /// <returns>删掉的文件完整路径，调用方拿它同步清理壁纸记忆。</returns>
     public static IReadOnlyList<string> Clean(string directory, IReadOnlyCollection<string> boundPaths,
-        IReadOnlyDictionary<string, DateTime> lastPlayed, TimeSpan age, string? extraKeepPath = null)
+        IReadOnlyDictionary<string, DateTime> lastPlayed, TimeSpan age, string? extraKeepPath = null,
+        bool bilibiliOnly = false)
     {
         if (!Directory.Exists(directory)) return [];
 
@@ -33,6 +50,7 @@ public static class DownloadSweeper
         foreach (var file in Directory.EnumerateFiles(directory))
         {
             if (!VideoExtensions.Contains(Path.GetExtension(file).ToLowerInvariant())) continue;
+            if (bilibiliOnly && !IsBilibiliDownload(file)) continue;
 
             var fullPath = Path.GetFullPath(file);
             if (keep.Contains(fullPath)) continue;

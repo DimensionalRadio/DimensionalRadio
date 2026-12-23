@@ -426,6 +426,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _downloadDirectory = string.Empty;
 
     [ObservableProperty] private bool _cleanUnusedVideos = true;
+    [ObservableProperty] private bool _cleanUnusedWebWallpapers;
     [ObservableProperty] private bool _cleanOldLogs = true;
 
     /// <summary>任务栏缩略图显示正在播的封面。</summary>
@@ -1829,6 +1830,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.NowPlayingShowHotComments = NowPlayingShowHotComments;
         settings.DownloadDirectory = DownloadDirectory.Trim();
         settings.CleanUnusedVideos = CleanUnusedVideos;
+        settings.CleanUnusedWebWallpapers = CleanUnusedWebWallpapers;
         settings.CleanOldLogs = CleanOldLogs;
         settings.TaskbarCover = TaskbarCover;
         settings.DesktopLyrics = DesktopLyrics;
@@ -1918,7 +1920,23 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
         if (dialog.ShowDialog() != true) return;
 
-        var (type, resolvedPath, projectTitle) = WallpaperSource.ResolveSelection(dialog.FileName);
+        var selectedPath = dialog.FileName;
+        if (selectedPath.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var imported = PackageImportConfirm.PrepareUserWebPack(Application.Current.MainWindow, selectedPath);
+                if (imported is null) return;
+                selectedPath = imported;
+            }
+            catch (Exception exception)
+            {
+                DefaultSceneNotice = $"导入 .drweb 失败：{exception.Message}";
+                return;
+            }
+        }
+
+        var (type, resolvedPath, projectTitle) = WallpaperSource.ResolveSelection(selectedPath);
         var title = string.IsNullOrWhiteSpace(projectTitle) ? Path.GetFileNameWithoutExtension(resolvedPath) : projectTitle;
         var error = await _runtime.SetDefaultSceneAsync(resolvedPath, type, title);
         if (error is not null)
@@ -2071,6 +2089,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         NowPlayingShowHotComments = settings.NowPlayingShowHotComments;
         DownloadDirectory = settings.DownloadDirectory;
         CleanUnusedVideos = settings.CleanUnusedVideos;
+        CleanUnusedWebWallpapers = settings.CleanUnusedWebWallpapers;
         CleanOldLogs = settings.CleanOldLogs;
         TaskbarCover = settings.TaskbarCover;
         DesktopLyrics = settings.DesktopLyrics;
@@ -2503,6 +2522,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     partial void OnSelectedCloseBehaviorChanged(CloseBehaviorOption value) => ScheduleSave();
     partial void OnDownloadDirectoryChanged(string value) => ScheduleSave();
     partial void OnCleanUnusedVideosChanged(bool value) => ScheduleSave();
+    partial void OnCleanUnusedWebWallpapersChanged(bool value) => ScheduleSave();
     partial void OnCleanOldLogsChanged(bool value) => ScheduleSave();
 
 partial void OnTaskbarCoverChanged(bool value)
@@ -3094,7 +3114,8 @@ private void OnToastMonitorToggled()
 
             // 空间
             new("存储总览与占用清理", "空间 · 清理", "查看各目录缓存占用并一键清理可释放文件", "硬盘 清理 缓存 空间 占用", SelectStorage),
-            new("自动清理 3 天未使用的下载视频", "空间 · 自动清理", "定期清理超过 3 天未播放且未绑定场景的下载视频", "自动清理 视频 3天 未绑定", SelectStorage),
+            new("自动清理 3 天未使用的 B 站下载视频", "空间 · 自动清理", "定期清理超过 3 天未播放且未绑定场景的 B 站视频，不包括壁纸中心视频和网页壁纸", "自动清理 B站 视频 3天 未绑定", SelectStorage),
+            new("自动清理3天未绑定场景的WE网页壁纸副本", "空间 · 自动清理", "不包括壁纸中心下载的网页壁纸。默认关闭。", "自动清理 WE 网页 壁纸 3天 未绑定", SelectStorage),
             new("下载目录与数据日志目录", "空间 · 目录与日志", "自定义壁纸视频下载目录，打开应用数据与日志文件夹", "下载 目录 路径 数据 日志 folder", SelectStorage),
 
             // 关于

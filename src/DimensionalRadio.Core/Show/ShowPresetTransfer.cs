@@ -100,6 +100,70 @@ public static class ShowPresetTransfer
         DrPackageCrypto.WriteEncrypted(filePath, ShowMagic, ShowContainerVersion, ShowKey, jsonBytes);
     }
 
+    /// <summary>只读出演出包的名称、作者和版本，不写入本地套装。</summary>
+    public static ShowPresetPackageInfo Peek(string filePath)
+    {
+        var plainBytes = DrPackageCrypto.ReadDecrypted(
+            filePath, ShowMagic, ShowContainerVersion, ShowKey, MaxImportFileBytes, FileExtension);
+        var package = JsonSerializer.Deserialize<ShowPresetPackage>(Encoding.UTF8.GetString(plainBytes), JsonOptions)
+                      ?? throw new InvalidDataException("演出包内容无效");
+        if (package.FormatVersion is < 1 or > CurrentFormatVersion)
+            throw new InvalidDataException($"不支持的演出包版本：v{package.FormatVersion}");
+
+        return new ShowPresetPackageInfo(
+            string.IsNullOrWhiteSpace(package.Name) ? Path.GetFileNameWithoutExtension(filePath) : package.Name.Trim(),
+            string.IsNullOrWhiteSpace(package.Author) ? string.Empty : package.Author.Trim(),
+            string.IsNullOrWhiteSpace(package.Version) ? string.Empty : package.Version.Trim(),
+            string.IsNullOrWhiteSpace(package.Description) ? string.Empty : package.Description.Trim(),
+            package.Scene?.Clone(),
+            ReadPreviewAssets(package.Assets),
+            string.IsNullOrWhiteSpace(package.AccentHex) ? null : package.AccentHex.Trim(),
+            package.Background);
+    }
+
+    public sealed record ShowPreviewAsset(string Extension, byte[] Bytes);
+
+    public sealed record ShowPresetPackageInfo(
+        string Name,
+        string Author,
+        string Version,
+        string Description,
+        ShowScene? Scene = null,
+        IReadOnlyDictionary<string, ShowPreviewAsset>? Assets = null,
+        string? AccentHex = null,
+        ShowBackgroundSource Background = ShowBackgroundSource.Glass);
+
+    private static IReadOnlyDictionary<string, ShowPreviewAsset> ReadPreviewAssets(
+        Dictionary<string, ShowAssetPayload>? assets)
+    {
+        var result = new Dictionary<string, ShowPreviewAsset>(StringComparer.OrdinalIgnoreCase);
+        if (assets is null) return result;
+
+        long totalBytes = 0;
+        foreach (var (key, payload) in assets)
+        {
+            if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(payload.Data) ||
+                string.IsNullOrWhiteSpace(payload.Extension))
+                continue;
+
+            var ext = payload.Extension.StartsWith('.') ? payload.Extension : "." + payload.Extension;
+            if (!AllowedImageExtensions.Contains(ext)) continue;
+
+            byte[] bytes;
+            try { bytes = Convert.FromBase64String(payload.Data); }
+            catch (FormatException) { continue; }
+
+            if (bytes.Length == 0 || bytes.Length > MaxSingleAssetBytes) continue;
+            if (!DrPackageCrypto.IsSafeImageHeader(bytes, ext)) continue;
+
+            totalBytes += bytes.Length;
+            if (totalBytes > MaxTotalAssetBytes) break;
+            result[key] = new ShowPreviewAsset(ext.ToLowerInvariant(), bytes);
+        }
+
+        return result;
+    }
+
     public static ShowPreset Import(string filePath, ShowRuntime showRuntime) =>
         ImportWithMeta(filePath, showRuntime).Preset;
 

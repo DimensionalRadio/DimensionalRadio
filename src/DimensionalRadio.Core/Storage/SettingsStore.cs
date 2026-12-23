@@ -166,8 +166,11 @@ public sealed class RadioSettings
     /// <summary>默认场景在壁纸中心显示的名字。</summary>
     public string DefaultSceneTitle { get; set; } = string.Empty;
 
-    /// <summary>启动时清掉下载目录里好几天没被任何作品绑定的视频。</summary>
+    /// <summary>启动时清掉下载目录里好几天没用过、也没绑成场景的 B 站视频。壁纸中心视频和网页壁纸不在这项里删。</summary>
     public bool CleanUnusedVideos { get; set; } = true;
+
+    /// <summary>启动时清掉好几天没用过、也没绑成场景的 WE 网页壁纸副本。不包括壁纸中心下载的网页壁纸。默认关闭。</summary>
+    public bool CleanUnusedWebWallpapers { get; set; }
 
     /// <summary>启动时清掉超过 3 天的运行日志，保留最近几天的排查记录。</summary>
     public bool CleanOldLogs { get; set; } = true;

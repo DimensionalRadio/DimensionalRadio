@@ -92,6 +92,8 @@ public sealed partial class WallpaperCard(WallpaperEntry entry) : ObservableObje
             _localPath = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(HasLocalFile));
+            OnPropertyChanged(nameof(HasWallpaperSettings));
+            OnPropertyChanged(nameof(CanOpenSettings));
             OnPropertyChanged(nameof(DownloadText));
         }
     }
@@ -100,6 +102,14 @@ public sealed partial class WallpaperCard(WallpaperEntry entry) : ObservableObje
     /// 是否已下载只认磁盘上的文件。索引和场景记录只是元信息，文件被用户删了就是没有。
     /// </summary>
     public bool HasLocalFile => !string.IsNullOrWhiteSpace(_localPath) && File.Exists(_localPath);
+
+    /// <summary>已经下载到本地、并且项目里有可调属性的网页壁纸，在线卡片也能直接打开设置。</summary>
+    public bool HasWallpaperSettings =>
+        HasLocalFile &&
+        string.Equals(Entry.Kind, "web", StringComparison.OrdinalIgnoreCase) &&
+        WeWebProject.TryLoad(_localPath!)?.HasEditableProperties == true;
+
+    public bool CanOpenSettings => HasWallpaperSettings && !IsDownloading;
 
     public bool IsBuiltIn { get; init; }
 
@@ -113,6 +123,7 @@ public sealed partial class WallpaperCard(WallpaperEntry entry) : ObservableObje
     {
         OnPropertyChanged(nameof(CanDownload));
         OnPropertyChanged(nameof(CanSetDesktop));
+        OnPropertyChanged(nameof(CanOpenSettings));
         OnPropertyChanged(nameof(DownloadText));
     }
 
@@ -263,8 +274,18 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     private Task RefreshAsync() => IsLocalTab ? RefreshLocalAsync() : StartOnlineLoadAsync();
 
     [RelayCommand]
-    private void OpenWebSdkDocs() =>
-        Shell.OpenUrl("https://github.com/Gorden-86/Dimensional-Radio-wallpaper/blob/main/web-sdk/README.md");
+    private void OpenWebSdkDocs()
+    {
+        var choice = WallpaperMakeChoiceWindow.Show(Application.Current?.MainWindow);
+        if (choice == WallpaperMakeChoice.Web)
+        {
+            Shell.OpenUrl("https://github.com/Gorden-86/Dimensional-Radio-wallpaper/blob/main/web-sdk/README.md");
+            return;
+        }
+
+        if (choice == WallpaperMakeChoice.Video)
+            WallpaperMakeChoiceWindow.ShowVideoGuide(Application.Current?.MainWindow);
+    }
 
     [RelayCommand]
     private void OpenSubmit()
@@ -290,8 +311,9 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         {
             try
             {
-                var imported = WebWallpaperPackager.Import(selectedPath);
-                selectedPath = imported.ProjectJsonPath;
+                var imported = PackageImportConfirm.PrepareUserWebPack(Application.Current?.MainWindow, selectedPath);
+                if (imported is null) return;
+                selectedPath = imported;
             }
             catch (Exception ex)
             {
@@ -764,6 +786,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     private void OpenSelectedSettings()
     {
         if (SelectedWallpaper?.Local is { } item) OpenLocalWallpaperSettings(item);
+        else if (SelectedWallpaper?.Online is { } card) OpenOnlineWallpaperSettings(card);
     }
 
     [RelayCommand]
@@ -882,6 +905,20 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         }
 
         WallpaperPropertiesWindow.Show(Application.Current?.MainWindow, _runtime, item.FullPath);
+    }
+
+    /// <summary>在线页里已经下载的网页壁纸，直接打开本地那份的属性面板。</summary>
+    [RelayCommand]
+    private void OpenOnlineWallpaperSettings(WallpaperCard? card)
+    {
+        if (card is null || !card.HasLocalFile) return;
+        if (!card.HasWallpaperSettings)
+        {
+            StatusText = "这个壁纸没有可调设置";
+            return;
+        }
+
+        WallpaperPropertiesWindow.Show(Application.Current?.MainWindow, _runtime, card.LocalPath!);
     }
 
     /// <summary>在线卡片直接设成默认场景，没下过就先下；已是当前桌面则退出。</summary>
@@ -1176,16 +1213,18 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         }
     }
 
-    /// <summary>在线网页壁纸如果下下来的是 .drweb，先解开再交给桌面引擎。</summary>
-    private static string? MaterializeDownloadedWeb(WallpaperEntry entry, string? path)
+    /// <summary>在线网页壁纸如果下下来的是 .drweb，先解开再交给桌面引擎，装好后删掉下载目录里的包。</summary>
+    private string? MaterializeDownloadedWeb(WallpaperEntry entry, string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return path;
         if (!string.Equals(entry.Kind, "web", StringComparison.OrdinalIgnoreCase)) return path;
         if (!path.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase)) return path;
-        return WebWallpaperPackager.Import(path).ProjectJsonPath;
+        var projectPath = WebWallpaperPackager.Import(path).ProjectJsonPath;
+        WebWallpaperPackager.TryDeleteInstalledPackage(path, _runtime.Settings.VideoDirectory);
+        return projectPath;
     }
 
-    private static string? TryMaterializeDownloadedWeb(WallpaperEntry entry, string? path)
+    private string? TryMaterializeDownloadedWeb(WallpaperEntry entry, string? path)
     {
         try
         {
@@ -1503,6 +1542,28 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
             if (dirty) SaveDownloadIndex();
         }
+
+        DeleteInstalledDownloadPackages();
+    }
+
+    /// <summary>已经解开并登记的网页壁纸，下载目录里不该再留着原来的 .drweb。</summary>
+    private void DeleteInstalledDownloadPackages()
+    {
+        List<string> installedMd5s;
+        lock (_indexLock)
+        {
+            installedMd5s = _downloadIndex.Values
+                .Where(record =>
+                    !string.IsNullOrWhiteSpace(record.Path) &&
+                    File.Exists(record.Path) &&
+                    AppPaths.IsInside(AppPaths.WebWallpapersDirectory, record.Path))
+                .Select(record => record.Md5)
+                .Where(md5 => !string.IsNullOrWhiteSpace(md5))
+                .Select(md5 => md5!)
+                .ToList();
+        }
+
+        WebWallpaperPackager.DeleteInstalledPackages(_runtime.Settings.VideoDirectory, installedMd5s);
     }
 
     private static bool Md5MatchesExpected(string? expectedMd5, string? recordedMd5) =>

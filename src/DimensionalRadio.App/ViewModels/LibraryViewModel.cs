@@ -459,7 +459,23 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 
         if (dialog.ShowDialog() == true)
         {
-            var (resolvedType, resolvedPath, _) = WallpaperSource.ResolveSelection(dialog.FileName);
+            var selectedPath = dialog.FileName;
+            if (selectedPath.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var imported = PackageImportConfirm.PrepareUserWebPack(Application.Current.MainWindow, selectedPath);
+                    if (imported is null) return;
+                    selectedPath = imported;
+                }
+                catch (Exception exception)
+                {
+                    ShowFeedback($"导入 .drweb 失败：{exception.Message}");
+                    return;
+                }
+            }
+
+            var (resolvedType, resolvedPath, _) = WallpaperSource.ResolveSelection(selectedPath);
             EditScenePath = resolvedPath;
             EditSceneType = resolvedType;
             if (TrySaveCurrentScene(showSavedToast: false))
