@@ -305,23 +305,25 @@
                 <!-- 顶部居中悬浮标签筛选 -->
                 <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,4,0,0"
                         CornerRadius="18" Padding="6,5"
-                        Background="{DynamicResource PanelBrush}"
-                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        Background="Transparent"
+                        BorderBrush="#33FFFFFF" BorderThickness="1"
                         Panel.ZIndex="2">
-                    <Border.Effect>
-                        <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.32" RenderingBias="Performance" />
-                    </Border.Effect>
-                    <ListBox ItemsSource="{Binding TagFilters}" SelectedItem="{Binding SelectedTag}"
-                             ItemContainerStyle="{StaticResource WallpaperTagItem}"
-                             Background="Transparent" BorderThickness="0"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                        <ListBox.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Orientation="Horizontal" />
-                            </ItemsPanelTemplate>
-                        </ListBox.ItemsPanel>
-                    </ListBox>
+                    <Grid>
+                        <!-- 底板用主题 PanelBrush 并降透明度，芯片留在上层不受透明度影响 -->
+                        <Border Background="{DynamicResource PanelBrush}" Opacity="0.85"
+                                CornerRadius="18" Margin="-6,-5" />
+                        <ListBox ItemsSource="{Binding TagFilters}" SelectedItem="{Binding SelectedTag}"
+                                 ItemContainerStyle="{StaticResource WallpaperTagItem}"
+                                 Background="Transparent" BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                        </ListBox>
+                    </Grid>
                 </Border>
 
                 <TextBlock Grid.Row="1" Margin="2,10,2,0" FontSize="{StaticResource Fs11}"
