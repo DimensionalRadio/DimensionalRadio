@@ -300,6 +300,7 @@ public static class WebWallpaperPackager
         try
         {
             var stagingFull = Path.GetFullPath(stagingDir);
+            var stagingPrefix = Path.GetFullPath(stagingFull + Path.DirectorySeparatorChar);
             using var archive = new ZipArchive(new MemoryStream(plainZip, writable: false), ZipArchiveMode.Read, leaveOpen: false);
 
             var fileCount = 0;
@@ -326,16 +327,26 @@ public static class WebWallpaperPackager
                 if (entry.Length > MaxSingleFileBytes)
                     throw new InvalidOperationException($"文件「{normalized}」超过 200 MB 上限，拒绝导入");
 
-                var targetPath = Path.GetFullPath(Path.Combine(stagingFull, normalized.Replace('/', Path.DirectorySeparatorChar)));
-                if (!AppPaths.IsInside(stagingFull, targetPath))
+                // 解开后的绝对路径必须落在安装目录里，包内的 .. 不能把文件写到目录外面。
+                var targetPath = Path.GetFullPath(Path.Combine(stagingFull, entry.FullName));
+                if (!targetPath.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase) ||
+                    !AppPaths.IsInside(stagingFull, targetPath))
                     throw new InvalidDataException($"检测到越界路径，拒绝导入：{entry.FullName}");
 
                 ValidateMediaHeader(entry, ext, normalized);
 
                 var parent = Path.GetDirectoryName(targetPath);
-                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                if (!string.IsNullOrEmpty(parent))
+                {
+                    var parentFull = Path.GetFullPath(parent);
+                    if (!parentFull.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(parentFull, stagingFull, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException($"检测到越界路径，拒绝导入：{entry.FullName}");
+                    Directory.CreateDirectory(parentFull);
+                }
 
-                totalExtracted += ExtractEntryWithLimit(entry, targetPath, MaxSingleFileBytes, MaxTotalExtractedBytes - totalExtracted);
+                totalExtracted += ExtractEntryWithLimit(
+                    entry, targetPath, stagingPrefix, MaxSingleFileBytes, MaxTotalExtractedBytes - totalExtracted);
             }
 
             var stagingProjectJson = Path.Combine(stagingFull, "project.json");
@@ -432,10 +443,19 @@ public static class WebWallpaperPackager
             throw new InvalidDataException($"壁纸包内媒体文件头与扩展名不符，拒绝导入：{entryName}");
     }
 
-    private static long ExtractEntryWithLimit(ZipArchiveEntry entry, string targetPath, long maxSingleBytes, long remainingTotalBytes)
+    private static long ExtractEntryWithLimit(
+        ZipArchiveEntry entry,
+        string targetPath,
+        string stagingPrefix,
+        long maxSingleBytes,
+        long remainingTotalBytes)
     {
+        var fullTarget = Path.GetFullPath(targetPath);
+        if (!fullTarget.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"检测到越界路径，拒绝导入：{entry.FullName}");
+
         using var source = entry.Open();
-        using var target = File.Create(targetPath);
+        using var target = File.Create(fullTarget);
         var buffer = new byte[81920];
         long written = 0;
         int read;
