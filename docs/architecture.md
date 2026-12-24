@@ -216,7 +216,7 @@ LyricsBoard（App）
 
 ## 九、插件系统
 
-插件清单放在独立仓库：`Gorden-86/DimensionalRadio-Plugins` 的 `plugins.json`（当前 `version: 3`）。
+插件清单放在独立仓库：`DimensionalRadio/DimensionalRadio-Plugins` 的 `plugins.json`（当前 `version: 3`）。
 
 ```json
 {
@@ -278,7 +278,7 @@ LyricsBoard（App）
 - 需要存本机数据的插件实现 `IPluginContext.GetPluginDataDirectory()`（默认方法，旧宿主返回 null），
   不要自己拼 `AppData` 路径。
 
-完整签名、触发时机和示例见插件仓库的 [`sdk/API.md`](https://github.com/Gorden-86/DimensionalRadio-Plugins/blob/main/sdk/API.md)。
+完整签名、触发时机和示例见插件仓库的 [`sdk/API.md`](https://github.com/DimensionalRadio/DimensionalRadio-Plugins/blob/main/sdk/API.md)。
 
 ## 十、桌面挂件
 

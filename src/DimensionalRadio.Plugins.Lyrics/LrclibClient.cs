@@ -201,7 +201,7 @@ internal static class LrclibClient
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",
-            "DimensionalRadio/1.0 (https://github.com/Gorden-86/DimensionalRadio)");
+            "DimensionalRadio/1.0 (https://github.com/DimensionalRadio/DimensionalRadio)");
         return client;
     }
 

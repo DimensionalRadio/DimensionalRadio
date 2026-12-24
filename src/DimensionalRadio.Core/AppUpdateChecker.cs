@@ -40,7 +40,7 @@ public sealed record AppUpdateResult(
 /// </summary>
 public static class AppUpdateChecker
 {
-    private const string Repo = "Gorden-86/DimensionalRadio";
+    private const string Repo = "DimensionalRadio/DimensionalRadio";
     private const string LatestReleaseApi = $"https://api.github.com/repos/{Repo}/releases/latest";
     private const string ReleasesListApi = $"https://api.github.com/repos/{Repo}/releases?per_page=15";
     private const string ReleasesPageUrl = $"https://github.com/{Repo}/releases";

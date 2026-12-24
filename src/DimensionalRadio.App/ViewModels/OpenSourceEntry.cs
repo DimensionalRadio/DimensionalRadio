@@ -62,7 +62,7 @@ public static class OpenSourceCatalog
             "https://github.com/bloc97/Anime4K", "内置二次元动漫线条恢复与 2x 超分着色器"),
 
         new("libmpv", "0.42.0", "LGPL-2.1+",
-            "https://github.com/Gorden-86/DimensionalRadio-Mpv", "内置视频壁纸与预览播放引擎（LGPL-only 自建构建）"),
+            "https://github.com/DimensionalRadio/DimensionalRadio-Mpv", "内置视频壁纸与预览播放引擎（LGPL-only 自建构建）"),
 
         new("Microsoft.Web.WebView2", "1.0.4402.50", "BSD-3-Clause",
             "https://aka.ms/webview", "网页壁纸与 Wallpaper Engine 网页项目渲染（运行时用系统已装的 WebView2 Runtime）"),

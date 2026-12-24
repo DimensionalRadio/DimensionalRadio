@@ -15,7 +15,7 @@ public enum GpuOverloadChoice
 /// <summary>GPU 持续异常占用保底弹窗。</summary>
 public partial class GpuOverloadWindow : Window
 {
-    private const string IssuesUrl = "https://github.com/Gorden-86/DimensionalRadio/issues/new";
+    private const string IssuesUrl = "https://github.com/DimensionalRadio/DimensionalRadio/issues/new";
     private GpuOverloadChoice _choice = GpuOverloadChoice.IgnoreThisSession;
 
     private GpuOverloadWindow(

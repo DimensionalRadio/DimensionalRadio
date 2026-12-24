@@ -20,7 +20,7 @@
 | [NVIDIA Image Scaling (`NVScaler.glsl`)](https://github.com/NVIDIAGameWorks/NVIDIAImageScaling) | 1.0 | MIT | 内置 NIS 锐化着色器 |
 | [AMD FidelityFX Super Resolution (`FSR.glsl`)](https://github.com/GPUOpen-Effects/FidelityFX-FSR) | 1.0 | MIT | 内置 AMD FSR 空间超分着色器（mpv 移植版） |
 | [Anime4K](https://github.com/bloc97/Anime4K) | 4.0.1 | MIT | 内置二次元动漫线条恢复与 2x 超分着色器 |
-| [libmpv](https://github.com/Gorden-86/DimensionalRadio-Mpv) | 0.42.0（LGPL-only 自建构建） | **LGPL-2.1+** | 视频壁纸与预览的播放引擎。随安装包放在程序目录 `mpv/libmpv-2.dll`（附 `LICENSE.LGPL` 与构建信息），宿主经 C API 动态调用；源码与构建脚本见 fork 仓库，用户可自行替换兼容版本。 |
+| [libmpv](https://github.com/DimensionalRadio/DimensionalRadio-Mpv) | 0.42.0（LGPL-only 自建构建） | **LGPL-2.1+** | 视频壁纸与预览的播放引擎。随安装包放在程序目录 `mpv/libmpv-2.dll`（附 `LICENSE.LGPL` 与构建信息），宿主经 C API 动态调用；源码与构建脚本见 fork 仓库，用户可自行替换兼容版本。 |
 | [Microsoft.Web.WebView2](https://aka.ms/webview) | 1.0.4402.50 | BSD-3-Clause | 本地网页壁纸与 Wallpaper Engine 网页项目的渲染控件；运行时使用系统已安装的 Microsoft Edge WebView2 Runtime（Evergreen），未随安装包分发。 |
 | [Corsair iCUE SDK](https://github.com/CorsairOfficial/cue-sdk) | 4.0.84（官方 redist 客户端库） | Corsair 官方 redistributable（SDK 包内未附单独许可证文件） | 壁纸灯效与 Corsair iCUE 通信的客户端库，随程序放在 `lighting/iCUESDK.x64_2019.dll`；仍要求用户本机安装并运行 iCUE。 |
 

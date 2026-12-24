@@ -133,7 +133,7 @@ public sealed partial class WallpaperCard(WallpaperEntry entry) : ObservableObje
 /// <summary>壁纸中心：在线仓库挑壁纸，本地地址看下载目录里已经落盘的视频和场景。</summary>
 public sealed partial class WallpaperCenterViewModel : ObservableObject
 {
-    private const string FeedRepository = "Gorden-86/Dimensional-Radio-wallpaper";
+    private const string FeedRepository = "DimensionalRadio/Dimensional-Radio-wallpaper";
     private const string FeedBranch = "main";
     private const string FeedPath = "wallpapers.json";
 
@@ -279,7 +279,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         var choice = WallpaperMakeChoiceWindow.Show(Application.Current?.MainWindow);
         if (choice == WallpaperMakeChoice.Web)
         {
-            Shell.OpenUrl("https://github.com/Gorden-86/Dimensional-Radio-wallpaper/blob/main/web-sdk/README.md");
+            Shell.OpenUrl("https://github.com/DimensionalRadio/Dimensional-Radio-wallpaper/blob/main/web-sdk/README.md");
             return;
         }
 

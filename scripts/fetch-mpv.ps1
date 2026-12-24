@@ -1,10 +1,10 @@
-﻿#Requires -Version 7
+#Requires -Version 7
 <#
 .SYNOPSIS
     从 DimensionalRadio-Mpv 的发行包里取回内置 libmpv，解到 App 项目的 mpv 目录。
 #>
 param(
-    [string]$Repo = "Gorden-86/DimensionalRadio-Mpv",
+    [string]$Repo = "DimensionalRadio/DimensionalRadio-Mpv",
     [string]$Tag = "dradio-0.42.0-2",
     [string]$Asset = "dradio-libmpv-0.42.0-lgpl-win64.zip",
     [string]$Dest = (Join-Path $PSScriptRoot "..\src\DimensionalRadio.App\mpv")

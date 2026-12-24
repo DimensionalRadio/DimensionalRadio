@@ -23,7 +23,7 @@ public sealed record SponsorEntry(
 /// </summary>
 public static class SponsorsStore
 {
-    private const string Repo = "Gorden-86/DimensionalRadio";
+    private const string Repo = "DimensionalRadio/DimensionalRadio";
     private const string Branch = "main";
     private const string FileName = "sponsors.json";
 

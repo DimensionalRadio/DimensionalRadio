@@ -1334,7 +1334,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
     [RelayCommand]
     private void OpenThemeGuide() =>
-        Shell.OpenUrl("https://github.com/Gorden-86/DimensionalRadio-Themes/blob/main/README.md");
+        Shell.OpenUrl("https://github.com/DimensionalRadio/DimensionalRadio-Themes/blob/main/README.md");
 
     [RelayCommand]
     private void ImportLocalThemePackage()
@@ -3328,7 +3328,7 @@ private void OnToastMonitorToggled()
 
     /// <summary>打开主程序 GitHub 仓库主页。</summary>
     [RelayCommand]
-    private void OpenGitHub() => Shell.OpenUrl("https://github.com/Gorden-86/DimensionalRadio");
+    private void OpenGitHub() => Shell.OpenUrl("https://github.com/DimensionalRadio/DimensionalRadio");
 
     /// <summary>打开纯本地听歌足迹与分享卡片窗口。</summary>
     [RelayCommand]
@@ -3391,7 +3391,7 @@ private void OnToastMonitorToggled()
             $"已启用的 RGB 提供方：{enabled}\n接管总开关：{(LightingTakeoverEnabled ? "开" : "关")}，壁纸接管：{(WallpaperLightingEnabled ? "开" : "关")}，内置灯效：{SelectedBuiltinLightingMode?.Label ?? "关闭"}\n灯没亮的具体表现：\n{hidSection}");
         var version = Uri.EscapeDataString(AppVersion);
         var os = Uri.EscapeDataString(RuntimeInformation.OSDescription);
-        Shell.OpenUrl($"https://github.com/Gorden-86/DimensionalRadio/issues/new?template=bug_report.yml&title={title}&app-version={version}&os-version={os}&description={description}");
+        Shell.OpenUrl($"https://github.com/DimensionalRadio/DimensionalRadio/issues/new?template=bug_report.yml&title={title}&app-version={version}&os-version={os}&description={description}");
     }
 
     /// <summary>赞助我们弹窗。</summary>

@@ -46,12 +46,12 @@ public sealed record ThemeCatalogEntry(
 }
 
 /// <summary>
-/// 从独立样式包仓库拉取清单与签名（Gorden-86/DimensionalRadio-Themes）。
+/// 从独立样式包仓库拉取清单与签名（DimensionalRadio/DimensionalRadio-Themes）。
 /// 走与插件仓库相同的多镜像回退和维护者 ECDsa 验签规则。
 /// </summary>
 public sealed class ThemeCatalog
 {
-    public const string Repository = "Gorden-86/DimensionalRadio-Themes";
+    public const string Repository = "DimensionalRadio/DimensionalRadio-Themes";
     public const string IndexPath = "themes.json";
     public const string SignaturePath = "themes.json.sig";
     private const string Branch = "main";

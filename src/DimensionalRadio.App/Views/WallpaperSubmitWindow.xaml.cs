@@ -14,7 +14,7 @@ namespace DimensionalRadio.App.Views;
 /// <summary>壁纸中心在线壁纸投稿窗：支持本地校验链接、计算文件 MD5 并预填 GitHub Issue 或一键复制。</summary>
 public partial class WallpaperSubmitWindow : Window
 {
-    private const string IssueBaseUrl = "https://github.com/Gorden-86/Dimensional-Radio-wallpaper/issues/new";
+    private const string IssueBaseUrl = "https://github.com/DimensionalRadio/Dimensional-Radio-wallpaper/issues/new";
     private static readonly HttpClient VerifyHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     public WallpaperSubmitWindow()

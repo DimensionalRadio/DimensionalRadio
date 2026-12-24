@@ -1,4 +1,4 @@
-﻿; 次元电台（Dimensional Radio）Windows 安装程序脚本（Inno Setup 6）
+; 次元电台（Dimensional Radio）Windows 安装程序脚本（Inno Setup 6）
 ; 本地或 GitHub Actions 调用示例：
 ;   iscc /DMyAppVersion=1.3.2 /DSourceDir=..\dist\publish /DOutputDir=..\dist installer\DimensionalRadio.iss
 
@@ -15,7 +15,7 @@
 #define MyAppName "次元电台 Dimensional Radio"
 #define MyAppExeName "DimensionalRadio.exe"
 #define MyAppPublisher "Gorden-86"
-#define MyAppURL "https://github.com/Gorden-86/DimensionalRadio"
+#define MyAppURL "https://github.com/DimensionalRadio/DimensionalRadio"
 
 [Setup]
 AppId={{E8A91C3B-4D7E-4F2B-9A61-3C8F7D2E5104}

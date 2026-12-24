@@ -6,10 +6,10 @@
 
 ## 1. 参与方式
 
-- **报告 Bug / 提出建议**：前往 [Issues](https://github.com/Gorden-86/DimensionalRadio/issues) 选择对应模板提交。报告 Bug 时请尽量附上 `%LocalAppData%\DimensionalRadio\logs\` 下当天的脱敏日志。
+- **报告 Bug / 提出建议**：前往 [Issues](https://github.com/DimensionalRadio/DimensionalRadio/issues) 选择对应模板提交。报告 Bug 时请尽量附上 `%LocalAppData%\DimensionalRadio\logs\` 下当天的脱敏日志。
 - **提交主程序代码（PR）**：修复问题或新增功能前，建议先开 Issue 讨论方案，避免重复开发或方向偏差。
 - **开发第三方插件 / 制作样式包**：
-  - 请前往插件与主题仓库 [DimensionalRadio-Plugins](https://github.com/Gorden-86/DimensionalRadio-Plugins) 查看：
+  - 请前往插件与主题仓库 [DimensionalRadio-Plugins](https://github.com/DimensionalRadio/DimensionalRadio-Plugins) 查看：
     - 插件开发指南：`sdk/README.md` 与 `sdk/API.md`
     - 样式包制作指南：`themes/README.md`
 - **报告安全漏洞**：请勿公开提 Issue，参阅 [SECURITY.md](SECURITY.md) 通过私密通道提交。
@@ -32,7 +32,7 @@
 
 ### 获取与构建
 ```powershell
-git clone [https://github.com/Gorden-86/DimensionalRadio.git](https://github.com/Gorden-86/DimensionalRadio.git)
+git clone [https://github.com/DimensionalRadio/DimensionalRadio.git](https://github.com/DimensionalRadio/DimensionalRadio.git)
 cd DimensionalRadio
 
 # 编译主程序

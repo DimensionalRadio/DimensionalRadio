@@ -9,7 +9,7 @@
 - **项目**：次元电台（Dimensional Radio），Windows 桌面端随曲联动动态壁纸与插件生态宿主。
 - **技术栈**：C# / .NET 10（`net10.0-windows10.0.19041.0`）、WPF、`CommunityToolkit.Mvvm`、`SQLite`、`libmpv`、WinRT SMTC。
 - **协议**：Apache-2.0（详见 `LICENSE` 与 `THIRD-PARTY-NOTICES.md`）。
-- **配套插件仓**：`https://github.com/Gorden-86/DimensionalRadio-Plugins`（托管 `plugins.json`、官方插件 zip、SDK 文档与样式包指南）。
+- **配套插件仓**：`https://github.com/DimensionalRadio/DimensionalRadio-Plugins`（托管 `plugins.json`、官方插件 zip、SDK 文档与样式包指南）。
 
 ---
 

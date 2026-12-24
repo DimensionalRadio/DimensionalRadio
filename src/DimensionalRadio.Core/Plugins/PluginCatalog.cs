@@ -102,7 +102,7 @@ public sealed record SignedManifest(string Manifest, string Signature);
 /// </summary>
 public sealed class PluginCatalog
 {
-    public const string Repository = "Gorden-86/DimensionalRadio-Plugins";
+    public const string Repository = "DimensionalRadio/DimensionalRadio-Plugins";
     private const string IndexPath = "plugins.json";
     private const string Branch = "main";
     private const string UserAgent = "DimensionalRadio/0.2";

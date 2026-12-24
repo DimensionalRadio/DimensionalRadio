@@ -554,7 +554,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
                     $"### 作者署名\n{displayAuthor}\n\n" +
                     $"### 版本\n{displayVersion}\n\n" +
                     $"### 演出文件\n请把刚导出的 `{System.IO.Path.GetFileName(dialog.FileName)}` 拖入此 Issue 上传，并附一张预览截图。\n");
-                Shell.OpenUrl($"https://github.com/Gorden-86/DimensionalRadio/issues/new?title={title}&body={body}");
+                Shell.OpenUrl($"https://github.com/DimensionalRadio/DimensionalRadio/issues/new?title={title}&body={body}");
                 try
                 {
                     Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{dialog.FileName}\"") { UseShellExecute = true });

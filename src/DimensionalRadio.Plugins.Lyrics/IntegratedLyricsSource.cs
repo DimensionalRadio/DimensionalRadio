@@ -487,7 +487,7 @@ internal static class IntegratedLyricsSource
         };
 
         client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",
-            "DimensionalRadio/1.0 (https://github.com/Gorden-86/DimensionalRadio)");
+            "DimensionalRadio/1.0 (https://github.com/DimensionalRadio/DimensionalRadio)");
         return client;
     }
 

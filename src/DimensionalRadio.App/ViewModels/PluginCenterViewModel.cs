@@ -447,7 +447,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
 
     [RelayCommand]
     private void OpenPluginDevGuide() =>
-        Shell.OpenUrl("https://github.com/Gorden-86/DimensionalRadio-Plugins/blob/main/sdk/README.md");
+        Shell.OpenUrl("https://github.com/DimensionalRadio/DimensionalRadio-Plugins/blob/main/sdk/README.md");
 
     [RelayCommand]
     private void ViewLegalNotice(PluginItemVm? item)

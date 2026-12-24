@@ -2,11 +2,11 @@
 
 ## Supported Versions · 受支持的版本
 
-当前仅对最新正式版本提供安全更新与漏洞修复（当前最新：[![Latest Release](https://img.shields.io/github/v/release/Gorden-86/DimensionalRadio?style=flat-square&label=Latest)](https://github.com/Gorden-86/DimensionalRadio/releases/latest)）：
+当前仅对最新正式版本提供安全更新与漏洞修复（当前最新：[![Latest Release](https://img.shields.io/github/v/release/DimensionalRadio/DimensionalRadio?style=flat-square&label=Latest)](https://github.com/DimensionalRadio/DimensionalRadio/releases/latest)）：
 
 | Version / 版本 | Supported / 是否支持 |
 | :--- | :--- |
-| [最新正式版（Latest Release）](https://github.com/Gorden-86/DimensionalRadio/releases/latest) | :white_check_mark: Supported（提供安全更新） |
+| [最新正式版（Latest Release）](https://github.com/DimensionalRadio/DimensionalRadio/releases/latest) | :white_check_mark: Supported（提供安全更新） |
 | 历史旧版本 | :x: Unsupported（不再维护） |
 
 ---
@@ -18,7 +18,7 @@
 请通过以下方式私密报告：
 
 1. 前往本仓库的 **Security** 标签页 → **Advisories** → 点击 **Report a vulnerability**（GitHub Private Vulnerability Reporting）提交私密安全报告：
-   `https://github.com/Gorden-86/DimensionalRadio/security/advisories/new`
+   `https://github.com/DimensionalRadio/DimensionalRadio/security/advisories/new`
 
 提交时建议包含以下信息，便于快速复现与定位：
 - 受影响的软件版本与 Windows 系统版本

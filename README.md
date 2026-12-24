@@ -9,13 +9,13 @@
 一款面向 Windows 10 / 11 的桌面音乐联动工具——当你用喜爱的播放器听歌时，桌面壁纸自动切换至对应作品场景，桌面演出、桌面歌词、音频频谱、多款挂件与外设 RGB 灯光随之同步律动。
 （次元电台并不提供任何音频服务）
 
-[![Release](https://img.shields.io/github/v/release/Gorden-86/DimensionalRadio?style=flat-square&label=version&color=6E78FF)](https://github.com/Gorden-86/DimensionalRadio/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-5AB8FF?style=flat-square)](https://github.com/Gorden-86/DimensionalRadio)
+[![Release](https://img.shields.io/github/v/release/DimensionalRadio/DimensionalRadio?style=flat-square&label=version&color=6E78FF)](https://github.com/DimensionalRadio/DimensionalRadio/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-5AB8FF?style=flat-square)](https://github.com/DimensionalRadio/DimensionalRadio)
 [![.NET](https://img.shields.io/badge/.NET-10-8B5CF6?style=flat-square)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-34D399?style=flat-square)](LICENSE)
-[![CodeQL](https://img.shields.io/github/actions/workflow/status/Gorden-86/DimensionalRadio/codeql.yml?branch=main&style=flat-square&label=CodeQL)](https://github.com/Gorden-86/DimensionalRadio/actions/workflows/codeql.yml)
+[![CodeQL](https://img.shields.io/github/actions/workflow/status/DimensionalRadio/DimensionalRadio/codeql.yml?branch=main&style=flat-square&label=CodeQL)](https://github.com/DimensionalRadio/DimensionalRadio/actions/workflows/codeql.yml)
 
-[更新日志](CHANGELOG.md) · [插件仓库与制作指南](https://github.com/Gorden-86/DimensionalRadio-Plugins) · [壁纸仓库与投稿](https://github.com/Gorden-86/Dimensional-Radio-wallpaper) · [外观样式包](https://github.com/Gorden-86/DimensionalRadio-Themes) · [网页壁纸 SDK](https://github.com/Gorden-86/Dimensional-Radio-wallpaper/blob/main/web-sdk/README.md) · [隐私政策](PRIVACY.md) · [开源许可](THIRD-PARTY-NOTICES.md)
+[更新日志](CHANGELOG.md) · [插件仓库与制作指南](https://github.com/DimensionalRadio/DimensionalRadio-Plugins) · [壁纸仓库与投稿](https://github.com/DimensionalRadio/Dimensional-Radio-wallpaper) · [外观样式包](https://github.com/DimensionalRadio/DimensionalRadio-Themes) · [网页壁纸 SDK](https://github.com/DimensionalRadio/Dimensional-Radio-wallpaper/blob/main/web-sdk/README.md) · [隐私政策](PRIVACY.md) · [开源许可](THIRD-PARTY-NOTICES.md)
 
 <br />
 
@@ -110,7 +110,7 @@
 
 ## 🚀 快速上手
 
-1. 前往 [Releases](https://github.com/Gorden-86/DimensionalRadio/releases) 下载最新安装包并运行（需 Windows 10 2004 及以上）。
+1. 前往 [Releases](https://github.com/DimensionalRadio/DimensionalRadio/releases) 下载最新安装包并运行（需 Windows 10 2004 及以上）。
 2. 首次启动会经过 4 步欢迎引导，可即时预览深浅配色、选择扩展仓库镜像并了解各页面入口。
 3. **libmpv 与网页壁纸引擎已随安装包内置、开箱即用**；打开 **「扩展中心」** 即可按需安装歌词、音频频谱、桌面挂件或 B 站视频源等扩展。
 4. 打开你平时用的音乐播放器放一首歌——次元电台会自动识别曲目并切换桌面场景，也可以在「壁纸中心」挑选壁纸，或把任意本地视频/图片直接拖进主窗口，立即设为当前作品壁纸。
@@ -119,12 +119,12 @@
 
 ## 🎨 插件、壁纸与样式包生态
 
-次元电台的插件仓库独立维护在 **[DimensionalRadio-Plugins](https://github.com/Gorden-86/DimensionalRadio-Plugins)**：
+次元电台的插件仓库独立维护在 **[DimensionalRadio-Plugins](https://github.com/DimensionalRadio/DimensionalRadio-Plugins)**：
 
-- **开发自己的插件**：查看 [插件开发 SDK 指南](https://github.com/Gorden-86/DimensionalRadio-Plugins/blob/main/sdk/README.md) 与 [API 接口参考](https://github.com/Gorden-86/DimensionalRadio-Plugins/blob/main/sdk/API.md)
-- **制作自己的样式包**：独立维护在 **[DimensionalRadio-Themes](https://github.com/Gorden-86/DimensionalRadio-Themes)**，无需写代码，配好 `theme.json` 打成 `.zip` 即可在「设置 → 外观」浏览或导入
-- **网页壁纸开发**：查看 [网页壁纸 SDK 文档](https://github.com/Gorden-86/Dimensional-Radio-wallpaper/blob/main/web-sdk/README.md)，使用 `window.dradio` 1.4 接口接入封面取色、逐字歌词、频谱、播控与目录随机媒体
-- **在线壁纸仓库与投稿**：独立维护在 **[Dimensional-Radio-wallpaper](https://github.com/Gorden-86/Dimensional-Radio-wallpaper)**，可在客户端「壁纸中心 → 投稿壁纸」或仓库 [Issue 表单](https://github.com/Gorden-86/Dimensional-Radio-wallpaper/issues/new?template=submit-wallpaper.yml) 分享壁纸
+- **开发自己的插件**：查看 [插件开发 SDK 指南](https://github.com/DimensionalRadio/DimensionalRadio-Plugins/blob/main/sdk/README.md) 与 [API 接口参考](https://github.com/DimensionalRadio/DimensionalRadio-Plugins/blob/main/sdk/API.md)
+- **制作自己的样式包**：独立维护在 **[DimensionalRadio-Themes](https://github.com/DimensionalRadio/DimensionalRadio-Themes)**，无需写代码，配好 `theme.json` 打成 `.zip` 即可在「设置 → 外观」浏览或导入
+- **网页壁纸开发**：查看 [网页壁纸 SDK 文档](https://github.com/DimensionalRadio/Dimensional-Radio-wallpaper/blob/main/web-sdk/README.md)，使用 `window.dradio` 1.4 接口接入封面取色、逐字歌词、频谱、播控与目录随机媒体
+- **在线壁纸仓库与投稿**：独立维护在 **[Dimensional-Radio-wallpaper](https://github.com/DimensionalRadio/Dimensional-Radio-wallpaper)**，可在客户端「壁纸中心 → 投稿壁纸」或仓库 [Issue 表单](https://github.com/DimensionalRadio/Dimensional-Radio-wallpaper/issues/new?template=submit-wallpaper.yml) 分享壁纸
 
 ---
 
