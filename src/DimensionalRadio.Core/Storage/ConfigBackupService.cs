@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 
@@ -111,12 +112,18 @@ public static class ConfigBackupService
                         !AppPaths.IsInside(stageRoot, destination))
                         throw new InvalidDataException($"备份包包含越界路径：{entry.FullName}");
 
-                    totalExtracted += Math.Max(0, entry.Length);
-                    if (totalExtracted > MaxExtractBytes)
-                        throw new InvalidDataException("备份包解压体积超过 256 MB 上限");
-
                     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                    entry.ExtractToFile(destination, overwrite: true);
+                    using var sourceStream = entry.Open();
+                    using var targetStream = File.Create(destination);
+                    var buffer = new byte[81920];
+                    int read;
+                    while ((read = sourceStream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        totalExtracted += read;
+                        if (totalExtracted > MaxExtractBytes)
+                            throw new InvalidDataException("备份包解压体积超过 256 MB 上限");
+                        targetStream.Write(buffer, 0, read);
+                    }
                 }
             }
 
@@ -135,7 +142,18 @@ public static class ConfigBackupService
             if (File.Exists(settingsSource))
             {
                 var tempSettings = AppPaths.SettingsPath + ".restore.tmp";
-                File.Copy(settingsSource, tempSettings, overwrite: true);
+                var settingsJson = File.ReadAllText(settingsSource);
+                // 安全清洗：禁止通过恢复备份静默关闭插件来源校验。
+                if (JsonNode.Parse(settingsJson) is JsonObject root)
+                {
+                    root["AllowUnverifiedPlugins"] = false;
+                    root["allowUnverifiedPlugins"] = false;
+                    File.WriteAllText(tempSettings, root.ToJsonString(JsonOptions));
+                }
+                else
+                {
+                    File.Copy(settingsSource, tempSettings, overwrite: true);
+                }
                 File.Move(tempSettings, AppPaths.SettingsPath, overwrite: true);
             }
 

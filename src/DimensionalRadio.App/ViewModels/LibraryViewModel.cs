@@ -55,6 +55,38 @@ public partial class TrackChoice(LibraryTrack track, bool isSelected, Action? on
     partial void OnIsSelectedChanged(bool value) => onChanged?.Invoke();
 }
 
+/// <summary>默认场景列表的单行显示项。</summary>
+public sealed record DefaultSceneListItem(
+    int Index,
+    string Title,
+    string Path,
+    string TypeText,
+    bool IsActive,
+    bool FileExists)
+{
+    public bool FileMissing => !FileExists;
+}
+
+/// <summary>默认场景工作台顶部的目标屏幕切换项（MonitorIndex 为 null 表示全部共用）。</summary>
+public sealed record DefaultSceneMonitorTab(
+    int? MonitorIndex,
+    string Label,
+    string BadgeNumber,
+    string ResolutionText,
+    bool HasOverride,
+    bool IsDisabled,
+    bool IsSelected)
+{
+    public bool IsShared => MonitorIndex is null;
+    public bool IsMonitor => MonitorIndex is not null;
+}
+
+/// <summary>作品场景工具栏的投屏目标芯片（MonitorIndex 为 null 表示全部屏幕）。</summary>
+public sealed record SceneMonitorChip(
+    int? MonitorIndex,
+    string Label,
+    bool IsSelected);
+
 /// <summary>
 /// 场景库：把原「作品库」和「场景管理」合一。
 /// 左栏选作品（或合集），右栏直接切换管理该作品下的「场景」和「歌曲与作品信息」，不再两页来回跳。
@@ -118,6 +150,120 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     // 右栏两个标签：场景（默认） / 歌曲与作品信息
     [ObservableProperty] private bool _showScenesTab = true;
     [ObservableProperty] private bool _showWorkTab;
+
+    // 桌面默认场景独立工作台（从设置页迁入场景库，置顶于左栏作品列表上方）
+    private CancellationTokenSource? _defaultPreviewCts;
+    private string? _defaultPreviewCacheKey;
+    [ObservableProperty] private bool _showDefaultScenePanel;
+    [ObservableProperty] private string _defaultScenePath = string.Empty;
+    [ObservableProperty] private string _defaultSceneTitle = string.Empty;
+    [ObservableProperty] private string _defaultSceneTypeText = string.Empty;
+    [ObservableProperty] private string _defaultSceneNotice = string.Empty;
+    [ObservableProperty] private ImageSource? _defaultScenePreview;
+
+    // 多屏目标标签 & 共用轮播列表
+    [ObservableProperty] private ObservableCollection<DefaultSceneMonitorTab> _defaultSceneMonitorTabs = [];
+    [ObservableProperty] private int? _selectedDefaultMonitorIndex;
+    [ObservableProperty] private ObservableCollection<DefaultSceneListItem> _defaultSceneItems = [];
+    [ObservableProperty] private int _defaultSceneIntervalMinutes;
+    [ObservableProperty] private DefaultScenePlaylistOrder _defaultSceneOrder = DefaultScenePlaylistOrder.Sequential;
+    [ObservableProperty] private bool _hasSelectedMonitorOverride;
+    [ObservableProperty] private bool _isSelectedMonitorDisabled;
+    [ObservableProperty] private bool _hasMultipleMonitors;
+    [ObservableProperty] private string _selectedMonitorTitle = string.Empty;
+    [ObservableProperty] private string _selectedMonitorPath = string.Empty;
+    [ObservableProperty] private string _selectedMonitorTypeText = string.Empty;
+    [ObservableProperty] private ObservableCollection<SceneMonitorChip> _sceneMonitorOptions = [];
+    [ObservableProperty] private string _editSceneTargetMonitors = string.Empty;
+
+    public bool ShowWorkDetailPanel => !ShowDefaultScenePanel;
+    public bool IsSharedDefaultMode => SelectedDefaultMonitorIndex is null;
+    public bool IsMonitorOverrideMode => SelectedDefaultMonitorIndex is not null;
+    public bool IsMonitorModeFollow => !IsSelectedMonitorDisabled && !HasSelectedMonitorOverride;
+    public bool IsMonitorModeOverride => !IsSelectedMonitorDisabled && HasSelectedMonitorOverride;
+    public bool IsMonitorModeDisabled => IsSelectedMonitorDisabled;
+    public bool HasDefaultScene => !string.IsNullOrWhiteSpace(DefaultScenePath) || DefaultSceneItems.Count > 0;
+    public bool HasDefaultSceneItems => DefaultSceneItems.Count > 0;
+    public bool HasMultipleDefaultScenes => DefaultSceneItems.Count > 1;
+    public bool HasDefaultSceneNotice => !string.IsNullOrWhiteSpace(DefaultSceneNotice);
+    public bool HasDefaultScenePreview => DefaultScenePreview is not null;
+    public string DefaultSceneActionText => HasDefaultScene ? "添加场景" : "选择场景";
+    public string SelectedMonitorActionText => HasSelectedMonitorOverride ? "更换" : "选择独立壁纸";
+
+    // 轮播直铺单选高亮状态
+    public bool IsIntervalOff => DefaultSceneIntervalMinutes == 0;
+    public bool IsInterval5 => DefaultSceneIntervalMinutes == 5;
+    public bool IsInterval15 => DefaultSceneIntervalMinutes == 15;
+    public bool IsInterval30 => DefaultSceneIntervalMinutes == 30;
+    public bool IsInterval60 => DefaultSceneIntervalMinutes == 60;
+    public bool IsOrderSequential => DefaultSceneOrder == DefaultScenePlaylistOrder.Sequential;
+    public bool IsOrderShuffle => DefaultSceneOrder == DefaultScenePlaylistOrder.Shuffle;
+
+    public string DefaultSceneText
+    {
+        get
+        {
+            if (DefaultSceneItems.Count == 0 && string.IsNullOrWhiteSpace(DefaultScenePath)) return "未设置";
+            var title = string.IsNullOrWhiteSpace(DefaultSceneTitle)
+                ? Path.GetFileNameWithoutExtension(DefaultScenePath)
+                : DefaultSceneTitle;
+            return File.Exists(DefaultScenePath) ? title : $"{title}（文件不存在）";
+        }
+    }
+
+    public string DefaultSceneSummaryText => DefaultSceneItems.Count > 1
+        ? $"{DefaultSceneText}（共 {DefaultSceneItems.Count} 项）"
+        : DefaultSceneText;
+
+    partial void OnShowDefaultScenePanelChanged(bool value) => OnPropertyChanged(nameof(ShowWorkDetailPanel));
+    partial void OnDefaultScenePathChanged(string value) => NotifyDefaultScene();
+    partial void OnDefaultSceneTitleChanged(string value) => NotifyDefaultScene();
+    partial void OnDefaultSceneNoticeChanged(string value) => OnPropertyChanged(nameof(HasDefaultSceneNotice));
+    partial void OnDefaultScenePreviewChanged(ImageSource? value) => OnPropertyChanged(nameof(HasDefaultScenePreview));
+    partial void OnHasSelectedMonitorOverrideChanged(bool value)
+    {
+        OnPropertyChanged(nameof(SelectedMonitorActionText));
+        OnPropertyChanged(nameof(IsMonitorModeFollow));
+        OnPropertyChanged(nameof(IsMonitorModeOverride));
+    }
+
+    partial void OnIsSelectedMonitorDisabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsMonitorModeFollow));
+        OnPropertyChanged(nameof(IsMonitorModeOverride));
+        OnPropertyChanged(nameof(IsMonitorModeDisabled));
+    }
+
+    partial void OnSelectedDefaultMonitorIndexChanged(int? value)
+    {
+        OnPropertyChanged(nameof(IsSharedDefaultMode));
+        OnPropertyChanged(nameof(IsMonitorOverrideMode));
+    }
+
+    partial void OnDefaultSceneIntervalMinutesChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsIntervalOff));
+        OnPropertyChanged(nameof(IsInterval5));
+        OnPropertyChanged(nameof(IsInterval15));
+        OnPropertyChanged(nameof(IsInterval30));
+        OnPropertyChanged(nameof(IsInterval60));
+    }
+
+    partial void OnDefaultSceneOrderChanged(DefaultScenePlaylistOrder value)
+    {
+        OnPropertyChanged(nameof(IsOrderSequential));
+        OnPropertyChanged(nameof(IsOrderShuffle));
+    }
+
+    private void NotifyDefaultScene()
+    {
+        OnPropertyChanged(nameof(HasDefaultScene));
+        OnPropertyChanged(nameof(HasDefaultSceneItems));
+        OnPropertyChanged(nameof(HasMultipleDefaultScenes));
+        OnPropertyChanged(nameof(DefaultSceneText));
+        OnPropertyChanged(nameof(DefaultSceneSummaryText));
+        OnPropertyChanged(nameof(DefaultSceneActionText));
+    }
 
     // 左栏：作品列表（已配壁纸置顶，支持「全部 / 有壁纸」筛选）
     [ObservableProperty] private ObservableCollection<WorkListItem> _works = [];
@@ -362,7 +508,8 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
             ResourcePath = EditScenePath.Trim(),
             ResourceType = EditSceneType,
             IsEnabled = EditSceneEnabled,
-            IsDefault = EditSceneDefault
+            IsDefault = EditSceneDefault,
+            TargetMonitors = string.IsNullOrWhiteSpace(EditSceneTargetMonitors) ? null : EditSceneTargetMonitors
         };
 
         _runtime.Library.UpdateScene(updated);
@@ -470,7 +617,21 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
                 }
                 catch (Exception exception)
                 {
-                    ShowFeedback($"导入 .drweb 失败：{exception.Message}");
+                    ShowFeedback($"导入 .drweb 失败：{FriendlyError.Format(exception)}");
+                    return;
+                }
+            }
+            else if (DrVidPackager.IsDrVidFile(selectedPath))
+            {
+                try
+                {
+                    var imported = PackageImportConfirm.PrepareUserDrVid(Application.Current.MainWindow, selectedPath);
+                    if (imported is null) return;
+                    selectedPath = imported;
+                }
+                catch (Exception exception)
+                {
+                    ShowFeedback($"导入 .drvid 失败：{FriendlyError.Format(exception)}");
                     return;
                 }
             }
@@ -607,6 +768,9 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 
     public void Refresh()
     {
+        SyncDefaultScene();
+
+        var stayOnDefault = ShowDefaultScenePanel;
         var selectedWorkId = SelectedWork?.Work.Id;
         var selectedTrackId = SelectedTrack?.Id;
         var selectedSceneId = SelectedScene?.Id;
@@ -614,13 +778,446 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         _allWorks = BuildWorkListItems();
         ApplyFilter();
 
-        if (selectedWorkId is not null) FocusWork(selectedWorkId.Value);
-        else if (Works.Count > 0) SelectedWork = Works[0];
+        if (!stayOnDefault)
+        {
+            if (selectedWorkId is not null) FocusWork(selectedWorkId.Value);
+            else if (Works.Count > 0) SelectedWork = Works[0];
+        }
 
         if (selectedTrackId is not null)
             SelectedTrack = Tracks.FirstOrDefault(track => track.Id == selectedTrackId);
 
         ReloadScenes(selectedSceneId);
+    }
+
+    /// <summary>同步桌面默认场景配置、轮播列表、多屏标签并按需刷新 16:9 预览图。</summary>
+    public void SyncDefaultScene(string? notice = null)
+    {
+        var settings = _runtime.Settings;
+        var list = settings.EffectiveDefaultSceneList();
+        var activeIdx = list.Count > 0 ? Math.Clamp(_runtime.CurrentDefaultSceneIndex, 0, list.Count - 1) : 0;
+
+        var items = new ObservableCollection<DefaultSceneListItem>();
+        for (var i = 0; i < list.Count; i++)
+        {
+            var entry = list[i];
+            var entryType = Enum.TryParse<SceneResourceType>(entry.Type, true, out var parsed) ? parsed : SceneResourceType.Video;
+            var displayTitle = WallpaperSource.ResolveDisplayTitle(entry.Path, entry.Title);
+            if (string.IsNullOrWhiteSpace(displayTitle)) displayTitle = Path.GetFileNameWithoutExtension(entry.Path);
+            items.Add(new DefaultSceneListItem(
+                i,
+                displayTitle,
+                entry.Path,
+                FormatSceneType(entryType),
+                i == activeIdx,
+                !string.IsNullOrWhiteSpace(entry.Path) && File.Exists(entry.Path)));
+        }
+
+        DefaultSceneItems = items;
+        DefaultSceneIntervalMinutes = settings.DefaultScenePlaylistIntervalMinutes;
+        DefaultSceneOrder = settings.DefaultScenePlaylistOrder;
+
+        var path = settings.DefaultScenePath ?? string.Empty;
+        var title = settings.DefaultSceneTitle ?? string.Empty;
+        var parsedMainType = Enum.TryParse<SceneResourceType>(settings.DefaultSceneType, true, out var mt) ? mt : SceneResourceType.Video;
+
+        DefaultScenePath = path;
+        DefaultSceneTitle = title;
+        DefaultSceneTypeText = string.IsNullOrWhiteSpace(path) ? string.Empty : FormatSceneType(parsedMainType);
+
+        // 刷新目标屏幕切换胶囊（首位固定「全部共用」，其后按当前系统显示器顺序排列）
+        var monitors = Monitors.All();
+        HasMultipleMonitors = monitors.Count > 1;
+        var disabledSet = settings.DisabledWallpaperMonitors?.ToHashSet() ?? [];
+        var tabs = new ObservableCollection<DefaultSceneMonitorTab>
+        {
+            new(null, "全部共用", "全", string.Empty, list.Count > 0, false, SelectedDefaultMonitorIndex is null)
+        };
+        for (var i = 0; i < monitors.Count; i++)
+        {
+            var m = monitors[i];
+            var isDisabled = disabledSet.Contains(i);
+            var hasOv = !isDisabled && settings.DefaultSceneMonitorOverrides.TryGetValue(i, out var ov)
+                && !string.IsNullOrWhiteSpace(ov.Path);
+            var label = m.Index == 0 ? $"显示器 {i + 1}（主屏）" : $"显示器 {i + 1}";
+            tabs.Add(new DefaultSceneMonitorTab(i, label, (i + 1).ToString(), $"{m.Width}×{m.Height}", hasOv, isDisabled, SelectedDefaultMonitorIndex == i));
+        }
+        DefaultSceneMonitorTabs = tabs;
+
+        if (!HasMultipleMonitors || (SelectedDefaultMonitorIndex is { } monIdx && monIdx >= monitors.Count))
+            SelectedDefaultMonitorIndex = null;
+
+        if (SelectedDefaultMonitorIndex is { } activeMon)
+        {
+            if (disabledSet.Contains(activeMon))
+            {
+                IsSelectedMonitorDisabled = true;
+                HasSelectedMonitorOverride = false;
+                SelectedMonitorTitle = "不显示壁纸（保留系统桌面）";
+                SelectedMonitorPath = string.Empty;
+                SelectedMonitorTypeText = string.Empty;
+                LoadDefaultScenePreview(string.Empty, SceneResourceType.Video);
+            }
+            else if (settings.DefaultSceneMonitorOverrides.TryGetValue(activeMon, out var ov) && !string.IsNullOrWhiteSpace(ov.Path))
+            {
+                var ovType = Enum.TryParse<SceneResourceType>(ov.Type, true, out var ot) ? ot : SceneResourceType.Video;
+                IsSelectedMonitorDisabled = false;
+                HasSelectedMonitorOverride = true;
+                SelectedMonitorTitle = WallpaperSource.ResolveDisplayTitle(ov.Path, ov.Title);
+                SelectedMonitorPath = ov.Path;
+                SelectedMonitorTypeText = FormatSceneType(ovType);
+                LoadDefaultScenePreview(ov.Path, ovType);
+            }
+            else
+            {
+                IsSelectedMonitorDisabled = false;
+                HasSelectedMonitorOverride = false;
+                SelectedMonitorTitle = HasDefaultScene ? $"跟随共用 · {DefaultSceneText}" : "跟随共用（未设置）";
+                SelectedMonitorPath = string.Empty;
+                SelectedMonitorTypeText = string.Empty;
+                LoadDefaultScenePreview(path, parsedMainType);
+            }
+        }
+        else
+        {
+            IsSelectedMonitorDisabled = false;
+            HasSelectedMonitorOverride = false;
+            LoadDefaultScenePreview(path, parsedMainType);
+        }
+
+        if (notice is not null) DefaultSceneNotice = notice;
+        NotifyDefaultScene();
+    }
+
+    private static string FormatSceneType(SceneResourceType type) => type switch
+    {
+        SceneResourceType.Image => "图片",
+        SceneResourceType.Web => "网页",
+        _ => "视频"
+    };
+
+    private string? PickDefaultMediaFile(string dialogTitle)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = dialogTitle,
+            Filter = WallpaperSource.BuildDialogFilter()
+        };
+        if (dialog.ShowDialog() != true) return null;
+
+        var selectedPath = dialog.FileName;
+        if (selectedPath.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                return PackageImportConfirm.PrepareUserWebPack(Application.Current.MainWindow, selectedPath);
+            }
+            catch (Exception exception)
+            {
+                DefaultSceneNotice = $"导入 .drweb 失败：{FriendlyError.Format(exception)}";
+                return null;
+            }
+        }
+        if (DrVidPackager.IsDrVidFile(selectedPath))
+        {
+            try
+            {
+                return PackageImportConfirm.PrepareUserDrVid(Application.Current.MainWindow, selectedPath);
+            }
+            catch (Exception exception)
+            {
+                DefaultSceneNotice = $"导入 .drvid 失败：{FriendlyError.Format(exception)}";
+                return null;
+            }
+        }
+        return selectedPath;
+    }
+
+    [RelayCommand]
+    private void SelectDefaultScene()
+    {
+        ShowDefaultScenePanel = true;
+        SelectedWork = null;
+        SyncDefaultScene();
+    }
+
+    [RelayCommand]
+    private void SelectDefaultMonitorTab(DefaultSceneMonitorTab tab)
+    {
+        SelectedDefaultMonitorIndex = tab.MonitorIndex;
+        SyncDefaultScene();
+    }
+
+    [RelayCommand]
+    private async Task BrowseDefaultSceneAsync()
+    {
+        var selectedPath = PickDefaultMediaFile("添加桌面默认场景");
+        if (selectedPath is null) return;
+
+        var (type, resolvedPath, projectTitle) = WallpaperSource.ResolveSelection(selectedPath);
+        var title = string.IsNullOrWhiteSpace(projectTitle) ? Path.GetFileNameWithoutExtension(resolvedPath) : projectTitle;
+        var error = await _runtime.AddDefaultSceneAsync(resolvedPath, type, title, applyNow: true);
+        if (error is not null)
+        {
+            DefaultSceneNotice = error;
+            return;
+        }
+
+        SyncDefaultScene($"已添加并设为「{title}」");
+    }
+
+    [RelayCommand]
+    private async Task ActivateDefaultSceneItemAsync(DefaultSceneListItem item)
+    {
+        var error = await _runtime.ActivateDefaultSceneAtAsync(item.Index);
+        if (error is not null)
+        {
+            DefaultSceneNotice = error;
+            return;
+        }
+        SyncDefaultScene($"已切换到「{item.Title}」");
+    }
+
+    [RelayCommand]
+    private async Task NextDefaultSceneAsync()
+    {
+        var error = await _runtime.NextDefaultSceneAsync();
+        if (error is not null)
+        {
+            DefaultSceneNotice = error;
+            return;
+        }
+        SyncDefaultScene($"已切换到「{DefaultSceneText}」");
+    }
+
+    [RelayCommand]
+    private void MoveDefaultSceneUp(DefaultSceneListItem item)
+    {
+        if (item.Index <= 0) return;
+        _runtime.MoveDefaultScene(item.Index, item.Index - 1);
+        SyncDefaultScene();
+    }
+
+    [RelayCommand]
+    private void MoveDefaultSceneDown(DefaultSceneListItem item)
+    {
+        if (item.Index >= DefaultSceneItems.Count - 1) return;
+        _runtime.MoveDefaultScene(item.Index, item.Index + 1);
+        SyncDefaultScene();
+    }
+
+    [RelayCommand]
+    private async Task RemoveDefaultSceneItemAsync(DefaultSceneListItem item)
+    {
+        await _runtime.RemoveDefaultSceneAtAsync(item.Index);
+        SyncDefaultScene($"已移除「{item.Title}」");
+    }
+
+    [RelayCommand]
+    private void SelectDefaultInterval(object? parameter)
+    {
+        var minutes = parameter switch
+        {
+            int v => v,
+            string s when int.TryParse(s, out var parsed) => parsed,
+            _ => 0
+        };
+        _runtime.UpdateDefaultScenePlaylistOptions(minutes, DefaultSceneOrder);
+        SyncDefaultScene(minutes > 0 ? $"已开启每 {minutes} 分钟自动轮播" : "已关闭自动轮播");
+    }
+
+    [RelayCommand]
+    private void SelectDefaultOrder(object? parameter)
+    {
+        var order = parameter switch
+        {
+            DefaultScenePlaylistOrder o => o,
+            string s when Enum.TryParse<DefaultScenePlaylistOrder>(s, true, out var parsed) => parsed,
+            _ => DefaultScenePlaylistOrder.Sequential
+        };
+        _runtime.UpdateDefaultScenePlaylistOptions(DefaultSceneIntervalMinutes, order);
+        SyncDefaultScene(order == DefaultScenePlaylistOrder.Shuffle ? "已切换为随机轮播" : "已切换为顺序轮播");
+    }
+
+    [RelayCommand]
+    private void IdentifyMonitors() => MonitorIdentifyOverlay.ShowAll();
+
+    [RelayCommand]
+    private async Task SetMonitorFollowAsync()
+    {
+        if (SelectedDefaultMonitorIndex is not { } monitorIndex) return;
+        await _runtime.SetMonitorDisabledAsync(monitorIndex, false);
+        await _runtime.ClearMonitorDefaultSceneAsync(monitorIndex);
+        SyncDefaultScene($"显示器 {monitorIndex + 1} 已恢复跟随共用");
+    }
+
+    [RelayCommand]
+    private async Task SetMonitorDisabledAsync()
+    {
+        if (SelectedDefaultMonitorIndex is not { } monitorIndex) return;
+        await _runtime.SetMonitorDisabledAsync(monitorIndex, true);
+        SyncDefaultScene($"显示器 {monitorIndex + 1} 已设为不显示壁纸");
+    }
+
+    [RelayCommand]
+    private async Task BrowseMonitorDefaultSceneAsync()
+    {
+        if (SelectedDefaultMonitorIndex is not { } monitorIndex) return;
+        var selectedPath = PickDefaultMediaFile($"选择显示器 {monitorIndex + 1} 独立壁纸");
+        if (selectedPath is null) return;
+
+        var (type, resolvedPath, projectTitle) = WallpaperSource.ResolveSelection(selectedPath);
+        var title = string.IsNullOrWhiteSpace(projectTitle) ? Path.GetFileNameWithoutExtension(resolvedPath) : projectTitle;
+        await _runtime.SetMonitorDisabledAsync(monitorIndex, false);
+        var error = await _runtime.SetMonitorDefaultSceneAsync(monitorIndex, resolvedPath, type, title);
+        if (error is not null)
+        {
+            DefaultSceneNotice = error;
+            return;
+        }
+        SyncDefaultScene($"已为显示器 {monitorIndex + 1} 设置「{title}」");
+    }
+
+    [RelayCommand]
+    private void ToggleSceneMonitor(SceneMonitorChip chip)
+    {
+        if (SelectedScene is null) return;
+        if (chip.MonitorIndex is null)
+        {
+            EditSceneTargetMonitors = string.Empty;
+        }
+        else
+        {
+            var current = Scene.ParseTargetMonitors(EditSceneTargetMonitors)?.ToHashSet() ?? [];
+            if (!current.Add(chip.MonitorIndex.Value))
+                current.Remove(chip.MonitorIndex.Value);
+
+            var allCount = Monitors.All().Count;
+            EditSceneTargetMonitors = (current.Count == 0 || current.Count >= allCount)
+                ? string.Empty
+                : string.Join(',', current.Order());
+        }
+
+        RebuildSceneMonitorOptions();
+        if (!_isLoadingScene) TrySaveCurrentScene(showSavedToast: false);
+    }
+
+    private void RebuildSceneMonitorOptions()
+    {
+        var monitors = Monitors.All();
+        HasMultipleMonitors = monitors.Count > 1;
+        if (!HasMultipleMonitors)
+        {
+            SceneMonitorOptions = [];
+            return;
+        }
+
+        var selected = Scene.ParseTargetMonitors(EditSceneTargetMonitors)?.ToHashSet();
+        var options = new ObservableCollection<SceneMonitorChip>
+        {
+            new(null, "全部", selected is null || selected.Count == 0)
+        };
+        for (var i = 0; i < monitors.Count; i++)
+        {
+            options.Add(new SceneMonitorChip(i, $"屏 {i + 1}", selected?.Contains(i) == true));
+        }
+        SceneMonitorOptions = options;
+    }
+
+    [RelayCommand]
+    private async Task ClearMonitorDefaultSceneAsync()
+    {
+        if (SelectedDefaultMonitorIndex is not { } monitorIndex) return;
+        var error = await _runtime.ClearMonitorDefaultSceneAsync(monitorIndex);
+        if (error is not null)
+        {
+            DefaultSceneNotice = error;
+            return;
+        }
+        SyncDefaultScene($"显示器 {monitorIndex + 1} 已恢复跟随共用默认场景");
+    }
+
+    [RelayCommand]
+    private async Task ApplyDefaultSceneAsync()
+    {
+        if (!HasDefaultScene && !HasSelectedMonitorOverride) return;
+        await _runtime.RestoreDefaultSceneAsync(force: true);
+        DefaultSceneNotice = "已将默认场景应用到桌面";
+    }
+
+    [RelayCommand]
+    private async Task ClearDefaultSceneAsync()
+    {
+        var error = await _runtime.ClearDefaultSceneAsync();
+        if (error is not null)
+        {
+            DefaultSceneNotice = error;
+            return;
+        }
+
+        SyncDefaultScene("已清空共用默认场景列表");
+    }
+
+    private void LoadDefaultScenePreview(string path, SceneResourceType type)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            _defaultPreviewCts?.Cancel();
+            _defaultPreviewCts = null;
+            _defaultPreviewCacheKey = null;
+            DefaultScenePreview = null;
+            return;
+        }
+
+        var cacheKey = $"{type}|{path}";
+        if (HasDefaultScenePreview && string.Equals(_defaultPreviewCacheKey, cacheKey, StringComparison.Ordinal))
+            return;
+
+        _defaultPreviewCts?.Cancel();
+        _defaultPreviewCacheKey = cacheKey;
+        DefaultScenePreview = null;
+
+        var cts = new CancellationTokenSource();
+        _defaultPreviewCts = cts;
+        var token = cts.Token;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                ImageSource? image = null;
+                if (type == SceneResourceType.Image)
+                {
+                    image = LoadBitmapImage(path, 480);
+                }
+                else if (type == SceneResourceType.Web)
+                {
+                    var hash = SHA256.HashData(Encoding.UTF8.GetBytes(path.ToLowerInvariant()));
+                    var shotPath = Path.Combine(AppPaths.ThumbnailDirectory, $"video-{Convert.ToHexString(hash, 0, 8).ToLowerInvariant()}.jpg");
+                    if (File.Exists(shotPath)) image = LoadBitmapImage(shotPath, 480);
+                    if (image is null)
+                    {
+                        var previewPath = WeWebProject.TryLoad(path)?.PreviewFullPath;
+                        if (previewPath is not null) image = LoadBitmapImage(previewPath, 480);
+                    }
+                }
+                else
+                {
+                    image = ShellVideoInfo.TryGetThumbnail(path, 480, 270);
+                }
+
+                if (token.IsCancellationRequested || image is null) return;
+                Application.Current?.Dispatcher.InvokeAsync(() =>
+                {
+                    if (token.IsCancellationRequested) return;
+                    DefaultScenePreview = image;
+                });
+            }
+            catch
+            {
+                // 缩略图加载失败保持占位图标即可。
+            }
+        }, token);
     }
 
     public void FocusWork(int workId, bool openScenes = false)
@@ -724,6 +1321,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     partial void OnSelectedWorkChanged(WorkListItem? value)
     {
         if (_isLoadingWork) return;
+        if (value is not null) ShowDefaultScenePanel = false;
         _workSaveTimer.Stop();
         _isLoadingWork = true;
         try
@@ -817,6 +1415,8 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
             EditSceneType = value.ResourceType;
             EditSceneEnabled = value.IsEnabled;
             EditSceneDefault = value.IsDefault;
+            EditSceneTargetMonitors = value.TargetMonitors ?? string.Empty;
+            RebuildSceneMonitorOptions();
             HasResource = File.Exists(value.ResourcePath);
             ResourceDisplayName = ResolveResourceLabel(value.ResourcePath);
             UpdateWallpaperPropertiesAvailability();
@@ -1103,7 +1703,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
             catch (Exception ex)
             {
                 RadioLog.Warn("导入分享口令失败", ex);
-                ShowFeedback($"导入失败：{ex.Message}");
+                ShowFeedback($"导入失败：{FriendlyError.Format(ex)}");
             }
             return;
         }
@@ -1149,7 +1749,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         catch (Exception ex)
         {
             RadioLog.Warn($"导入作品包失败：{path}", ex);
-            ShowFeedback($"导入失败：{ex.Message}");
+            ShowFeedback($"导入失败：{FriendlyError.Format(ex)}");
         }
     }
 
@@ -1347,7 +1947,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         catch (Exception ex)
         {
             RadioLog.Warn("复制单场景口令失败", ex);
-            ShowFeedback($"生成口令失败：{ex.Message}");
+            ShowFeedback($"生成口令失败：{FriendlyError.Format(ex)}");
         }
     }
 
@@ -1379,7 +1979,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         catch (Exception ex)
         {
             RadioLog.Warn("导出单场景离线包失败", ex);
-            ShowFeedback($"打包失败：{ex.Message}");
+            ShowFeedback($"打包失败：{FriendlyError.Format(ex)}");
         }
     }
 
@@ -1446,7 +2046,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         catch (Exception ex)
         {
             RadioLog.Warn("复制作品口令失败", ex);
-            ShowFeedback($"生成口令失败：{ex.Message}");
+            ShowFeedback($"生成口令失败：{FriendlyError.Format(ex)}");
         }
     }
 
@@ -1477,7 +2077,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         catch (Exception ex)
         {
             RadioLog.Warn("导出离线完整包失败", ex);
-            ShowFeedback($"打包失败：{ex.Message}");
+            ShowFeedback($"打包失败：{FriendlyError.Format(ex)}");
         }
     }
 

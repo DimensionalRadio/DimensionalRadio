@@ -28,6 +28,15 @@ internal sealed class MpvInterop : IDisposable
     private readonly WaitEventDelegate _waitEvent;
     private readonly TerminateDelegate _terminate;
     private readonly FreeDelegate _free;
+    private readonly StreamCbAddRoDelegate? _streamCbAddRo;
+
+    // 保持自定义流协议委托引用，防止运行期被 GC 回收。
+    private StreamCbOpenDelegate? _drVidOpen;
+    private StreamCbReadDelegate? _drVidRead;
+    private StreamCbSeekDelegate? _drVidSeek;
+    private StreamCbSizeDelegate? _drVidSize;
+    private StreamCbCloseDelegate? _drVidClose;
+    private bool _drVidRegistered;
 
     private MpvInterop(IntPtr library)
     {
@@ -42,6 +51,8 @@ internal sealed class MpvInterop : IDisposable
         _waitEvent = Bind<WaitEventDelegate>("mpv_wait_event");
         _terminate = Bind<TerminateDelegate>("mpv_terminate_destroy");
         _free = Bind<FreeDelegate>("mpv_free");
+        if (NativeLibrary.TryGetExport(_library, "mpv_stream_cb_add_ro", out var streamCbPtr))
+            _streamCbAddRo = Marshal.GetDelegateForFunctionPointer<StreamCbAddRoDelegate>(streamCbPtr);
     }
 
     public static MpvInterop? TryLoad(string dllPath)
@@ -148,6 +159,111 @@ internal sealed class MpvInterop : IDisposable
         }
     }
 
+    /// <summary>向当前 libmpv 实例注册只读 drvid:// 流解密协议，视频壁纸全程不落盘。</summary>
+    public bool RegisterDrVidStream()
+    {
+        if (_handle == IntPtr.Zero || _streamCbAddRo is null) return false;
+        if (_drVidRegistered) return true;
+
+        _drVidRead ??= DrVidReadCallback;
+        _drVidSeek ??= DrVidSeekCallback;
+        _drVidSize ??= DrVidSizeCallback;
+        _drVidClose ??= DrVidCloseCallback;
+        _drVidOpen ??= (IntPtr _, string uri, ref MpvStreamCbInfo info) =>
+        {
+            const string prefix = "drvid://";
+            if (string.IsNullOrWhiteSpace(uri) || !uri.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return -1;
+
+            try
+            {
+                var path = Uri.UnescapeDataString(uri[prefix.Length..]);
+                if (!DrVidPackager.IsDrVidFile(path) || !File.Exists(path)) return -1;
+
+                var reader = new DrVidPackager.DrVidReader(path);
+                var handle = GCHandle.Alloc(reader);
+                info.Cookie = GCHandle.ToIntPtr(handle);
+                info.ReadFn = Marshal.GetFunctionPointerForDelegate(_drVidRead);
+                info.SeekFn = Marshal.GetFunctionPointerForDelegate(_drVidSeek);
+                info.SizeFn = Marshal.GetFunctionPointerForDelegate(_drVidSize);
+                info.CloseFn = Marshal.GetFunctionPointerForDelegate(_drVidClose);
+                return Success;
+            }
+            catch (Exception ex)
+            {
+                RadioLog.Warn($"打开加密视频壁纸失败：{uri}", ex);
+                return -1;
+            }
+        };
+
+        var result = _streamCbAddRo(_handle, "drvid", IntPtr.Zero, _drVidOpen);
+        _drVidRegistered = result == Success;
+        if (!_drVidRegistered)
+            RadioLog.Warn($"libmpv 注册 drvid:// 流协议失败，返回码：{result}");
+        return _drVidRegistered;
+    }
+
+    private static unsafe long DrVidReadCallback(IntPtr cookie, IntPtr buf, ulong nbytes)
+    {
+        if (cookie == IntPtr.Zero || buf == IntPtr.Zero) return -1;
+        try
+        {
+            var reader = (DrVidPackager.DrVidReader)GCHandle.FromIntPtr(cookie).Target!;
+            var len = (int)Math.Min(nbytes, int.MaxValue);
+            if (len <= 0) return 0;
+            return reader.Read(new Span<byte>(buf.ToPointer(), len));
+        }
+        catch (Exception ex)
+        {
+            RadioLog.Warn("读取加密视频壁纸流失败", ex);
+            return -1;
+        }
+    }
+
+    private static long DrVidSeekCallback(IntPtr cookie, long offset)
+    {
+        if (cookie == IntPtr.Zero) return -1;
+        try
+        {
+            var reader = (DrVidPackager.DrVidReader)GCHandle.FromIntPtr(cookie).Target!;
+            return reader.Seek(offset);
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
+    private static long DrVidSizeCallback(IntPtr cookie)
+    {
+        if (cookie == IntPtr.Zero) return -1;
+        try
+        {
+            var reader = (DrVidPackager.DrVidReader)GCHandle.FromIntPtr(cookie).Target!;
+            return reader.Length;
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
+    private static void DrVidCloseCallback(IntPtr cookie)
+    {
+        if (cookie == IntPtr.Zero) return;
+        try
+        {
+            var handle = GCHandle.FromIntPtr(cookie);
+            if (handle.Target is DrVidPackager.DrVidReader reader)
+                reader.Dispose();
+            if (handle.IsAllocated)
+                handle.Free();
+        }
+        catch
+        {
+        }
+    }
+
     public void Terminate()
     {
         if (_handle != IntPtr.Zero)
@@ -201,4 +317,35 @@ internal sealed class MpvInterop : IDisposable
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void FreeDelegate(IntPtr data);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MpvStreamCbInfo
+    {
+        public IntPtr Cookie;
+        public IntPtr ReadFn;
+        public IntPtr SeekFn;
+        public IntPtr SizeFn;
+        public IntPtr CloseFn;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int StreamCbOpenDelegate(IntPtr userData,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string uri, ref MpvStreamCbInfo info);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate long StreamCbReadDelegate(IntPtr cookie, IntPtr buf, ulong nbytes);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate long StreamCbSeekDelegate(IntPtr cookie, long offset);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate long StreamCbSizeDelegate(IntPtr cookie);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void StreamCbCloseDelegate(IntPtr cookie);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int StreamCbAddRoDelegate(IntPtr ctx,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string protocol,
+        IntPtr userData, StreamCbOpenDelegate openFn);
 }

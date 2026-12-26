@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using DimensionalRadio.Core;
 using DimensionalRadio.Core.Netdisk;
 using Microsoft.Win32;
 
@@ -88,8 +89,7 @@ public partial class WallpaperSubmitWindow : Window
             var (md5, size) = await Task.Run(() =>
             {
                 using var fs = File.OpenRead(path);
-                using var hasher = MD5.Create();
-                var hash = Convert.ToHexStringLower(hasher.ComputeHash(fs));
+                var hash = Convert.ToHexStringLower(MD5.HashData(fs));
                 return (hash, fs.Length);
             });
 
@@ -102,7 +102,7 @@ public partial class WallpaperSubmitWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus($"计算失败：{ex.Message}", isError: true);
+            SetStatus($"计算失败：{FriendlyError.Format(ex)}", isError: true);
         }
         finally
         {

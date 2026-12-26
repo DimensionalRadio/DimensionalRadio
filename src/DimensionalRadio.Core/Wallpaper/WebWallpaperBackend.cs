@@ -28,6 +28,8 @@ internal sealed class WebWallpaperBackend : IDisposable
     private WallpaperMediaState? _media;
     private WallpaperLyricsState? _lyrics;
     private IReadOnlyList<WallpaperLyricLine>? _lastLyricLines;
+    private IReadOnlyList<WallpaperLyricWord>? _lastLyricWordsRef;
+    private object[] _lastLyricWordsJson = Array.Empty<object>();
     private string? _lastLyricsLinesPayload;
     private string? _lastLyricsPayload;
     private byte[]? _lastArtwork;
@@ -208,6 +210,45 @@ internal sealed class WebWallpaperBackend : IDisposable
             throw;
         }
         _mouseForwarder.SetEnabled(true);
+    }
+
+    public async Task SetMonitorScenesAsync(
+        IReadOnlyDictionary<int, string> pathsByMonitor,
+        CancellationToken cancellationToken = default)
+    {
+        _mouseForwarder.SetEnabled(false);
+        _mouseTarget = null;
+        _dragTarget = null;
+        lock (_mediaGate)
+        {
+            _lastLyricLines = null;
+            _lastLyricsLinesPayload = null;
+            _lastLyricsPayload = null;
+            _pageWantsMedia = false;
+            _mediaTakeoverNotified = false;
+        }
+        LyricsSubscriptionChanged?.Invoke(false);
+
+        JsonObject? properties;
+        lock (_propertyGate) properties = _properties?.DeepClone() as JsonObject;
+        _currentPath = pathsByMonitor.Values.FirstOrDefault();
+        try
+        {
+            var tasks = new List<Task>(_screens.Count);
+            foreach (var screen in _screens)
+            {
+                tasks.Add(pathsByMonitor.TryGetValue(screen.MonitorIndex, out var path)
+                    ? screen.SetSceneAsync(path, properties, cancellationToken)
+                    : screen.CloseAsync(cancellationToken));
+            }
+            await Task.WhenAll(tasks);
+        }
+        catch
+        {
+            _currentPath = null;
+            throw;
+        }
+        _mouseForwarder.SetEnabled(pathsByMonitor.Count > 0);
     }
 
     private void OnScreenPropertyUpdate(JsonObject values)
@@ -421,6 +462,20 @@ internal sealed class WebWallpaperBackend : IDisposable
             foreach (var screen in _screens) screen.PushMessage(_lastLyricsLinesPayload, "lyrics");
         }
 
+        var words = lyrics?.Words;
+        if (!ReferenceEquals(_lastLyricWordsRef, words))
+        {
+            _lastLyricWordsRef = words;
+            _lastLyricWordsJson = words is { Count: > 0 }
+                ? words.Select(word => (object)new
+                {
+                    start = Math.Round(Math.Max(0, word.StartSeconds), 3),
+                    duration = Math.Round(Math.Max(0, word.DurationSeconds), 3),
+                    text = word.Text ?? string.Empty
+                }).ToArray()
+                : Array.Empty<object>();
+        }
+
         var payload = JsonSerializer.Serialize(new
         {
             kind = "lyrics",
@@ -435,14 +490,7 @@ internal sealed class WebWallpaperBackend : IDisposable
                 lineDuration = Math.Round(Math.Max(0, lyrics?.LineDuration ?? 0), 3),
                 position = Math.Round(Math.Max(0, lyrics?.PositionSeconds ?? 0), 3),
                 activeIndex = lyrics?.ActiveIndex ?? -1,
-                words = lyrics?.Words is { Count: > 0 }
-                    ? lyrics.Words.Select(word => (object)new
-                    {
-                        start = Math.Round(Math.Max(0, word.StartSeconds), 3),
-                        duration = Math.Round(Math.Max(0, word.DurationSeconds), 3),
-                        text = word.Text ?? string.Empty
-                    }).ToArray()
-                    : Array.Empty<object>()
+                words = _lastLyricWordsJson
             }
         });
 

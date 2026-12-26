@@ -18,7 +18,9 @@ public sealed partial class CoverEnhancer
     private const string KuGou = "kugou";
     private const string Soda = "soda";
     private const string Apple = "apple";
+    private const string Generic = "generic";
     private const int CacheLimit = 8;
+    private static readonly TimeSpan NoArtworkGrace = TimeSpan.FromMilliseconds(1500);
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(6) };
     private static readonly HttpClient SodaHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
@@ -44,6 +46,8 @@ public sealed partial class CoverEnhancer
     private readonly Dictionary<string, string> _albumIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _pending = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+    private string? _noArtworkKey;
+    private DateTimeOffset _noArtworkSinceUtc;
 
     private readonly ConcurrentDictionary<string, byte[]> _cache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Task<byte[]?>> _inflight = new(StringComparer.Ordinal);
@@ -60,20 +64,38 @@ public sealed partial class CoverEnhancer
     public string? ResolveUrl(PlaybackSnapshot playback)
     {
         if (!string.IsNullOrWhiteSpace(playback.CoverUrl)) return NormalizeUrl(playback.CoverUrl);
-        if (playback.CoverPending) return null;
+        if (playback.CoverPending || string.IsNullOrWhiteSpace(playback.Title)) return null;
 
-        var provider = ProviderOf(playback);
-        if (provider is null || string.IsNullOrWhiteSpace(playback.Title)) return null;
+        var hasReference = (playback.SourceArtwork ?? playback.Artwork) is { Length: >= 256 };
+        var detectedProvider = ProviderOf(playback);
+        if (hasReference && detectedProvider is null) return null;
 
-        // 搜索型平台必须等 SMTC 原缩略图到账再搜，确保每个候选都能过视觉指纹校验，不在无图首帧盲放并污染缓存。
-        if ((playback.SourceArtwork ?? playback.Artwork) is not { Length: >= 256 }) return null;
-
-        var key = $"{provider}\u0001{CacheKey(playback)}";
+        var provider = detectedProvider ?? Generic;
+        var baseKey = CacheKey(playback);
+        var key = $"{provider}\u0001{(hasReference ? "ref" : "noref")}\u0001{baseKey}";
         string? url;
         var search = false;
 
         lock (_gate)
         {
+            if (hasReference)
+            {
+                if (string.Equals(_noArtworkKey, baseKey, StringComparison.Ordinal))
+                    _noArtworkKey = null;
+            }
+            else
+            {
+                // 给播放器 1.5 秒宽限期下发 SMTC 缩略图；超时确认确实没图再走无校验自主补齐。
+                if (!string.Equals(_noArtworkKey, baseKey, StringComparison.Ordinal))
+                {
+                    _noArtworkKey = baseKey;
+                    _noArtworkSinceUtc = DateTimeOffset.UtcNow;
+                    return null;
+                }
+                if (DateTimeOffset.UtcNow - _noArtworkSinceUtc < NoArtworkGrace)
+                    return null;
+            }
+
             if (!_lookups.TryGetValue(key, out url))
             {
                 url = null;
@@ -81,7 +103,7 @@ public sealed partial class CoverEnhancer
             }
         }
 
-        if (search) _ = SearchAsync(key, provider, playback);
+        if (search) _ = SearchAsync(key, provider, playback, hasReference);
 
         return url;
     }
@@ -100,12 +122,15 @@ public sealed partial class CoverEnhancer
         if (QQMusicAlbumId().Match(url) is { Success: true } qq) return qq.Groups[1].Value;
         if (KuGouAlbumId().Match(url) is { Success: true } kugou) return kugou.Groups[1].Value;
 
-        var provider = ProviderOf(playback);
-        if (provider is null) return null;
+        var provider = ProviderOf(playback) ?? Generic;
+        var baseKey = CacheKey(playback);
 
         lock (_gate)
         {
-            return _albumIds.TryGetValue($"{provider}\u0001{CacheKey(playback)}", out var id) ? id : null;
+            if (_albumIds.TryGetValue($"{provider}\u0001ref\u0001{baseKey}", out var refId)) return refId;
+            if (_albumIds.TryGetValue($"{provider}\u0001noref\u0001{baseKey}", out var noRefId)) return noRefId;
+            if (provider != Generic && _albumIds.TryGetValue($"{Generic}\u0001noref\u0001{baseKey}", out var genericId)) return genericId;
+            return null;
         }
     }
 
@@ -183,7 +208,7 @@ public sealed partial class CoverEnhancer
 
     private sealed record CoverCandidate(string Url, string? AlbumId = null);
 
-    private async Task SearchAsync(string key, string provider, PlaybackSnapshot playback)
+    private async Task SearchAsync(string key, string provider, PlaybackSnapshot playback, bool requireVisualVerify)
     {
         string? url = null;
         string? albumId = null;
@@ -191,7 +216,7 @@ public sealed partial class CoverEnhancer
 
         try
         {
-            if ((playback.SourceArtwork ?? playback.Artwork) is { Length: >= 256 } reference)
+            if (requireVisualVerify && (playback.SourceArtwork ?? playback.Artwork) is { Length: >= 256 } reference)
             {
                 if (provider is QQMusic or Soda)
                 {
@@ -209,6 +234,10 @@ public sealed partial class CoverEnhancer
                         (url, albumId) = await VerifyCandidatesAsync(candidates, reference, playback.Title).ConfigureAwait(false);
                 }
             }
+            else if (!requireVisualVerify)
+            {
+                (url, albumId) = await SearchWithoutReferenceAsync(provider, playback).ConfigureAwait(false);
+            }
         }
         catch (Exception exception)
         {
@@ -218,6 +247,7 @@ public sealed partial class CoverEnhancer
                 KuGou => "酷狗",
                 Apple => "Apple Music",
                 Soda => "汽水",
+                Generic => "通用封面",
                 _ => provider
             };
             RadioLog.Info($"{label}封面没查到：{exception.Message}");
@@ -225,7 +255,11 @@ public sealed partial class CoverEnhancer
         }
 
         if (!failed && url is null)
-            RadioLog.Info($"封面：没搜到通过校验的地址，回退播放器缩略图（{playback.Title} / {playback.Artist} / {playback.Album}）");
+        {
+            RadioLog.Info(requireVisualVerify
+                ? $"封面：没搜到通过校验的地址，回退播放器缩略图（{playback.Title} / {playback.Artist} / {playback.Album}）"
+                : $"封面：播放器无封面且未搜到可补齐地址（{playback.Title} / {playback.Artist} / {playback.Album}）");
+        }
 
         lock (_gate)
         {
@@ -242,6 +276,52 @@ public sealed partial class CoverEnhancer
 
             _pending.Remove(key);
         }
+    }
+
+    /// <summary>播放器确认无封面时按平台优先级自主补齐，确认图片有效可下载即采纳并缓存。</summary>
+    private async Task<(string? Url, string? AlbumId)> SearchWithoutReferenceAsync(
+        string provider, PlaybackSnapshot playback)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        async Task<(string? Url, string? AlbumId)?> TryPickAsync(IReadOnlyList<CoverCandidate> candidates)
+        {
+            foreach (var candidate in candidates)
+            {
+                if (!seen.Add(candidate.Url)) continue;
+                var bytes = await FetchForVerifyAsync(candidate.Url, CancellationToken.None).ConfigureAwait(false);
+                if (bytes is not { Length: >= 1024 }) continue;
+
+                _cache[candidate.Url] = bytes;
+                RadioLog.Info($"封面[{playback.Title}]：{candidate.Url}（播放器无封面，已自主补齐）");
+                return (candidate.Url, candidate.AlbumId);
+            }
+            return null;
+        }
+
+        if (provider == Apple &&
+            await TryPickAsync(ToSingle(await FindAppleCoverAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false))).ConfigureAwait(false) is { } appleHit)
+            return appleHit;
+
+        if (provider == Soda &&
+            await TryPickAsync(ToSingle(await FindSodaAsync(playback).ConfigureAwait(false))).ConfigureAwait(false) is { } sodaHit)
+            return sodaHit;
+
+        if (provider == KuGou &&
+            await TryPickAsync(ToSingle(await FindKuGouCoverAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false))).ConfigureAwait(false) is { } kgFirstHit)
+            return kgFirstHit;
+
+        if (await TryPickAsync(await FindQQMusicCoverCandidatesAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false)).ConfigureAwait(false) is { } qqHit)
+            return qqHit;
+
+        if (await TryPickAsync(await FindNetEaseCoverCandidatesAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false)).ConfigureAwait(false) is { } neHit)
+            return neHit;
+
+        if (provider != KuGou &&
+            await TryPickAsync(ToSingle(await FindKuGouCoverAsync(playback.Title, playback.Artist, playback.Album).ConfigureAwait(false))).ConfigureAwait(false) is { } kgHit)
+            return kgHit;
+
+        return (null, null);
     }
 
     /// <summary>

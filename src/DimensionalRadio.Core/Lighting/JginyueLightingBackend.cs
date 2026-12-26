@@ -23,6 +23,7 @@ public sealed class JginyueLightingBackend : IDisposable
     private const int V2ReportSize = 64;
 
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
 
@@ -48,6 +49,7 @@ public sealed class JginyueLightingBackend : IDisposable
         {
             if (_disposed || _enabled == enabled) return;
             _enabled = enabled;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!enabled)
             {
                 _latestFrame = null;
@@ -66,6 +68,7 @@ public sealed class JginyueLightingBackend : IDisposable
         {
             if (_disposed || _active == active) return;
             _active = active;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!active)
             {
                 _latestFrame = null;
@@ -94,7 +97,6 @@ public sealed class JginyueLightingBackend : IDisposable
         {
             while (!token.IsCancellationRequested)
             {
-                await Task.Delay(120, token);
 
                 bool shouldRun;
                 long nextAttempt;
@@ -107,9 +109,11 @@ public sealed class JginyueLightingBackend : IDisposable
                 if (!shouldRun)
                 {
                     ReleaseDevice();
-                    await Task.Delay(1000, token);
+                    await _wake.WaitAsync(token);
                     continue;
                 }
+
+                await Task.Delay(120, token);
 
                 if (_device is null)
                 {

@@ -649,7 +649,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         }
         catch (Exception exception)
         {
-            ShowFeedback(exception.Message);
+            ShowFeedback(FriendlyError.Format(exception));
         }
     }
 

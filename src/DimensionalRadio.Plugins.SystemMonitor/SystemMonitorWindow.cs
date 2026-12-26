@@ -31,7 +31,7 @@ internal sealed class SystemMonitorWindow : Window, IManagedPanelWindow
 {
     private const int GwlExStyle = -20;
     private const int WsExToolWindow = 0x00000080;
-    private const int WsExNoActivate = 0x00000010;
+    private const int WsExNoActivate = 0x08000000;
 
     private static readonly string MemoryPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -40,8 +40,11 @@ internal sealed class SystemMonitorWindow : Window, IManagedPanelWindow
     private readonly IPluginContext _context;
     private readonly Action<string, string> _writeSetting;
     private readonly HardwareTelemetry _telemetry = new();
+    private readonly object _telemetryGate = new();
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Render);
     private readonly float[] _audioBands = new float[8];
+    private int _sampling;
+    private bool _closed;
 
     private readonly Border _card = new();
     private readonly Border _lockBadge = new();
@@ -137,9 +140,9 @@ internal sealed class SystemMonitorWindow : Window, IManagedPanelWindow
         MouseEnter += (_, _) => UpdateLockVisual();
         MouseLeave += (_, _) => UpdateLockVisual();
 
-        _timer.Tick += (_, _) => SampleAndRender();
+        _timer.Tick += (_, _) => RequestSample();
         ApplyConfig(_config);
-        SampleAndRender();
+        RequestSample();
     }
 
     public void SetLocked(bool locked)
@@ -512,20 +515,49 @@ internal sealed class SystemMonitorWindow : Window, IManagedPanelWindow
         _writeSetting("layout", next);
     }
 
-    private void SampleAndRender()
+    private void RequestSample()
     {
-        _lastSnapshot = _telemetry.Sample();
-        _audioPulse = _context.ReadAudioSpectrum(_audioBands)
-            ? (_audioBands[0] * 0.5 + _audioBands[1] * 0.3 + _audioBands[2] * 0.2)
-            : 0;
+        if (_closed || Interlocked.CompareExchange(ref _sampling, 1, 0) != 0) return;
 
-        _cpuChart.Push(_lastSnapshot.CpuPercent);
-        _gpuChart.Push(_lastSnapshot.GpuPercent);
-        _stripCpuMini.Push(_lastSnapshot.CpuPercent);
-        _stripGpuMini.Push(_lastSnapshot.GpuPercent);
-        _hudCpuScope.Push(_lastSnapshot.CpuPercent);
-        _hudGpuScope.Push(_lastSnapshot.GpuPercent);
-        ApplyThemeAndData();
+        _ = Task.Run(() =>
+        {
+            HardwareSnapshot? snapshot = null;
+            var audioPulse = 0d;
+            try
+            {
+                lock (_telemetryGate)
+                {
+                    if (_closed) return;
+                    snapshot = _telemetry.Sample();
+                    audioPulse = _context.ReadAudioSpectrum(_audioBands)
+                        ? (_audioBands[0] * 0.5 + _audioBands[1] * 0.3 + _audioBands[2] * 0.2)
+                        : 0;
+                }
+            }
+            catch
+            {
+                // 单次采样异常直接跳过，下一轮定时器再重试。
+            }
+            finally
+            {
+                Volatile.Write(ref _sampling, 0);
+            }
+
+            if (snapshot is null || _closed) return;
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+            {
+                if (_closed) return;
+                _lastSnapshot = snapshot;
+                _audioPulse = audioPulse;
+                _cpuChart.Push(snapshot.CpuPercent);
+                _gpuChart.Push(snapshot.GpuPercent);
+                _stripCpuMini.Push(snapshot.CpuPercent);
+                _stripGpuMini.Push(snapshot.GpuPercent);
+                _hudCpuScope.Push(snapshot.CpuPercent);
+                _hudGpuScope.Push(snapshot.GpuPercent);
+                ApplyThemeAndData();
+            });
+        });
     }
 
     private void ApplyThemeAndData()
@@ -856,7 +888,11 @@ internal sealed class SystemMonitorWindow : Window, IManagedPanelWindow
     protected override void OnClosed(EventArgs e)
     {
         _timer.Stop();
-        _telemetry.Dispose();
+        lock (_telemetryGate)
+        {
+            _closed = true;
+            _telemetry.Dispose();
+        }
         SavePosition();
         base.OnClosed(e);
     }

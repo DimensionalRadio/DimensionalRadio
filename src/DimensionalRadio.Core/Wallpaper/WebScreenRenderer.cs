@@ -28,6 +28,8 @@ internal sealed class WebScreenRenderer : IDisposable
     private WeWebProject? _sceneProject;
     private string? _bridgeScriptId;
     private string? _shimScriptId;
+    private long _scriptRefreshGeneration;
+    private long _sceneGeneration;
     private readonly WebRateWindow _pageMessageRate = new(WebBridgeLimits.MaxPageMessagesPerSecond);
     private readonly WebRateWindow _pageCharRate = new(int.MaxValue, WebBridgeLimits.MaxPageCharsPerSecond);
     private readonly WebRateWindow _randomFileRate = new(WebBridgeLimits.MaxRandomFileCallsPerSecond);
@@ -48,6 +50,8 @@ internal sealed class WebScreenRenderer : IDisposable
     private volatile bool _audioEnabled;
     private double _audioVolume = 70;
     private bool _disposed;
+
+    public int MonitorIndex => _monitorIndex;
 
     public WebScreenRenderer(int monitorIndex)
     {
@@ -132,22 +136,34 @@ internal sealed class WebScreenRenderer : IDisposable
             var fullPath = Path.GetFullPath(resourcePath);
             if (!File.Exists(fullPath)) throw new WallpaperException($"壁纸文件不存在：{resourcePath}");
 
-            var project = WeWebProject.TryLoad(fullPath);
+            DrWebVirtualPackage? virtualPackage = null;
+            WeWebProject? project = null;
             string rootDirectory;
             string entryRelativePath;
-            if (project is not null)
+            if (WebWallpaperPackager.IsDrWebFile(fullPath))
             {
-                rootDirectory = project.RootDirectory;
+                virtualPackage = DrWebVirtualPackage.Open(fullPath);
+                project = virtualPackage.Project;
+                rootDirectory = fullPath;
                 entryRelativePath = project.EntryRelativePath;
-            }
-            else if (WeWebProject.IsHtml(fullPath))
-            {
-                rootDirectory = Path.GetDirectoryName(fullPath) ?? throw new WallpaperException("网页文件路径无效");
-                entryRelativePath = Path.GetFileName(fullPath);
             }
             else
             {
-                throw new WallpaperException("网页壁纸需要一个 HTML 文件或网页项目");
+                project = WeWebProject.TryLoad(fullPath);
+                if (project is not null)
+                {
+                    rootDirectory = project.RootDirectory;
+                    entryRelativePath = project.EntryRelativePath;
+                }
+                else if (WeWebProject.IsHtml(fullPath))
+                {
+                    rootDirectory = Path.GetDirectoryName(fullPath) ?? throw new WallpaperException("网页文件路径无效");
+                    entryRelativePath = Path.GetFileName(fullPath);
+                }
+                else
+                {
+                    throw new WallpaperException("网页壁纸需要一个 HTML 文件或网页项目");
+                }
             }
 
             _interactive = false;
@@ -181,10 +197,12 @@ internal sealed class WebScreenRenderer : IDisposable
                     try { _webViewVersion = core.Environment.BrowserVersionString ?? string.Empty; } catch { }
 
                     _singleFileEntry = project is null
-                        ? $"{OriginPrefix}{entryRelativePath.Replace('\\', '/')}"
+                        ? BuildEntryUrl(entryRelativePath)
                         : null;
+                    _virtualPackage = virtualPackage;
                     Directory.CreateDirectory(AppPaths.WebAssetDirectory);
-                    core.SetVirtualHostNameToFolderMapping(VirtualHost, rootDirectory, CoreWebView2HostResourceAccessKind.DenyCors);
+                    if (virtualPackage is null)
+                        core.SetVirtualHostNameToFolderMapping(VirtualHost, rootDirectory, CoreWebView2HostResourceAccessKind.DenyCors);
                     core.SetVirtualHostNameToFolderMapping(WebAssetStore.AssetsHost, AppPaths.WebAssetDirectory, CoreWebView2HostResourceAccessKind.Allow);
 
                     var initialProperties = project is not null
@@ -275,7 +293,7 @@ internal sealed class WebScreenRenderer : IDisposable
         }
         finally
         {
-            _gate.Release();
+            try { _gate.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -301,6 +319,8 @@ internal sealed class WebScreenRenderer : IDisposable
     {
         var core = _core;
         if (_disposed || core is null) return;
+        var generation = Interlocked.Increment(ref _scriptRefreshGeneration);
+        var sceneGeneration = Volatile.Read(ref _sceneGeneration);
 
         JsonObject properties;
         lock (_scenePropertyGate) properties = (JsonObject)_sceneProperties.DeepClone();
@@ -319,12 +339,27 @@ internal sealed class WebScreenRenderer : IDisposable
                 _shimScriptId = null;
             }
 
-            _bridgeScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(
+            var newBridgeId = await core.AddScriptToExecuteOnDocumentCreatedAsync(
                 DradioBridgeScript.Build(properties, _lightingEnabled, project));
+            if (_disposed || generation != Volatile.Read(ref _scriptRefreshGeneration) ||
+                sceneGeneration != Volatile.Read(ref _sceneGeneration) || !ReferenceEquals(core, _core))
+            {
+                try { core.RemoveScriptToExecuteOnDocumentCreated(newBridgeId); } catch { }
+                return;
+            }
+            _bridgeScriptId = newBridgeId;
+
             if (project is not null)
             {
-                _shimScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                var newShimId = await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     WeShimScript.Build(project, properties, !_playing, _lightingEnabled));
+                if (_disposed || generation != Volatile.Read(ref _scriptRefreshGeneration) ||
+                    sceneGeneration != Volatile.Read(ref _sceneGeneration) || !ReferenceEquals(core, _core))
+                {
+                    try { core.RemoveScriptToExecuteOnDocumentCreated(newShimId); } catch { }
+                    return;
+                }
+                _shimScriptId = newShimId;
             }
         }
         catch (Exception exception)
@@ -423,11 +458,13 @@ internal sealed class WebScreenRenderer : IDisposable
         var flag = enabled ? "true" : "false";
         window.Post(async () =>
         {
-            if (_disposed || _core is null) return;
+            var core = _core;
+            if (_disposed || core is null) return;
             await RefreshDocumentScriptsAsync();
+            if (_disposed || !ReferenceEquals(core, _core)) return;
             try
             {
-                _ = _core.ExecuteScriptAsync(
+                _ = core.ExecuteScriptAsync(
                     $"window.__dradioSetLighting && window.__dradioSetLighting({flag}); window.__dradioWeSetPlugins && window.__dradioWeSetPlugins({flag});");
             }
             catch (Exception exception)
@@ -462,7 +499,7 @@ internal sealed class WebScreenRenderer : IDisposable
         }
         finally
         {
-            _gate.Release();
+            try { _gate.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -492,7 +529,7 @@ internal sealed class WebScreenRenderer : IDisposable
         }
         finally
         {
-            _gate.Release();
+            try { _gate.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -623,7 +660,7 @@ internal sealed class WebScreenRenderer : IDisposable
         }
         finally
         {
-            _gate.Release();
+            try { _gate.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -749,6 +786,7 @@ internal sealed class WebScreenRenderer : IDisposable
          uri.StartsWith(WebAssetStore.AssetsOriginPrefix, StringComparison.OrdinalIgnoreCase));
 
     private string? _singleFileEntry;
+    private DrWebVirtualPackage? _virtualPackage;
 
     private void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs args)
     {
@@ -778,6 +816,32 @@ internal sealed class WebScreenRenderer : IDisposable
             return;
         }
 
+        // .drweb 虚拟包直接从内存解密返回资源，全程不把明文落到磁盘。
+        if (_virtualPackage is not null && uri.StartsWith(OriginPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var env = _core?.Environment;
+            if (env is null) return;
+
+            var rel = uri[OriginPrefix.Length..];
+            var qIdx = rel.IndexOfAny(['?', '#']);
+            if (qIdx >= 0) rel = rel[..qIdx];
+            rel = Uri.UnescapeDataString(rel).TrimStart('/');
+            if (string.IsNullOrEmpty(rel)) rel = _virtualPackage.Project.EntryRelativePath;
+
+            if (!_virtualPackage.TryGetEntry(rel, out var data, out var contentType))
+            {
+                args.Response = env.CreateWebResourceResponse(null, 404, "Not Found", string.Empty);
+                return;
+            }
+
+            if (TryServeRangeResponse(env, args, data, contentType))
+                return;
+
+            var headers = $"Content-Type: {contentType}\r\nAccept-Ranges: bytes\r\nContent-Length: {data.Length}\r\nCache-Control: no-store";
+            args.Response = env.CreateWebResourceResponse(new MemoryStream(data, writable: false), 200, "OK", headers);
+            return;
+        }
+
         // 单文件 HTML（非项目目录）只允许读取入口文件本身及用户授权的 web-assets 媒体目录。
         if (_singleFileEntry is not null && !uri.StartsWith(WebAssetStore.AssetsOriginPrefix, StringComparison.OrdinalIgnoreCase))
         {
@@ -790,6 +854,59 @@ internal sealed class WebScreenRenderer : IDisposable
                     args.Response = env.CreateWebResourceResponse(null, 403, "Forbidden", string.Empty);
             }
         }
+    }
+
+    private static bool TryServeRangeResponse(
+        CoreWebView2Environment env,
+        CoreWebView2WebResourceRequestedEventArgs args,
+        byte[] data,
+        string contentType)
+    {
+        if (args.Request?.Headers is null || !args.Request.Headers.Contains("Range")) return false;
+        var rangeHeader = args.Request.Headers.GetHeader("Range");
+        if (string.IsNullOrWhiteSpace(rangeHeader) || !rangeHeader.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var total = data.Length;
+        if (total == 0) return false;
+
+        var spec = rangeHeader[6..].Split(',')[0].Trim();
+        var dash = spec.IndexOf('-');
+        if (dash < 0) return false;
+
+        var startStr = spec[..dash].Trim();
+        var endStr = spec[(dash + 1)..].Trim();
+
+        long start;
+        long end;
+        if (string.IsNullOrEmpty(startStr))
+        {
+            if (!long.TryParse(endStr, out var suffix) || suffix <= 0) return false;
+            start = Math.Max(0, total - suffix);
+            end = total - 1;
+        }
+        else
+        {
+            if (!long.TryParse(startStr, out start) || start < 0 || start >= total)
+            {
+                args.Response = env.CreateWebResourceResponse(null, 416, "Range Not Satisfiable", $"Content-Range: bytes */{total}");
+                return true;
+            }
+            end = string.IsNullOrEmpty(endStr) || !long.TryParse(endStr, out var parsedEnd)
+                ? total - 1
+                : Math.Min(parsedEnd, total - 1);
+            if (end < start) return false;
+        }
+
+        var count = (int)(end - start + 1);
+        var headers =
+            $"Content-Type: {contentType}\r\n" +
+            $"Accept-Ranges: bytes\r\n" +
+            $"Content-Range: bytes {start}-{end}/{total}\r\n" +
+            $"Content-Length: {count}\r\n" +
+            $"Cache-Control: no-store";
+        args.Response = env.CreateWebResourceResponse(new MemoryStream(data, (int)start, count, writable: false), 206, "Partial Content", headers);
+        return true;
     }
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
@@ -1036,14 +1153,24 @@ internal sealed class WebScreenRenderer : IDisposable
     {
         if (!root.TryGetProperty("requestId", out var idElement) || !idElement.TryGetInt32(out var requestId)) return;
         var propertyName = root.TryGetProperty("property", out var propertyElement) ? propertyElement.GetString() : null;
-        var file = PickRandomDirectoryFile(propertyName);
-        var payload = new JsonObject
+        if (!TryResolveDirectoryProperty(propertyName, out var directory))
         {
-            ["kind"] = "randomFileResult",
-            ["requestId"] = requestId,
-            ["path"] = file is null ? string.Empty : "file:///" + file.Url
-        }.ToJsonString();
-        try { _core?.PostWebMessageAsJson(payload); } catch { }
+            SendRandomFileResult(requestId, null, legacy: true);
+            return;
+        }
+
+        var sceneGen = Volatile.Read(ref _sceneGeneration);
+        _ = Task.Run(() =>
+        {
+            var file = PickRandomDirectoryFile(directory);
+            var window = _window;
+            if (_disposed || window is null || sceneGen != Volatile.Read(ref _sceneGeneration)) return;
+            window.Post(() =>
+            {
+                if (_disposed || sceneGen != Volatile.Read(ref _sceneGeneration)) return;
+                SendRandomFileResult(requestId, file, legacy: true);
+            });
+        });
     }
 
     /// <summary>次元电台自己的目录随机媒体接口，直接返回资产库里的 URL，不暴露本机路径。</summary>
@@ -1051,7 +1178,40 @@ internal sealed class WebScreenRenderer : IDisposable
     {
         if (!root.TryGetProperty("requestId", out var idElement) || !idElement.TryGetInt32(out var requestId)) return;
         var propertyName = root.TryGetProperty("property", out var propertyElement) ? propertyElement.GetString() : null;
-        var file = PickRandomDirectoryFile(propertyName);
+        if (!TryResolveDirectoryProperty(propertyName, out var directory))
+        {
+            SendRandomFileResult(requestId, null, legacy: false);
+            return;
+        }
+
+        var sceneGen = Volatile.Read(ref _sceneGeneration);
+        _ = Task.Run(() =>
+        {
+            var file = PickRandomDirectoryFile(directory);
+            var window = _window;
+            if (_disposed || window is null || sceneGen != Volatile.Read(ref _sceneGeneration)) return;
+            window.Post(() =>
+            {
+                if (_disposed || sceneGen != Volatile.Read(ref _sceneGeneration)) return;
+                SendRandomFileResult(requestId, file, legacy: false);
+            });
+        });
+    }
+
+    private void SendRandomFileResult(int requestId, WebPickedFile? file, bool legacy)
+    {
+        if (legacy)
+        {
+            var legacyPayload = new JsonObject
+            {
+                ["kind"] = "randomFileResult",
+                ["requestId"] = requestId,
+                ["path"] = file is null ? string.Empty : "file:///" + file.Url
+            }.ToJsonString();
+            try { _core?.PostWebMessageAsJson(legacyPayload); } catch { }
+            return;
+        }
+
         var payload = new JsonObject
         {
             ["kind"] = "bridgeRandomFileResult",
@@ -1071,7 +1231,8 @@ internal sealed class WebScreenRenderer : IDisposable
     /// <summary>randomFile 的频率和总量闸门。超了返回 false，并每秒最多提示一次。</summary>
     private bool AllowRandomFileCall()
     {
-        if (_randomFileRate.TryTake() && _randomFileImports < WebBridgeLimits.MaxRandomFileImportsPerLoad) return true;
+        if (_randomFileRate.TryTake() && Volatile.Read(ref _randomFileImports) < WebBridgeLimits.MaxRandomFileImportsPerLoad)
+            return true;
 
         var now = Environment.TickCount64;
         if (now - _lastRandomFileErrorAt >= 1000)
@@ -1083,11 +1244,12 @@ internal sealed class WebScreenRenderer : IDisposable
         return false;
     }
 
-    private WebPickedFile? PickRandomDirectoryFile(string? propertyName)
+    private bool TryResolveDirectoryProperty(string? propertyName, out string directory)
     {
-        if (string.IsNullOrWhiteSpace(propertyName)) return null;
-        if (!AllowRandomFileCall()) return null;
-        string directory;
+        directory = string.Empty;
+        if (string.IsNullOrWhiteSpace(propertyName)) return false;
+        if (!AllowRandomFileCall()) return false;
+
         lock (_scenePropertyGate)
         {
             if (!_sceneProperties.TryGetPropertyValue(propertyName, out var node) ||
@@ -1095,15 +1257,28 @@ internal sealed class WebScreenRenderer : IDisposable
                 definition["value"] is not JsonValue value ||
                 !value.TryGetValue<string>(out var raw) ||
                 string.IsNullOrWhiteSpace(raw))
-                return null;
+                return false;
             var type = definition["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var typeText)
                 ? typeText
                 : string.Empty;
             if (!string.Equals(type, "directory", StringComparison.OrdinalIgnoreCase))
-                return null;
-            directory = raw;
-        }
+                return false;
 
+            // 拒绝 UNC / 网络共享路径，避免触发 SMB 外联泄露 NTLM 凭据。
+            if (IsUncPath(raw)) return false;
+            directory = raw;
+            return true;
+        }
+    }
+
+    private static bool IsUncPath(string path) =>
+        path.StartsWith(@"\\", StringComparison.Ordinal) ||
+        path.StartsWith("//", StringComparison.Ordinal) ||
+        (Uri.TryCreate(path, UriKind.Absolute, out var uri) && uri.IsUnc);
+
+    private WebPickedFile? PickRandomDirectoryFile(string directory)
+    {
+        if (IsUncPath(directory)) return null;
         try
         {
             var files = Directory.EnumerateFiles(directory)
@@ -1114,7 +1289,7 @@ internal sealed class WebScreenRenderer : IDisposable
             var alreadyStored = IsAlreadyStored(picked);
             var imported = WebAssetStore.ImportFile(picked);
             // 只数真正新复制进来的文件，反复抽到同一个文件不占额度。
-            if (imported is not null && !alreadyStored) _randomFileImports++;
+            if (imported is not null && !alreadyStored) Interlocked.Increment(ref _randomFileImports);
             return imported;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
@@ -1172,6 +1347,8 @@ internal sealed class WebScreenRenderer : IDisposable
 
     private void CloseControllerOnThread()
     {
+        Interlocked.Increment(ref _sceneGeneration);
+        Interlocked.Increment(ref _scriptRefreshGeneration);
         _interactive = false;
         BrowserProcessId = 0;
         lock (_scenePropertyGate) _sceneProperties = new();
@@ -1184,6 +1361,8 @@ internal sealed class WebScreenRenderer : IDisposable
         _controller = null;
         _core = null;
         _singleFileEntry = null;
+        _virtualPackage?.Dispose();
+        _virtualPackage = null;
         ResetListenerFlags();
         if (core is not null)
         {
@@ -1241,6 +1420,18 @@ internal sealed class WebScreenRenderer : IDisposable
 
         _window?.Destroy();
         _window = null;
-        _gate.Dispose();
+        var acquired = false;
+        try { acquired = _gate.Wait(TimeSpan.FromMilliseconds(500)); } catch (ObjectDisposedException) { }
+        try
+        {
+            _gate.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            _ = acquired;
+        }
     }
 }

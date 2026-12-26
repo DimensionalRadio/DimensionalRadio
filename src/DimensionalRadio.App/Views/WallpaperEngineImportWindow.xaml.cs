@@ -375,6 +375,7 @@ public partial class WallpaperEngineImportWindow : Window
         var errors = new List<string>();
         SetBusy(true);
 
+        var cancelled = false;
         try
         {
             for (var index = 0; index < selected.Count; index++)
@@ -405,6 +406,7 @@ public partial class WallpaperEngineImportWindow : Window
         }
         catch (OperationCanceledException)
         {
+            cancelled = true;
         }
         finally
         {
@@ -414,7 +416,16 @@ public partial class WallpaperEngineImportWindow : Window
             SetBusy(false);
         }
 
-        if (ImportedCount > 0)
+        if (cancelled)
+        {
+            UpdateUi();
+            FooterStatus.Text = ImportedCount > 0
+                ? $"已取消，已完成 {ImportedCount} 个{(FailedCount > 0 ? $"，失败 {FailedCount} 个" : string.Empty)}"
+                : "已取消导入";
+            return;
+        }
+
+        if (ImportedCount > 0 && FailedCount == 0)
         {
             DialogResult = true;
             return;
@@ -422,14 +433,17 @@ public partial class WallpaperEngineImportWindow : Window
 
         UpdateUi();
         if (errors.Count > 0)
-            FooterStatus.Text = $"导入失败：{errors[0]}";
+            FooterStatus.Text = ImportedCount > 0
+                ? $"已导入 {ImportedCount} 个，失败 {FailedCount} 个：{errors[0]}"
+                : $"导入失败：{errors[0]}";
     }
 
     private void SetBusy(bool busy)
     {
         KeywordBox.IsEnabled = !busy;
         CloseButton.IsEnabled = !busy;
-        CancelButton.IsEnabled = !busy;
+        CancelButton.IsEnabled = true;
+        CancelButton.Content = busy ? "取消导入" : "取消";
         FilterAll.IsEnabled = !busy;
         FilterVideo.IsEnabled = !busy;
         FilterWeb.IsEnabled = !busy;
@@ -440,16 +454,25 @@ public partial class WallpaperEngineImportWindow : Window
 
     private void CancelClicked(object sender, RoutedEventArgs e)
     {
-        if (_importing) return;
+        if (_importing)
+        {
+            CancelButton.IsEnabled = false;
+            CancelButton.Content = "正在取消…";
+            _importCts?.Cancel();
+            return;
+        }
         Close();
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && !_importing)
+        if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            Close();
+            if (_importing)
+                _importCts?.Cancel();
+            else
+                Close();
         }
     }
 
@@ -457,7 +480,9 @@ public partial class WallpaperEngineImportWindow : Window
     {
         if (_importing)
         {
+            _importCts?.Cancel();
             e.Cancel = true;
+            FooterStatus.Text = "正在取消当前导入…";
             return;
         }
         _scanCts.Cancel();

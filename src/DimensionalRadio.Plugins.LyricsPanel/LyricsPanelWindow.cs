@@ -28,7 +28,7 @@ internal sealed class LyricsPanelWindow : Window, IManagedPanelWindow
 {
     private const int GwlExStyle = -20;
     private const int WsExToolWindow = 0x00000080;
-    private const int WsExNoActivate = 0x00000010;
+    private const int WsExNoActivate = 0x08000000;
 
     /// <summary>面板大小。固定不缩放，字号和槽距按这套尺寸配。</summary>
     private const double PanelWidth = 780;

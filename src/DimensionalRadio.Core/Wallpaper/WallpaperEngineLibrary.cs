@@ -103,13 +103,14 @@ public static class WallpaperEngineLibrary
         {
             var extension = Path.GetExtension(item.EntryPath);
             var target = UniqueFilePath(destinationDirectory, stem, extension);
+            var created = false;
             try
             {
-                await CopyFileAsync(item.EntryPath, target, cancellationToken).ConfigureAwait(false);
+                await CopyFileAsync(item.EntryPath, target, cancellationToken, () => created = true).ConfigureAwait(false);
             }
             catch
             {
-                TryDeleteFile(target);
+                if (created) TryDeleteFile(target);
                 throw;
             }
 
@@ -118,13 +119,16 @@ public static class WallpaperEngineLibrary
         }
 
         var targetDirectory = UniqueDirectoryPath(destinationDirectory, stem);
+        var createdDir = false;
         try
         {
+            Directory.CreateDirectory(targetDirectory);
+            createdDir = true;
             await CopyDirectoryAsync(item.SourceDirectory, targetDirectory, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
-            TryDeleteDirectory(targetDirectory);
+            if (createdDir) TryDeleteDirectory(targetDirectory);
             throw;
         }
 
@@ -389,26 +393,66 @@ public static class WallpaperEngineLibrary
         return null;
     }
 
-    private static async Task CopyFileAsync(string source, string target, CancellationToken cancellationToken)
+    private static async Task CopyFileAsync(
+        string source,
+        string target,
+        CancellationToken cancellationToken,
+        Action? onCreated = null)
     {
         await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
             1024 * 1024, useAsync: true);
         await using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None,
             1024 * 1024, useAsync: true);
+        onCreated?.Invoke();
         await input.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task CopyDirectoryAsync(string source, string target, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(target);
-        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        var stack = new Stack<string>();
+        stack.Push(source);
+
+        while (stack.Count > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var relative = Path.GetRelativePath(source, file);
-            var destination = Path.Combine(target, relative);
-            var parent = Path.GetDirectoryName(destination);
-            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-            await CopyFileAsync(file, destination, cancellationToken).ConfigureAwait(false);
+            var current = stack.Pop();
+
+            IEnumerable<string> subDirs;
+            try { subDirs = Directory.EnumerateDirectories(current); }
+            catch { continue; }
+
+            foreach (var dir in subDirs)
+            {
+                try
+                {
+                    var dirInfo = new DirectoryInfo(dir);
+                    if ((dirInfo.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    stack.Push(dir);
+                }
+                catch { continue; }
+            }
+
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(current); }
+            catch { continue; }
+
+            foreach (var file in files)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var fileInfo = new FileInfo(file);
+                    if ((fileInfo.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                }
+                catch { continue; }
+
+                var relative = Path.GetRelativePath(source, file);
+                var destination = Path.Combine(target, relative);
+                var parent = Path.GetDirectoryName(destination);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                await CopyFileAsync(file, destination, cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 

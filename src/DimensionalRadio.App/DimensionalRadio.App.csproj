@@ -17,7 +17,7 @@
     <AssemblyTitle>次元电台 Dimensional Radio</AssemblyTitle>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.3.2</Version>
+    <Version>1.4.0</Version>
     <!-- CI 发版只通过 AppVersion 覆盖主程序版本，避免全局 -p:Version 污染插件契约程序集版本 -->
     <Version Condition="'$(AppVersion)' != ''">$(AppVersion)</Version>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
@@ -63,6 +63,32 @@
     <!-- 麻枝准纪念网站 favicon（48×48 帧转 PNG），麻枝准相关曲目的寄语来源图标 -->
     <Resource Include="Assets\key-favicon.png" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- .NET 10 ComHost .drvid 资源管理器缩略图扩展：仅构建并随主程序复制到 shell-thumbnail\ -->
+    <ProjectReference Include="..\DimensionalRadio.ShellThumbnail\DimensionalRadio.ShellThumbnail.csproj"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <Target Name="CopyShellThumbnailHost" AfterTargets="Build;Publish">
+    <PropertyGroup>
+      <_ShellThumbOut>..\DimensionalRadio.ShellThumbnail\bin\$(Configuration)\net10.0-windows10.0.19041.0\</_ShellThumbOut>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ShellThumbFiles Include="$(_ShellThumbOut)DimensionalRadio.ShellThumbnail.comhost.dll;
+                                 $(_ShellThumbOut)DimensionalRadio.ShellThumbnail.dll;
+                                 $(_ShellThumbOut)DimensionalRadio.ShellThumbnail.runtimeconfig.json;
+                                 $(_ShellThumbOut)DimensionalRadio.ShellThumbnail.deps.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ShellThumbFiles)"
+          DestinationFolder="$(OutDir)shell-thumbnail\"
+          SkipUnchangedFiles="true"
+          Condition="'@(_ShellThumbFiles)' != '' And Exists('$(_ShellThumbOut)DimensionalRadio.ShellThumbnail.comhost.dll')" />
+    <Copy SourceFiles="@(_ShellThumbFiles)"
+          DestinationFolder="$(PublishDir)shell-thumbnail\"
+          SkipUnchangedFiles="true"
+          Condition="'$(PublishDir)' != '' And '@(_ShellThumbFiles)' != '' And Exists('$(_ShellThumbOut)DimensionalRadio.ShellThumbnail.comhost.dll')" />
+  </Target>
 
 
 </Project>

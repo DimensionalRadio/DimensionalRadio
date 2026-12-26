@@ -24,7 +24,7 @@ internal sealed class OffsetPanelWindow : Window, IManagedPanelWindow
 {
     private const int GwlExStyle = -20;
     private const int WsExToolWindow = 0x00000080;
-    private const int WsExNoActivate = 0x00000010;
+    private const int WsExNoActivate = 0x08000000;
 
     /// <summary>偏移能调到的范围（秒），再大没意义。</summary>
     private const double OffsetLimit = 10;

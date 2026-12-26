@@ -28,6 +28,20 @@ public sealed class MpvWallpaperProvider : IWallpaperProvider, IDisposable
         await Task.WhenAll(_screens.Select(screen => screen.SetSceneAsync(resourcePath, resourceType, cancellationToken)));
     }
 
+    public async Task SetMonitorScenesAsync(
+        IReadOnlyDictionary<int, (string Path, SceneResourceType Type)> scenes,
+        CancellationToken cancellationToken = default)
+    {
+        var tasks = new List<Task>(_screens.Count);
+        foreach (var screen in _screens)
+        {
+            tasks.Add(scenes.TryGetValue(screen.MonitorIndex, out var entry)
+                ? screen.SetSceneAsync(entry.Path, entry.Type, cancellationToken)
+                : screen.CloseAsync(cancellationToken));
+        }
+        await Task.WhenAll(tasks);
+    }
+
     public async Task SetPlayingAsync(bool playing, CancellationToken cancellationToken = default)
     {
         await Task.WhenAll(_screens.Select(screen => screen.SetPlayingAsync(playing, cancellationToken)));

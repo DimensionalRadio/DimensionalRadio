@@ -20,6 +20,7 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
     private WebWallpaperBackend? _webBackend;
     private SceneResourceType? _activeType;
     private string? _activePath;
+    private Dictionary<int, (string Path, SceneResourceType Type)>? _activeMonitorScenes;
 
     private MpvQualityOptions _quality = new(false, false, true);
     private bool _audioEnabled;
@@ -108,6 +109,7 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
 
         _activeType = null;
         _activePath = null;
+        _activeMonitorScenes = null;
         if (previousType == SceneResourceType.Web) WebActivityChanged?.Invoke(false);
 
         try
@@ -143,28 +145,104 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
         }
     }
 
+    /// <summary>按显示器独立下发不同壁纸（支持 mpv 与 WebView2 混排）。</summary>
+    public async Task SetMonitorScenesAsync(
+        IReadOnlyDictionary<int, (string Path, SceneResourceType Type)> scenesByMonitor,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed) throw new WallpaperException("壁纸引擎已经释放了");
+
+        var webMap = new Dictionary<int, string>();
+        var mpvMap = new Dictionary<int, (string Path, SceneResourceType Type)>();
+        foreach (var (monitorIndex, entry) in scenesByMonitor)
+        {
+            if (string.IsNullOrWhiteSpace(entry.Path) || !File.Exists(entry.Path)) continue;
+            if (entry.Type == SceneResourceType.Web)
+                webMap[monitorIndex] = entry.Path;
+            else
+                mpvMap[monitorIndex] = entry;
+        }
+
+        if (webMap.Count == 0 && mpvMap.Count == 0)
+        {
+            await CloseAsync(cancellationToken);
+            return;
+        }
+
+        CancelActiveTransition();
+        var hadWeb = _webBackend is not null;
+        _activeType = null;
+        _activePath = null;
+        _activeMonitorScenes = null;
+
+        try
+        {
+            if (webMap.Count > 0)
+            {
+                var web = GetWebBackend();
+                await web.SetMonitorScenesAsync(webMap, cancellationToken);
+                await web.SetPlayingAsync(_playing, cancellationToken);
+            }
+            else if (hadWeb)
+            {
+                await CloseWebBackendAsync(cancellationToken);
+            }
+
+            if (mpvMap.Count > 0)
+            {
+                var mpv = GetMpvBackend();
+                await mpv.SetMonitorScenesAsync(mpvMap, cancellationToken);
+                await mpv.SetPlayingAsync(_playing, cancellationToken);
+            }
+            else if (_mpvBackend is not null)
+            {
+                await CloseMpvBackendAsync(cancellationToken);
+            }
+
+            var activeMap = new Dictionary<int, (string Path, SceneResourceType Type)>(mpvMap);
+            foreach (var (monitorIndex, webPath) in webMap)
+                activeMap[monitorIndex] = (webPath, SceneResourceType.Web);
+
+            _activeMonitorScenes = activeMap;
+            var primary = activeMap.Values.First();
+            _activePath = primary.Path;
+            _activeType = primary.Type;
+            WebActivityChanged?.Invoke(webMap.Count > 0 && _playing);
+        }
+        catch
+        {
+            _activeType = null;
+            _activePath = null;
+            _activeMonitorScenes = null;
+            throw;
+        }
+    }
+
     public async Task SetPlayingAsync(bool playing, CancellationToken cancellationToken = default)
     {
         _playing = playing;
-        if (_activeType == SceneResourceType.Web)
+        var hasWeb = _webBackend is not null && (_activeType == SceneResourceType.Web || _activeMonitorScenes?.Values.Any(v => v.Type == SceneResourceType.Web) == true);
+        var hasMpv = _mpvBackend is not null && (_activeType is not null and not SceneResourceType.Web || _activeMonitorScenes?.Values.Any(v => v.Type != SceneResourceType.Web) == true);
+        if (hasWeb)
         {
             WebActivityChanged?.Invoke(playing);
-            if (_webBackend is not null) await _webBackend.SetPlayingAsync(playing, cancellationToken);
+            await _webBackend!.SetPlayingAsync(playing, cancellationToken);
         }
-        else if (_mpvBackend is not null)
+        if (hasMpv)
         {
-            await _mpvBackend.SetPlayingAsync(playing, cancellationToken);
+            await _mpvBackend!.SetPlayingAsync(playing, cancellationToken);
         }
     }
 
     public async Task CloseAsync(CancellationToken cancellationToken = default)
     {
         CancelActiveTransition();
-        var wasWeb = _activeType == SceneResourceType.Web;
+        var wasWeb = _activeType == SceneResourceType.Web || _activeMonitorScenes?.Values.Any(v => v.Type == SceneResourceType.Web) == true;
         await CloseWebBackendAsync(cancellationToken);
         await CloseMpvBackendAsync(cancellationToken);
         _activeType = null;
         _activePath = null;
+        _activeMonitorScenes = null;
         if (wasWeb) WebActivityChanged?.Invoke(false);
     }
 
@@ -187,6 +265,9 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
 
         var activeType = _activeType;
         var activePath = _activePath;
+        var activeMonitorScenes = _activeMonitorScenes is { Count: > 0 }
+            ? new Dictionary<int, (string Path, SceneResourceType Type)>(_activeMonitorScenes)
+            : null;
         var nextMonitors = DisplayLayout.ResolveMonitorIndexes(_configuredMonitorIndexes, layout.Count);
 
         RadioLog.Info($"[壁纸恢复] 显示配置变化：{oldSignature} → {signature}；重建显示器 [{string.Join(",", nextMonitors)}]");
@@ -194,12 +275,29 @@ public sealed class WallpaperEngine : IWallpaperProvider, IDisposable
         CancelActiveTransition();
         _activeType = null;
         _activePath = null;
+        _activeMonitorScenes = null;
         await CloseWebBackendAsync(cancellationToken);
         await CloseMpvBackendAsync(cancellationToken);
         DisposeBackends();
 
         _monitorIndexes.Clear();
         _monitorIndexes.AddRange(nextMonitors);
+
+        if (activeMonitorScenes is not null)
+        {
+            try
+            {
+                await SetMonitorScenesAsync(activeMonitorScenes, cancellationToken);
+                RadioLog.Info("[壁纸恢复] 已按新布局恢复多屏独立壁纸");
+                return true;
+            }
+            catch (Exception exception)
+            {
+                DisplayRecoveryFailures++;
+                RadioLog.Warn("[壁纸恢复] 按新布局恢复多屏独立壁纸失败", exception);
+                return false;
+            }
+        }
 
         if (activeType is null || activePath is null) return true;
 

@@ -71,6 +71,8 @@ internal sealed class MpvScreenRenderer : IWallpaperProvider
     private CancellationTokenSource? _eventLoop;
     private bool _disposed;
 
+    public int MonitorIndex => _monitorIndex;
+
     public MpvScreenRenderer(string dllPath, int monitorIndex)
     {
         _dllPath = dllPath;
@@ -182,7 +184,7 @@ internal sealed class MpvScreenRenderer : IWallpaperProvider
             if (!_qualityDirty && !_loadModeDirty && _mpv is not null && _window is { IsAlive: true })
             {
                 _window.Show(true);
-                _mpv.Command("loadfile", resourcePath, "replace");
+                _mpv.Command("loadfile", ToMpvLoadTarget(resourcePath), "replace");
                 _mpv.SetProperty("pause", "no");
                 _currentPath = resourcePath;
                 _pendingVsrCalibrate = _quality.EnableVsr || _quality.EnableIntelVsr;
@@ -288,16 +290,23 @@ internal sealed class MpvScreenRenderer : IWallpaperProvider
         SetOption(mpv, "d3d11-flip", "yes");
 
         ApplyQualityOptions(mpv, _quality, "壁纸", deferVsrScale: true, monitorIndex: _monitorIndex);
+        ApplyAdaptiveMemoryOptions(mpv, _quality, _monitorIndex);
 
         if (!mpv.Initialize()) return false;
+        mpv.RegisterDrVidStream();
 
-        var loaded = mpv.Command("loadfile", resourcePath);
+        var loaded = mpv.Command("loadfile", ToMpvLoadTarget(resourcePath));
 
         // 这三个属性决定画面到底去哪了：wid 是否被接受、vo 是否真的起来。
         RadioLog.Info($"libmpv：wid={mpv.GetPropertyString("wid") ?? "无"} vo={mpv.GetPropertyString("current-vo") ?? "(未初始化)"} gpu={mpv.GetPropertyString("gpu-context") ?? "无"} flip={mpv.GetPropertyString("d3d11-flip") ?? "无"} hwdec={mpv.GetPropertyString("hwdec-current") ?? "无"} loadfile={loaded} 日志={logFile}");
 
         return loaded;
     }
+
+    private static string ToMpvLoadTarget(string resourcePath) =>
+        DrVidPackager.IsDrVidFile(resourcePath)
+            ? "drvid://" + Uri.EscapeDataString(Path.GetFullPath(resourcePath))
+            : resourcePath;
 
     /// <summary>
     /// 本地视频的读盘策略。内存缓存模式显式开启 demuxer cache，前向预读上限 128 MiB、回退缓存为 0；
@@ -311,6 +320,9 @@ internal sealed class MpvScreenRenderer : IWallpaperProvider
         if (mode == WallpaperVideoLoadMode.Disk)
         {
             SetOption(mpv, "cache", "no");
+            // 兜个小上限，防止某些封装在 cache=no 下仍按默认大队列缓冲。
+            SetOption(mpv, "demuxer-max-bytes", "16MiB");
+            SetOption(mpv, "demuxer-max-back-bytes", "0");
             return;
         }
 
@@ -318,6 +330,35 @@ internal sealed class MpvScreenRenderer : IWallpaperProvider
         SetOption(mpv, "demuxer-max-bytes", MemoryCacheMaxBytes);
         SetOption(mpv, "demuxer-max-back-bytes", "0");
         SetOption(mpv, "demuxer-donate-buffer", "no");
+    }
+
+    /// <summary>
+    /// 按画质增强开关自适应收紧硬解缓冲帧与中间帧缓冲精度：
+    /// 未开 HDR / VSR / 去色带 / 超分 / ICC 时才切到 rgba8 并压低额外帧数，避免影响画质或引发掉帧。
+    /// </summary>
+    private static void ApplyAdaptiveMemoryOptions(MpvInterop mpv, MpvQualityOptions quality, int monitorIndex)
+    {
+        var applied = new List<string>(2);
+
+        if (!quality.EnableRtxHdr)
+        {
+            var extraFrames = (quality.EnableVsr || quality.EnableIntelVsr) ? "4" : "3";
+            SetOption(mpv, "hwdec-extra-frames", extraFrames);
+            applied.Add($"hwdec-extra-frames={extraFrames}");
+        }
+
+        var iccActive = quality.EnableIccColorManagement &&
+                        !quality.EnableRtxHdr &&
+                        !DisplayColorProfile.GetForMonitor(monitorIndex).SystemColorManaged;
+
+        if (!quality.EnableRtxHdr && !quality.EnableDeband && !quality.EnableAnime4K && !quality.EnableFsr && !iccActive)
+        {
+            SetOption(mpv, "fbo-format", "rgba8");
+            applied.Add("fbo-format=rgba8");
+        }
+
+        if (applied.Count > 0)
+            RadioLog.Info($"libmpv(壁纸)：自适应内存策略 {string.Join(", ", applied)}");
     }
 
     /// <summary>壁纸与预览播放器共用同一套画质增强配置（RTX/Intel VSR、RTX HDR、NIS 锐化、去色带、ICC 色彩管理）。</summary>

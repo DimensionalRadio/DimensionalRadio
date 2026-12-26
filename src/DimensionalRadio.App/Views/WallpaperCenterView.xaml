@@ -8,14 +8,15 @@
 
     <UserControl.Resources>
         <Style x:Key="WallpaperCardBorder" TargetType="Border">
-            <Setter Property="Padding" Value="9" />
-            <Setter Property="Margin" Value="0,0,14,16" />
-            <Setter Property="CornerRadius" Value="{StaticResource R14}" />
+            <Setter Property="Padding" Value="10,10,10,12" />
+            <Setter Property="Margin" Value="7,6,7,10" />
+            <Setter Property="CornerRadius" Value="{StaticResource R18}" />
             <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="views:UiMotion.HoverLift" Value="True" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="{DynamicResource PanelAltBrush}" />
@@ -114,7 +115,7 @@
     </UserControl.Resources>
 
     <Grid>
-        <Grid Margin="30,4,28,24">
+        <Grid Margin="20,2,20,10">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -160,14 +161,36 @@
         </Grid>
 
         <Grid Grid.Row="1">
-            <Grid Visibility="{Binding IsOnlineTab, Converter={StaticResource BoolToVisibility}}">
+            <Grid Visibility="{Binding IsOnlineTab, Converter={StaticResource BoolToVisibility}}"
+                  Tag="-1" RenderTransformOrigin="0.5,0.5" IsVisibleChanged="OnTabPanelVisibleChanged">
+                <Grid.RenderTransform>
+                    <TranslateTransform />
+                </Grid.RenderTransform>
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Grid>
-                    <ListBox x:Name="OnlineList" ItemsSource="{Binding Wallpapers}" Margin="0,0,-14,0" Padding="0,0,6,0"
+                <Border Grid.Row="0" Margin="2,0,2,10" CornerRadius="{StaticResource R10}" Padding="14,8"
+                        Background="{DynamicResource PanelBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        Visibility="{Binding HasOnlineError, Converter={StaticResource BoolToVisibility}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding OnlineErrorText}" FontSize="{StaticResource Fs12}"
+                                   Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="1" Content="重试" Style="{StaticResource GhostButton}"
+                                Padding="10,4" FontSize="{StaticResource Fs11_5}" Command="{Binding RefreshCommand}" />
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="1">
+                    <ListBox x:Name="OnlineList" ItemsSource="{Binding Wallpapers}" Margin="0" Padding="0"
                              Background="Transparent" BorderThickness="0"
                              ItemContainerStyle="{StaticResource WallpaperCardItem}"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -180,7 +203,7 @@
                              IsVisibleChanged="OnOnlineScrollVisibleChanged">
                         <ListBox.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <views:VirtualizingUniformGrid Columns="3" Loaded="OnOnlineCardsGridLoaded" />
+                                <views:VirtualizingUniformGrid Columns="3" ContentPadding="6,58,6,16" Loaded="OnOnlineCardsGridLoaded" />
                             </ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
                         <ListBox.ItemTemplate>
@@ -189,7 +212,7 @@
                                                 MouseLeftButtonUp="OnOnlineCardMouseLeftButtonUp">
                                     <Grid>
                                         <Grid.RowDefinitions>
-                                            <RowDefinition Height="156" />
+                                            <RowDefinition Height="160" />
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="Auto" />
@@ -198,10 +221,51 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
 
-                                        <Grid Grid.Row="0" Height="156">
-                                            <Border CornerRadius="{StaticResource R10}" ClipToBounds="True"
+                                        <Grid Grid.Row="0" Height="160">
+                                            <Border CornerRadius="{StaticResource R12}" ClipToBounds="True"
                                                     Background="{DynamicResource PanelAltBrush}">
-                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"
+                                                       RenderTransformOrigin="0.5,0.5">
+                                                    <Image.RenderTransform>
+                                                        <ScaleTransform ScaleX="1" ScaleY="1" />
+                                                    </Image.RenderTransform>
+                                                    <Image.Style>
+                                                        <Style TargetType="Image">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Border, AncestorLevel=2}}" Value="True">
+                                                                    <DataTrigger.EnterActions>
+                                                                        <BeginStoryboard>
+                                                                            <Storyboard>
+                                                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                                                 To="1.045" Duration="{StaticResource Dur220}">
+                                                                                    <DoubleAnimation.EasingFunction>
+                                                                                        <CubicEase EasingMode="EaseOut" />
+                                                                                    </DoubleAnimation.EasingFunction>
+                                                                                </DoubleAnimation>
+                                                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                                 To="1.045" Duration="{StaticResource Dur220}">
+                                                                                    <DoubleAnimation.EasingFunction>
+                                                                                        <CubicEase EasingMode="EaseOut" />
+                                                                                    </DoubleAnimation.EasingFunction>
+                                                                                </DoubleAnimation>
+                                                                            </Storyboard>
+                                                                        </BeginStoryboard>
+                                                                    </DataTrigger.EnterActions>
+                                                                    <DataTrigger.ExitActions>
+                                                                        <BeginStoryboard>
+                                                                            <Storyboard>
+                                                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                                                 To="1" Duration="{StaticResource Dur180}" />
+                                                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                                 To="1" Duration="{StaticResource Dur180}" />
+                                                                            </Storyboard>
+                                                                        </BeginStoryboard>
+                                                                    </DataTrigger.ExitActions>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Image.Style>
+                                                </Image>
                                             </Border>
 
                                             <Button Style="{StaticResource WallpaperCoverButton}" ToolTip="查看详情"
@@ -248,8 +312,22 @@
                                             </Button>
                                         </Grid>
 
-                                        <TextBlock Grid.Row="1" Text="{Binding Title}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
-                                                   Margin="2,10,2,0" TextTrimming="CharacterEllipsis" />
+                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="2,10,2,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Title}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis" MaxWidth="190" VerticalAlignment="Center" />
+                                            <Border Background="#26F59E0B" CornerRadius="{StaticResource R5}" Padding="5,1"
+                                                    Margin="6,0,0,0" VerticalAlignment="Center"
+                                                    Visibility="{Binding IsExclusive, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock Text="特供" FontSize="{StaticResource Fs9_5}" FontWeight="SemiBold" Foreground="#FBBF24" />
+                                            </Border>
+                                            <Border Background="{DynamicResource TrackBrush}" CornerRadius="{StaticResource R5}" Padding="5,1"
+                                                    Margin="4,0,0,0" VerticalAlignment="Center"
+                                                    ToolTip="AI 辅助生成 · 人工精修"
+                                                    Visibility="{Binding IsAiGenerated, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock Text="AI" FontSize="{StaticResource Fs9_5}" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource MutedBrush}" />
+                                            </Border>
+                                        </StackPanel>
 
                                         <TextBlock Grid.Row="2" Text="{Binding AuthorLine}" FontSize="{StaticResource Fs11}"
                                                    Margin="2,3,2,0" TextTrimming="CharacterEllipsis"
@@ -300,11 +378,19 @@
                                             </StackPanel>
 
                                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                                <Button Style="{StaticResource WallpaperDownloadButton}"
-                                                        Content="{Binding DesktopText}"
+                                                <Button Content="{Binding DesktopText}"
                                                         IsEnabled="{Binding CanSetDesktop}"
                                                         Command="{Binding DataContext.SetAsDesktopCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                        CommandParameter="{Binding}" />
+                                                        CommandParameter="{Binding}">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource WallpaperDownloadButton}">
+                                                            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                            <Setter Property="BorderBrush" Value="Transparent" />
+                                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
                                                 <Button Style="{StaticResource WallpaperDownloadButton}" Margin="5,0,0,0"
                                                         Content="{Binding DownloadText}"
                                                         IsEnabled="{Binding CanDownload}"
@@ -325,70 +411,93 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- 顶部居中悬浮标签筛选 -->
-                <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,4,0,0"
-                        CornerRadius="18" Padding="6,5"
+                <!-- 顶部居中悬浮标签筛选与搜索框 -->
+                <Border Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,4,0,0"
+                        CornerRadius="20" Padding="6,5"
                         Background="Transparent"
-                        BorderBrush="#33FFFFFF" BorderThickness="1"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                         Panel.ZIndex="2">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.32" />
+                    </Border.Effect>
                     <Grid>
                         <!-- 底板用主题 PanelBrush 并降透明度，芯片留在上层不受透明度影响 -->
-                        <Border Background="{DynamicResource PanelBrush}" Opacity="0.85"
-                                CornerRadius="18" Margin="-6,-5" />
-                        <ListBox ItemsSource="{Binding TagFilters}" SelectedItem="{Binding SelectedTag}"
-                                 ItemContainerStyle="{StaticResource WallpaperTagItem}"
-                                 Background="Transparent" BorderThickness="0"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                            <ListBox.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Orientation="Horizontal" />
-                                </ItemsPanelTemplate>
-                            </ListBox.ItemsPanel>
-                        </ListBox>
+                        <Border Background="{DynamicResource PanelBrush}" Opacity="0.93"
+                                CornerRadius="20" Margin="-6,-5" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <ListBox ItemsSource="{Binding TagFilters}" SelectedItem="{Binding SelectedTag}"
+                                     ItemContainerStyle="{StaticResource WallpaperTagItem}"
+                                     Background="Transparent" BorderThickness="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                                <ListBox.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ListBox.ItemsPanel>
+                            </ListBox>
+
+                            <Rectangle Width="1" Height="16" Margin="6,0,8,0" Fill="{DynamicResource BorderBrush}" VerticalAlignment="Center" />
+
+                            <Grid Width="210" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="&#xE721;" FontFamily="Segoe MDL2 Assets"
+                                           FontSize="{StaticResource Fs12}" Foreground="{DynamicResource MutedBrush}"
+                                           VerticalAlignment="Center" Margin="2,0,6,0" />
+                                <Grid Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="搜索壁纸、作者、标签…" FontSize="{StaticResource Fs12}"
+                                               Foreground="{DynamicResource MutedBrush}" Opacity="0.78"
+                                               VerticalAlignment="Center" IsHitTestVisible="False">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SearchQuery}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBox x:Name="OnlineSearchBox"
+                                             Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                             Background="Transparent" BorderThickness="0"
+                                             Foreground="{DynamicResource TextBrush}"
+                                             CaretBrush="{DynamicResource TextBrush}"
+                                             FontSize="{StaticResource Fs12}"
+                                             VerticalContentAlignment="Center"
+                                             Padding="0,2" />
+                                </Grid>
+                                <Button Grid.Column="2" Content="×" FontSize="{StaticResource Fs13}"
+                                        Width="20" Height="20" Margin="2,0,0,0" Padding="0"
+                                        Background="Transparent" BorderThickness="0" Cursor="Hand"
+                                        Foreground="{DynamicResource MutedBrush}"
+                                        Command="{Binding ClearSearchCommand}"
+                                        ToolTip="清空搜索"
+                                        Visibility="{Binding HasSearchQuery, Converter={StaticResource BoolToVisibility}}" />
+                            </Grid>
+                        </StackPanel>
                     </Grid>
                 </Border>
 
-                <TextBlock Grid.Row="1" Margin="2,10,2,0" FontSize="{StaticResource Fs11}"
+                <TextBlock Grid.Row="2" Margin="2,10,2,0" FontSize="{StaticResource Fs11}"
                            Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"
                            Text="在线壁纸来自公开网络与社区投稿，版权归原作者所有，仅供个人学习与桌面美化。"
                            ToolTip="免责声明：在线壁纸资源来源于公开网络收集与社区投稿，版权归原作者及相关权利人所有，仅供个人学习交流与本地桌面美化使用，严禁用于任何商业用途。如涉及版权问题，请联系我们及时下架处理。" />
             </Grid>
 
-            <Grid Visibility="{Binding IsLocalTab, Converter={StaticResource BoolToVisibility}}">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+            <Grid Visibility="{Binding IsLocalTab, Converter={StaticResource BoolToVisibility}}"
+                  Tag="1" RenderTransformOrigin="0.5,0.5" IsVisibleChanged="OnTabPanelVisibleChanged">
+                <Grid.RenderTransform>
+                    <TranslateTransform />
+                </Grid.RenderTransform>
 
-                <Border Grid.Row="0" Background="{DynamicResource PanelBrush}"
-                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                        CornerRadius="{StaticResource R12}" Padding="16,12" Margin="0,0,0,14">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding LocalSummary}" FontSize="{StaticResource Fs13}" FontWeight="Medium" />
-                            <TextBlock Text="{Binding LocalFolder}" FontSize="{StaticResource Fs11_5}"
-                                       Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
-                                       Foreground="{DynamicResource MutedBrush}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Content="导入 WE 壁纸" Style="{StaticResource GhostButton}"
-                                    Margin="0,0,8,0" Command="{Binding ImportWeWallpapersCommand}"
-                                    ToolTip="导入本机已下载的 Wallpaper Engine 壁纸" />
-                            <Button Content="空间管理" Style="{StaticResource GhostButton}"
-                                    Margin="0,0,8,0" Command="{Binding OpenVideoManagerCommand}" />
-                            <Button Content="打开文件夹" Style="{StaticResource GhostButton}"
-                                    Command="{Binding OpenLocalFolderCommand}" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <Grid Grid.Row="1">
-                    <ListBox x:Name="LocalList" ItemsSource="{Binding LocalVideos}" Margin="0,0,-14,0" Padding="0,0,6,0"
+                <Grid>
+                    <ListBox x:Name="LocalList" ItemsSource="{Binding LocalVideos}" Margin="0" Padding="0"
                              Background="Transparent" BorderThickness="0"
                              ItemContainerStyle="{StaticResource WallpaperCardItem}"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -401,7 +510,7 @@
                              IsVisibleChanged="OnLocalScrollVisibleChanged">
                         <ListBox.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <views:VirtualizingUniformGrid Columns="3" Loaded="OnLocalCardsGridLoaded" />
+                                <views:VirtualizingUniformGrid Columns="3" ContentPadding="6,58,6,92" Loaded="OnLocalCardsGridLoaded" />
                             </ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
                         <ListBox.ItemTemplate>
@@ -409,14 +518,55 @@
                                     <Border Style="{StaticResource WallpaperCardBorder}" ToolTip="{Binding FullPath}"
                                             MouseLeftButtonUp="OnLocalCardMouseLeftButtonUp">
                                         <StackPanel>
-                                            <Grid Height="156">
-                                                <Border CornerRadius="{StaticResource R10}" ClipToBounds="True"
+                                            <Grid Height="160">
+                                                <Border CornerRadius="{StaticResource R12}" ClipToBounds="True"
                                                         Background="{DynamicResource PanelAltBrush}">
                                                     <Grid>
                                                         <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs24}"
                                                                    Foreground="{DynamicResource MutedBrush}" Opacity="0.45"
                                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"
+                                                               RenderTransformOrigin="0.5,0.5">
+                                                            <Image.RenderTransform>
+                                                                <ScaleTransform ScaleX="1" ScaleY="1" />
+                                                            </Image.RenderTransform>
+                                                            <Image.Style>
+                                                                <Style TargetType="Image">
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Border, AncestorLevel=2}}" Value="True">
+                                                                            <DataTrigger.EnterActions>
+                                                                                <BeginStoryboard>
+                                                                                    <Storyboard>
+                                                                                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                                                         To="1.045" Duration="{StaticResource Dur220}">
+                                                                                            <DoubleAnimation.EasingFunction>
+                                                                                                <CubicEase EasingMode="EaseOut" />
+                                                                                            </DoubleAnimation.EasingFunction>
+                                                                                        </DoubleAnimation>
+                                                                                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                                         To="1.045" Duration="{StaticResource Dur220}">
+                                                                                            <DoubleAnimation.EasingFunction>
+                                                                                                <CubicEase EasingMode="EaseOut" />
+                                                                                            </DoubleAnimation.EasingFunction>
+                                                                                        </DoubleAnimation>
+                                                                                    </Storyboard>
+                                                                                </BeginStoryboard>
+                                                                            </DataTrigger.EnterActions>
+                                                                            <DataTrigger.ExitActions>
+                                                                                <BeginStoryboard>
+                                                                                    <Storyboard>
+                                                                                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                                                         To="1" Duration="{StaticResource Dur180}" />
+                                                                                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                                         To="1" Duration="{StaticResource Dur180}" />
+                                                                                    </Storyboard>
+                                                                                </BeginStoryboard>
+                                                                            </DataTrigger.ExitActions>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Image.Style>
+                                                        </Image>
                                                     </Grid>
                                                 </Border>
 
@@ -465,6 +615,18 @@
                                                         Visibility="{Binding ShowKindBadge, Converter={StaticResource BoolToVisibility}}">
                                                     <TextBlock Text="网页" FontSize="{StaticResource Fs10_5}" Foreground="#7DD3FC" />
                                                 </Border>
+                                                <Border CornerRadius="{StaticResource R6}" Padding="7,2" Margin="0,0,5,0"
+                                                        Background="#26F59E0B"
+                                                        Visibility="{Binding IsExclusive, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock Text="特供" FontSize="{StaticResource Fs10_5}" FontWeight="SemiBold" Foreground="#FBBF24" />
+                                                </Border>
+                                                <Border CornerRadius="{StaticResource R6}" Padding="6,2" Margin="0,0,5,0"
+                                                        Background="{DynamicResource TrackBrush}"
+                                                        ToolTip="AI 辅助生成 · 人工精修"
+                                                        Visibility="{Binding IsAiGenerated, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock Text="AI" FontSize="{StaticResource Fs10_5}" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource MutedBrush}" />
+                                                </Border>
                                                 <Border CornerRadius="{StaticResource R6}" Padding="7,2"
                                                         Background="{Binding BadgeBackground}"
                                                         ToolTip="{Binding BindingText}">
@@ -494,11 +656,20 @@
                                                     <Button Style="{StaticResource WallpaperDownloadButton}" Content="绑定场景"
                                                             IsEnabled="{Binding CanOperate}"
                                                             Tag="{Binding}" Click="OnBindLocalSceneClick" />
-                                                    <Button Style="{StaticResource WallpaperDownloadButton}" Margin="5,0,0,0"
+                                                    <Button Margin="5,0,0,0"
                                                             Content="{Binding DesktopText}"
                                                             IsEnabled="{Binding CanOperate}"
                                                             Command="{Binding DataContext.SetLocalAsDesktopCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                            CommandParameter="{Binding}" />
+                                                            CommandParameter="{Binding}">
+                                                        <Button.Style>
+                                                            <Style TargetType="Button" BasedOn="{StaticResource WallpaperDownloadButton}">
+                                                                <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                                <Setter Property="BorderBrush" Value="Transparent" />
+                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                            </Style>
+                                                        </Button.Style>
+                                                    </Button>
                                                 </StackPanel>
                                             </Grid>
                                         </StackPanel>
@@ -507,9 +678,104 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
 
+                    <!-- 顶部居中悬浮搜索框 -->
+                    <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,4,0,0"
+                            CornerRadius="20" Padding="12,5"
+                            Background="Transparent"
+                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                            Panel.ZIndex="2">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.32" />
+                        </Border.Effect>
+                        <Grid>
+                            <Border Background="{DynamicResource PanelBrush}" Opacity="0.93"
+                                    CornerRadius="20" Margin="-12,-5" />
+                            <Grid Width="260" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="&#xE721;" FontFamily="Segoe MDL2 Assets"
+                                           FontSize="{StaticResource Fs12}" Foreground="{DynamicResource MutedBrush}"
+                                           VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <Grid Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="搜索本地壁纸、关联作品…" FontSize="{StaticResource Fs12}"
+                                               Foreground="{DynamicResource MutedBrush}" Opacity="0.78"
+                                               VerticalAlignment="Center" IsHitTestVisible="False">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SearchQuery}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBox x:Name="LocalSearchBox"
+                                             Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                             Background="Transparent" BorderThickness="0"
+                                             Foreground="{DynamicResource TextBrush}"
+                                             CaretBrush="{DynamicResource TextBrush}"
+                                             FontSize="{StaticResource Fs12}"
+                                             VerticalContentAlignment="Center"
+                                             Padding="0,2" />
+                                </Grid>
+                                <Button Grid.Column="2" Content="×" FontSize="{StaticResource Fs13}"
+                                        Width="20" Height="20" Margin="2,0,0,0" Padding="0"
+                                        Background="Transparent" BorderThickness="0" Cursor="Hand"
+                                        Foreground="{DynamicResource MutedBrush}"
+                                        Command="{Binding ClearSearchCommand}"
+                                        ToolTip="清空搜索"
+                                        Visibility="{Binding HasSearchQuery, Converter={StaticResource BoolToVisibility}}" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- 底部居中悬浮信息条：数量、目录与管理入口 -->
+                    <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="16,0,16,12" MaxWidth="860"
+                            CornerRadius="18" Padding="16,10"
+                            Background="Transparent"
+                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                            Panel.ZIndex="2">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="22" ShadowDepth="6" Direction="90" Opacity="0.32" />
+                        </Border.Effect>
+                        <Grid>
+                            <Border Background="{DynamicResource PanelBrush}" Opacity="0.93"
+                                    CornerRadius="18" Margin="-16,-10" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding LocalSummary}" FontSize="{StaticResource Fs13}" FontWeight="Medium"
+                                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding LocalSummary}" />
+                                    <TextBlock Text="{Binding LocalFolder}" FontSize="{StaticResource Fs11_5}"
+                                               Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource MutedBrush}"
+                                               ToolTip="{Binding LocalFolder}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="导入 WE 壁纸" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,0" Command="{Binding ImportWeWallpapersCommand}"
+                                            ToolTip="导入本机已下载的 Wallpaper Engine 壁纸" />
+                                    <Button Content="空间管理" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,0" Command="{Binding OpenVideoManagerCommand}" />
+                                    <Button Content="打开文件夹" Style="{StaticResource GhostButton}"
+                                            Command="{Binding OpenLocalFolderCommand}" />
+                                </StackPanel>
+                            </Grid>
+                        </Grid>
+                    </Border>
+
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
                                 Visibility="{Binding IsLocalEmpty, Converter={StaticResource BoolToVisibility}}">
-                        <TextBlock Text="下载目录里还没有壁纸" FontSize="{StaticResource Fs14}" HorizontalAlignment="Center"
+                        <TextBlock Text="{Binding LocalEmptyText}" FontSize="{StaticResource Fs14}" HorizontalAlignment="Center"
                                    Foreground="{DynamicResource MutedBrush}" />
                     </StackPanel>
                 </Grid>
@@ -565,6 +831,18 @@
                                 <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}" Padding="7,1"
                                         Margin="8,0,0,0" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding KindText}" FontSize="{StaticResource Fs10_5}" Foreground="{DynamicResource AccentBrush}" />
+                                </Border>
+                                <Border Background="#26F59E0B" CornerRadius="{StaticResource R6}" Padding="7,1"
+                                        Margin="5,0,0,0" VerticalAlignment="Center"
+                                        Visibility="{Binding IsExclusive, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="特供" FontSize="{StaticResource Fs10_5}" FontWeight="SemiBold" Foreground="#FBBF24" />
+                                </Border>
+                                <Border Background="{DynamicResource TrackBrush}" CornerRadius="{StaticResource R6}" Padding="7,1"
+                                        Margin="5,0,0,0" VerticalAlignment="Center"
+                                        ToolTip="AI 辅助生成 · 人工精修"
+                                        Visibility="{Binding IsAiGenerated, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="AI" FontSize="{StaticResource Fs10_5}" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource MutedBrush}" />
                                 </Border>
                             </StackPanel>
                             <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Caption}"

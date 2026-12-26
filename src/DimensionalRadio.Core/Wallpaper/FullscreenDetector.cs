@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace DimensionalRadio.Core.Wallpaper;
 
@@ -87,9 +86,9 @@ public static class FullscreenDetector
         GetWindowThreadProcessId(hwnd, out var pid);
         if (pid == Environment.ProcessId) return IntPtr.Zero;
 
-        var clsBuf = new StringBuilder(64);
-        GetClassName(hwnd, clsBuf, clsBuf.Capacity);
-        var cls = clsBuf.ToString();
+        var clsBuf = new char[64];
+        var clsLen = GetClassName(hwnd, clsBuf, clsBuf.Length);
+        var cls = clsLen > 0 ? new string(clsBuf, 0, clsLen) : string.Empty;
         if (cls is "Progman" or "WorkerW" or "SHELLDLL_DefView" or "SysListView32"
             or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")
             return IntPtr.Zero;
@@ -114,9 +113,9 @@ public static class FullscreenDetector
         if (pid == Environment.ProcessId) return false;
 
         // 排除桌面/任务栏本身。
-        var clsBuf = new StringBuilder(64);
-        GetClassName(hwnd, clsBuf, clsBuf.Capacity);
-        var cls = clsBuf.ToString();
+        var clsBuf = new char[64];
+        var clsLen = GetClassName(hwnd, clsBuf, clsBuf.Length);
+        var cls = clsLen > 0 ? new string(clsBuf, 0, clsLen) : string.Empty;
         if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd") return false;
 
         // 排除“假全屏”透明鼠标穿透覆盖层（如 NVIDIA Overlay / 录屏浮层等），它们铺满屏幕但并非真正全屏应用。
@@ -151,14 +150,16 @@ public static class FullscreenDetector
         var procName = "?";
         try { procName = Process.GetProcessById((int)pid).ProcessName; } catch { }
 
-        var clsBuf = new StringBuilder(128);
-        GetClassName(hwnd, clsBuf, clsBuf.Capacity);
+        var clsBuf = new char[128];
+        var clsLen = GetClassName(hwnd, clsBuf, clsBuf.Length);
+        var clsText = clsLen > 0 ? new string(clsBuf, 0, clsLen) : string.Empty;
 
-        var titleBuf = new StringBuilder(256);
-        GetWindowText(hwnd, titleBuf, titleBuf.Capacity);
+        var titleBuf = new char[256];
+        var titleLen = GetWindowText(hwnd, titleBuf, titleBuf.Length);
+        var titleText = titleLen > 0 ? new string(titleBuf, 0, titleLen) : string.Empty;
 
         GetWindowRect(hwnd, out var r);
-        return $"quns={(qunsOk ? quns : -1)}, hwnd=0x{hwnd.ToInt64():X}, pid={pid}({procName}), class=\"{clsBuf}\", title=\"{titleBuf}\", rect=({r.Left},{r.Top},{r.Right - r.Left}x{r.Bottom - r.Top})";
+        return $"quns={(qunsOk ? quns : -1)}, hwnd=0x{hwnd.ToInt64():X}, pid={pid}({procName}), class=\"{clsText}\", title=\"{titleText}\", rect=({r.Left},{r.Top},{r.Right - r.Left}x{r.Bottom - r.Top})";
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -186,10 +187,10 @@ public static class FullscreenDetector
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+    private static extern int GetClassName(IntPtr hWnd, [Out] char[] lpClassName, int nMaxCount);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    private static extern int GetWindowText(IntPtr hWnd, [Out] char[] lpString, int nMaxCount);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MonitorInfo

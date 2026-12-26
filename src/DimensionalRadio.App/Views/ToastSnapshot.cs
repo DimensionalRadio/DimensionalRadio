@@ -10,6 +10,7 @@ namespace DimensionalRadio.App.Views;
 public sealed record ToastOptionsSnapshot(
     bool Enabled,
     ToastDisplayMode DisplayMode,
+    LyricSubLineMode SubLineMode,
     TrackToastClickAction ClickAction,
     double DurationSeconds,
     TrackToastHoverMode HoverMode,

@@ -82,6 +82,7 @@ public static class WebAssetStore
             try
             {
                 File.Copy(sourcePath, tempPath, overwrite: true);
+                try { File.SetAttributes(tempPath, FileAttributes.Normal); } catch { }
                 File.Move(tempPath, targetPath, overwrite: false);
             }
             catch (IOException) when (File.Exists(targetPath))
@@ -179,6 +180,7 @@ public static class WebAssetStore
             try
             {
                 if (!File.Exists(targetPath)) continue;
+                try { File.SetAttributes(targetPath, FileAttributes.Normal); } catch { }
                 File.Delete(targetPath);
                 deleted++;
             }

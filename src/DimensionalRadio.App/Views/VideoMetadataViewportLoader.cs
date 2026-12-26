@@ -134,6 +134,35 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
                 {
                     if (!string.IsNullOrEmpty(item.PreviewPath))
                         thumb = LoadBitmap(item.PreviewPath, 480);
+                    else if (PackageImportConfirm.IsWebPack(item.FullPath))
+                    {
+                        try
+                        {
+                            var webInfo = WebWallpaperPackager.Peek(item.FullPath);
+                            thumb = LoadBitmap(webInfo.PreviewBytes, 480);
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+                else if (DrVidPackager.IsDrVidFile(item.FullPath))
+                {
+                    try
+                    {
+                        var info = DrVidPackager.Peek(item.FullPath);
+                        thumb = LoadBitmap(info.PreviewBytes, 480);
+                        if (info.Width > 0 && info.Height > 0)
+                            resolution = $"{info.Width}×{info.Height}";
+                        if (info.DurationSeconds > 0)
+                        {
+                            var span = TimeSpan.FromSeconds(info.DurationSeconds);
+                            duration = span.TotalHours >= 1 ? span.ToString(@"h\:mm\:ss") : span.ToString(@"mm\:ss");
+                        }
+                    }
+                    catch
+                    {
+                    }
                 }
                 else
                 {
@@ -186,6 +215,28 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
         item.MetadataLoading = false;
         item.MetadataAttempted = false;
         if (item.Thumbnail is not null) item.Thumbnail = null;
+    }
+
+    private static BitmapImage? LoadBitmap(byte[]? bytes, int decodeWidth = 480)
+    {
+        if (bytes is null || bytes.Length == 0) return null;
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            bmp.DecodePixelWidth = decodeWidth;
+            bmp.StreamSource = stream;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static BitmapImage? LoadBitmap(string path, int decodeWidth = 240)

@@ -113,6 +113,7 @@ public sealed partial class KeyboardLightingBackend : IDisposable
         : Profile(Name, VendorId, ProductId, Interface, UsagePage, Usage, Collection, Hint, Slots);
 
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
 
@@ -215,6 +216,7 @@ public sealed partial class KeyboardLightingBackend : IDisposable
         {
             if (_disposed || _enabled == enabled) return;
             _enabled = enabled;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!enabled)
             {
                 _latestFrame = null;
@@ -233,6 +235,7 @@ public sealed partial class KeyboardLightingBackend : IDisposable
         {
             if (_disposed || _active == active) return;
             _active = active;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!active)
             {
                 _latestFrame = null;
@@ -261,7 +264,6 @@ public sealed partial class KeyboardLightingBackend : IDisposable
         {
             while (!token.IsCancellationRequested)
             {
-                await Task.Delay(_handle == IntPtr.Zero ? 120 : FrameIntervalMs, token);
 
                 bool shouldRun;
                 long nextAttempt;
@@ -274,15 +276,17 @@ public sealed partial class KeyboardLightingBackend : IDisposable
                 if (!shouldRun)
                 {
                     ReleaseDevice();
-                    await Task.Delay(1000, token);
+                    await _wake.WaitAsync(token);
                     continue;
                 }
 
                 if (_handle == IntPtr.Zero)
                 {
                     if (Environment.TickCount64 >= nextAttempt) Connect();
+                    await Task.Delay(120, token);
                     continue;
                 }
+                await Task.Delay(FrameIntervalMs, token);
 
                 WebLedFrame? frame = null;
                 lock (_gate)

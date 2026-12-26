@@ -1,4 +1,7 @@
 using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace DimensionalRadio.App.Views;
 
@@ -8,9 +11,28 @@ namespace DimensionalRadio.App.Views;
 /// </summary>
 public partial class ConfirmWindow : Window
 {
+    private static readonly IEasingFunction EaseOut = CreateFrozenCubicOut();
+    private static readonly IEasingFunction SpringOut = CreateFrozenBackOut();
+
+    private static IEasingFunction CreateFrozenCubicOut()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
+
+    private static IEasingFunction CreateFrozenBackOut()
+    {
+        var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.2 };
+        ease.Freeze();
+        return ease;
+    }
+    private readonly bool _canCancelWithEsc;
+
     public ConfirmWindow(string title, string message, string confirmText, bool showCancel = true)
     {
         InitializeComponent();
+        _canCancelWithEsc = showCancel;
 
         Title = title;
         TitleText.Text = title;
@@ -23,6 +45,26 @@ public partial class ConfirmWindow : Window
             ConfirmButton.Margin = new Thickness(0);
             if (TryFindResource("PrimaryButton") is Style primary) ConfirmButton.Style = primary;
         }
+
+        Loaded += (_, _) =>
+        {
+            var duration = TimeSpan.FromMilliseconds(190);
+            DialogCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = EaseOut });
+            DialogScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1, duration) { EasingFunction = SpringOut });
+            DialogScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1, duration) { EasingFunction = SpringOut });
+            DialogSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, duration) { EasingFunction = EaseOut });
+        };
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _canCancelWithEsc)
+        {
+            Close();
+            e.Handled = true;
+            return;
+        }
+        base.OnPreviewKeyDown(e);
     }
 
     /// <summary>模态弹一个确认框，点了确认返回 true。</summary>
@@ -52,38 +94,6 @@ public partial class ConfirmWindow : Window
         else window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
         window.ShowDialog();
-    }
-
-    /// <summary>轻量单行输入弹窗（如导出 .drpack 时选填作者署名），点确认返回 true。</summary>
-    public static bool TryPrompt(
-        Window? owner,
-        string title,
-        string message,
-        string initialValue,
-        out string value,
-        string confirmText = "继续")
-    {
-        var window = new ConfirmWindow(title, message, confirmText, showCancel: true);
-        if (window.TryFindResource("PrimaryButton") is Style primary) window.ConfirmButton.Style = primary;
-        window.InputBox.Visibility = Visibility.Visible;
-        window.InputBox.Text = initialValue;
-        window.Loaded += (_, _) =>
-        {
-            window.InputBox.Focus();
-            window.InputBox.SelectAll();
-        };
-
-        if (owner is not null) window.Owner = owner;
-        else window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-
-        if (window.ShowDialog() == true)
-        {
-            value = window.InputBox.Text.Trim();
-            return true;
-        }
-
-        value = initialValue;
-        return false;
     }
 
     /// <summary>导出 .drpack 时的作者 + 版本双栏轻量输入弹窗。</summary>
@@ -122,52 +132,6 @@ public partial class ConfirmWindow : Window
 
         author = initialAuthor;
         version = initialVersion;
-        return false;
-    }
-
-    /// <summary>导出自定义演出 .drshow 时的署名、版本与是否提交收录弹窗。</summary>
-    public static bool TryPromptShowExportMeta(
-        Window? owner,
-        string initialAuthor,
-        string initialVersion,
-        out string author,
-        out string version,
-        out bool submitForListing)
-    {
-        var window = new ConfirmWindow("导出演出信息", "作者署名（留空则匿名）：", "选择保存位置", showCancel: true);
-        if (window.TryFindResource("PrimaryButton") is Style primary) window.ConfirmButton.Style = primary;
-
-        window.InputBox.Visibility = Visibility.Visible;
-        window.InputBox.Text = initialAuthor;
-
-        window.SecondaryInputLabel.Text = "版本号（如 1.0，可留空）：";
-        window.SecondaryInputBox.Text = initialVersion;
-        window.SecondaryInputPanel.Visibility = Visibility.Visible;
-
-        window.OptionalCheckBox.Content = "导出后打开投稿页面（提交收录）";
-        window.OptionalCheckBox.IsChecked = false;
-        window.OptionalCheckBox.Visibility = Visibility.Visible;
-
-        window.Loaded += (_, _) =>
-        {
-            window.InputBox.Focus();
-            window.InputBox.SelectAll();
-        };
-
-        if (owner is not null) window.Owner = owner;
-        else window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-
-        if (window.ShowDialog() == true)
-        {
-            author = window.InputBox.Text.Trim();
-            version = window.SecondaryInputBox.Text.Trim();
-            submitForListing = window.OptionalCheckBox.IsChecked == true;
-            return true;
-        }
-
-        author = initialAuthor;
-        version = initialVersion;
-        submitForListing = false;
         return false;
     }
 

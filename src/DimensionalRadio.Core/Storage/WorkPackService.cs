@@ -236,8 +236,13 @@ public static partial class WorkPackService
                     error = "作品包里缺少 manifest.json";
                     return false;
                 }
-                using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
-                json = reader.ReadToEnd();
+                var jsonBytes = ReadEntryBytesWithLimit(entry, MaxManifestBytes);
+                if (jsonBytes is null)
+                {
+                    error = "作品包里的 manifest.json 体积超过上限";
+                    return false;
+                }
+                json = Encoding.UTF8.GetString(jsonBytes);
             }
             else
             {
@@ -344,6 +349,24 @@ public static partial class WorkPackService
             ms.Write(buffer, 0, read);
         }
         return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    private const long MaxManifestBytes = 8L * 1024 * 1024;
+
+    private static byte[]? ReadEntryBytesWithLimit(ZipArchiveEntry entry, long maxBytes)
+    {
+        using var stream = entry.Open();
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            total += read;
+            if (total > maxBytes) return null;
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
     }
 
     private static void ExtractEntryWithLimit(ZipArchiveEntry entry, string targetPath, bool overwrite, long maxBytes)
@@ -594,10 +617,10 @@ public static partial class WorkPackService
             var manifestEntry = archive.GetEntry("manifest.json")
                 ?? throw new InvalidDataException("压缩包内缺少 manifest.json");
 
-            WorkPackManifest manifest;
-            using (var stream = manifestEntry.Open())
-                manifest = JsonSerializer.Deserialize<WorkPackManifest>(stream, JsonOptions)
-                    ?? throw new InvalidDataException("manifest.json 格式无效");
+            var manifestBytes = ReadEntryBytesWithLimit(manifestEntry, MaxManifestBytes)
+                ?? throw new InvalidDataException("manifest.json 体积超过上限");
+            var manifest = JsonSerializer.Deserialize<WorkPackManifest>(manifestBytes, JsonOptions)
+                ?? throw new InvalidDataException("manifest.json 格式无效");
 
             Directory.CreateDirectory(videoDirectory);
             var extractedCount = 0;

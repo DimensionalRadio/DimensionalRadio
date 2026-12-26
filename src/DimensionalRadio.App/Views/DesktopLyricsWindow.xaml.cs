@@ -43,7 +43,7 @@ public partial class DesktopLyricsWindow : Window
 
     private const int GwlExStyle = -20;
     private const int WsExToolWindow = 0x00000080;
-    private const int WsExNoActivate = 0x00000010;
+    private const int WsExNoActivate = 0x08000000;
 
     // 悬停展开的"暂无播放"文案，悬停热区停留这么久才算真想看，掠过不闪卡。
     private const string NoPlaybackText = "暂无播放";

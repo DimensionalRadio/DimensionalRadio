@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <EnableComHosting>true</EnableComHosting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>DimensionalRadio.ShellThumbnail</RootNamespace>
+    <AssemblyName>DimensionalRadio.ShellThumbnail</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 缩略图扩展不依赖 Plugin.Abstractions，移除 src\Directory.Build.props 自动注入的契约特性 -->
+    <AssemblyAttribute Remove="DimensionalRadio.Plugins.PluginContractAttribute" />
+    <AssemblyAttribute Remove="System.Reflection.AssemblyMetadataAttribute" />
+  </ItemGroup>
+
+</Project>

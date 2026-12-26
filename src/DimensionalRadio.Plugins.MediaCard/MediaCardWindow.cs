@@ -42,7 +42,7 @@ internal sealed class MediaCardWindow : Window, IManagedPanelWindow
 {
     private const int GwlExStyle = -20;
     private const int WsExToolWindow = 0x00000080;
-    private const int WsExNoActivate = 0x00000010;
+    private const int WsExNoActivate = 0x08000000;
     private const int WsExTransparent = 0x00000020;
 
     private const double CardWindowWidth = 436;

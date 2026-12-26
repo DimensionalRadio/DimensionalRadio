@@ -136,8 +136,13 @@ public partial class WallpaperCenterView : UserControl
         }
 
         var columns = _cardsGrid?.Columns ?? 3;
-        var (first, last) = ViewportRange.Compute(_onlineScroll, _onlineScroll.ExtentHeight,
-            _viewModel.Wallpapers.Count, columns, overscanRows: 2);
+        var (first, last) = ViewportRange.Compute(
+            Math.Max(0, _onlineScroll.VerticalOffset - 58),
+            _onlineScroll.ViewportHeight,
+            Math.Max(0, _onlineScroll.ExtentHeight - 74),
+            _viewModel.Wallpapers.Count,
+            columns,
+            overscanRows: 2);
         _viewModel.UpdateOnlineVisibleRange(first, last);
     }
 
@@ -153,14 +158,35 @@ public partial class WallpaperCenterView : UserControl
         }
 
         var columns = _localCardsGrid?.Columns ?? 3;
-        var (first, last) = ViewportRange.Compute(_localScroll, _localScroll.ExtentHeight,
-            _viewModel.LocalVideos.Count, columns, overscanRows: 2);
+        var (first, last) = ViewportRange.Compute(
+            Math.Max(0, _localScroll.VerticalOffset - 58),
+            _localScroll.ViewportHeight,
+            Math.Max(0, _localScroll.ExtentHeight - 74),
+            _viewModel.LocalVideos.Count,
+            columns,
+            overscanRows: 2);
         _viewModel.UpdateLocalVisibleRange(first, last);
     }
 
     private void OnOnlineScrollChanged(object sender, ScrollChangedEventArgs e) => UpdateOnlineRange();
 
     private void OnLocalScrollChanged(object sender, ScrollChangedEventArgs e) => UpdateLocalRange();
+
+    /// <summary>在线 / 本地两页切换：新页淡入并从切换方向轻轻滑入，不再硬切。</summary>
+    private void OnTabPanelVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not Grid panel || e.NewValue is not true || !IsLoaded) return;
+        if (panel.RenderTransform is not TranslateTransform slide) return;
+
+        var direction = double.TryParse(panel.Tag?.ToString(), out var d) ? d : 1;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var duration = TimeSpan.FromMilliseconds(280);
+
+        slide.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(direction * 28, 0, duration) { EasingFunction = ease, FillBehavior = FillBehavior.Stop });
+        panel.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { FillBehavior = FillBehavior.Stop });
+    }
 
     private void OnOnlineScrollVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
@@ -219,7 +245,8 @@ public partial class WallpaperCenterView : UserControl
         if (grid is null || width <= 0) return;
 
         // 每列目标最小约 290px：默认窗口宽度下稳稳排满 3 列，拉宽或最大化时自动扩到 4~5 列
-        var columns = Math.Clamp((int)((width + 14) / 290), 2, 5);
+        var usableWidth = Math.Max(0, width - 16);
+        var columns = Math.Clamp((int)((usableWidth + 14) / 290), 2, 5);
         if (grid.Columns != columns) grid.Columns = columns;
     }
 
@@ -326,10 +353,30 @@ public partial class WallpaperCenterView : UserControl
 
     private void OnViewPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && _viewModel is { IsDrawerOpen: true })
+        if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
-            _viewModel.CloseDrawerCommand.Execute(null);
+            var box = _viewModel?.IsLocalTab == true ? LocalSearchBox : OnlineSearchBox;
+            box.Focus();
+            box.SelectAll();
             e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Escape)
+        {
+            if (_viewModel is { IsDrawerOpen: true })
+            {
+                _viewModel.CloseDrawerCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (OnlineSearchBox.IsKeyboardFocusWithin || LocalSearchBox.IsKeyboardFocusWithin)
+            {
+                if (_viewModel is { HasSearchQuery: true })
+                    _viewModel.ClearSearchCommand.Execute(null);
+                else
+                    Keyboard.ClearFocus();
+                e.Handled = true;
+            }
         }
     }
 

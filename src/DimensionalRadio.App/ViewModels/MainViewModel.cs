@@ -62,6 +62,7 @@ public partial class MainViewModel : ObservableObject
     private string? _lastWebLyricText;
     private DimensionalRadio.Plugins.LyricDocument? _lastWebLyricDoc;
     private IReadOnlyList<DimensionalRadio.Core.Wallpaper.WallpaperLyricLine>? _lastWebLyricLines;
+    private IReadOnlyList<DimensionalRadio.Core.Wallpaper.WallpaperLyricWord>? _lastWebLyricWords;
 
     private int _consoleSceneId;
     private string? _lastToastTrackKey;
@@ -310,10 +311,69 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _hasCover;
     [ObservableProperty] private string _nowTitle = "没有正在播放的媒体";
     [ObservableProperty] private string _nowSubtitle = "等待播放器";
+    [ObservableProperty] private string _nowSourceName = string.Empty;
+    [ObservableProperty] private bool _hasNowSource;
+    [ObservableProperty] private ImageSource? _nowPlayerLogo;
+    [ObservableProperty] private bool _hasNowPlayerLogo;
     [ObservableProperty] private string _playbackText = "无媒体";
     [ObservableProperty] private Brush _playbackBrush = PausedBrush;
     [ObservableProperty] private bool _isPlaying;
     [ObservableProperty] private string _backendText = "";
+    [ObservableProperty] private bool _hasActiveWallpaper;
+    [ObservableProperty] private bool _isWallpaperPaused;
+    [ObservableProperty] private bool _showTopStagePill;
+    [ObservableProperty] private string _topStagePillPrefix = "正在律动";
+    [ObservableProperty] private string _topStagePillText = string.Empty;
+    [ObservableProperty] private double _quickWallpaperVolume = 70;
+    private bool _syncingQuickVolume;
+
+    public string WallpaperPauseText => !HasActiveWallpaper ? "未运行" : IsWallpaperPaused ? "已暂停" : "播放中";
+    public bool IsWallpaperRunningAndPlaying => HasActiveWallpaper && !IsWallpaperPaused;
+    public string QuickWallpaperVolumeText => $"{QuickWallpaperVolume:0}%";
+
+    partial void OnQuickWallpaperVolumeChanged(double value)
+    {
+        OnPropertyChanged(nameof(QuickWallpaperVolumeText));
+        if (_syncingQuickVolume) return;
+        var updated = _runtime.Settings.Clone();
+        updated.WallpaperVolume = Math.Clamp(value, 0, 100);
+        _runtime.UpdateSettings(updated);
+    }
+
+    partial void OnHasActiveWallpaperChanged(bool value)
+    {
+        OnPropertyChanged(nameof(WallpaperPauseText));
+        OnPropertyChanged(nameof(IsWallpaperRunningAndPlaying));
+    }
+
+    partial void OnIsWallpaperPausedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(WallpaperPauseText));
+        OnPropertyChanged(nameof(IsWallpaperRunningAndPlaying));
+    }
+
+    [RelayCommand]
+    private void ToggleWallpaperPause()
+    {
+        if (!HasActiveWallpaper) return;
+        _runtime.ToggleWallpaperPaused();
+        IsWallpaperPaused = _runtime.IsWallpaperManuallyPaused;
+    }
+
+    [RelayCommand]
+    private async Task ExitWallpaperAsync() => await _runtime.ExitWallpaperAsync();
+
+    [RelayCommand]
+    private void ToggleQuickShow() => Dashboard.ShowEnabled = !Dashboard.ShowEnabled;
+
+    [RelayCommand]
+    private void ToggleQuickLyrics() => Dashboard.DesktopLyricsEnabled = !Dashboard.DesktopLyricsEnabled;
+
+    [RelayCommand]
+    private void ToggleQuickWallpaperAudio() => Dashboard.WallpaperAudioEnabled = !Dashboard.WallpaperAudioEnabled;
+
+    [RelayCommand]
+    private void OpenCurrentPlayer() => OpenPlayer();
 
     partial void OnSelectedNavChanged(NavEntry? value)
     {
@@ -344,10 +404,25 @@ public partial class MainViewModel : ObservableObject
             ? playback.Title
             : "没有正在播放的媒体";
 
-        NowSubtitle = playback.HasSession
-            ? string.Join(" · ", new[] { playback.Artist, state.Match.Work?.Name, playback.SourceName }
-                .Where(part => !string.IsNullOrWhiteSpace(part)))
-            : "等待播放器";
+        if (playback.HasSession)
+        {
+            var subtitle = string.Join(" · ", new[] { playback.Artist, state.Match.Work?.Name }
+                .Where(part => !string.IsNullOrWhiteSpace(part)));
+            NowSubtitle = string.IsNullOrWhiteSpace(subtitle) ? "未知歌手" : subtitle;
+            NowSourceName = playback.SourceName;
+            HasNowSource = !string.IsNullOrWhiteSpace(playback.SourceName);
+            PlayerLogoProvider.RequestLoad(playback.SourceId);
+            NowPlayerLogo = PlayerLogoProvider.Peek(playback.SourceId);
+            HasNowPlayerLogo = NowPlayerLogo is not null;
+        }
+        else
+        {
+            NowSubtitle = "等待播放器";
+            NowSourceName = string.Empty;
+            HasNowSource = false;
+            NowPlayerLogo = null;
+            HasNowPlayerLogo = false;
+        }
 
         var playing = state.Playback.HasSession && playback.IsPlaying;
         IsPlaying = playing;
@@ -372,6 +447,15 @@ public partial class MainViewModel : ObservableObject
         BackendText = _runtime.Wallpaper.IsAvailable
             ? _runtime.Wallpaper.ProviderName
             : "壁纸后端未就绪";
+
+        HasActiveWallpaper = state.CurrentScene is not null;
+        IsWallpaperPaused = _runtime.IsWallpaperManuallyPaused;
+        ShowTopStagePill = playing || HasActiveWallpaper || Dashboard.ShowEnabled;
+        TopStagePillPrefix = playing ? "正在律动" : HasActiveWallpaper ? "桌面壁纸" : "桌面演出";
+        TopStagePillText = playing ? NowTitle : HasActiveWallpaper ? Dashboard.SceneName : Dashboard.ShowSummary;
+        _syncingQuickVolume = true;
+        try { QuickWallpaperVolume = Math.Clamp(_runtime.Settings.WallpaperVolume, 0, 100); }
+        finally { _syncingQuickVolume = false; }
 
         UpdateWallpaperConsole(state);
         UpdateTrackToast(state);
@@ -556,6 +640,7 @@ public partial class MainViewModel : ObservableObject
         return new ToastOptionsSnapshot(
             settings.TrackToastEnabled,
             displayModeOverride ?? settings.TrackToastDisplayMode,
+            settings.TrackToastSubLineMode,
             settings.TrackToastClickAction,
             settings.TrackToastDurationSeconds,
             settings.TrackToastHoverMode,
@@ -659,10 +744,12 @@ public partial class MainViewModel : ObservableObject
         if (!Show.Enabled || (settings.WallpaperPauseMode == DimensionalRadio.Core.Storage.WallpaperPauseMode.Off && !settings.PauseOnBattery))
         {
             Show.SetFullscreenSuspended(false);
+            Show.SyncAutoPowerState();
             return;
         }
 
         Show.SetFullscreenSuspended(DimensionalRadio.Core.Wallpaper.FullscreenDetector.ShouldAutoPause(settings, out _));
+        Show.SyncAutoPowerState();
     }
 
     /// <summary>
@@ -769,9 +856,18 @@ public partial class MainViewModel : ObservableObject
         _runtime.SetLightingAccent(coverAccentHex ?? _runtime.WallpaperAccentHex);
     }
 
-    /// <summary>播放器图标在后台取好了，补到正在显示的通知上，不用等下次切歌。</summary>
+    /// <summary>播放器图标在后台取好了，补到正在显示的通知与底部来源胶囊上，不用等下次切歌。</summary>
     private void OnPlayerLogoReady() =>
-        Application.Current.Dispatcher.InvokeAsync(() => UpdateToastMedia(_runtime.State));
+        Application.Current.Dispatcher.InvokeAsync(() =>
+        {
+            var state = _runtime.State;
+            if (state.Playback.HasSession)
+            {
+                NowPlayerLogo = PlayerLogoProvider.Peek(state.Playback.SourceId);
+                HasNowPlayerLogo = NowPlayerLogo is not null;
+            }
+            UpdateToastMedia(state);
+        });
 
     private bool _openingPlayer;
 
@@ -895,11 +991,12 @@ public partial class MainViewModel : ObservableObject
         var activeIndex = panel?.LineIndex ?? -1;
         var nowMs = Environment.TickCount64;
         var docChanged = !ReferenceEquals(_lastWebLyricDoc, doc);
-        var stateChanged = docChanged
-            || activeIndex != _lastWebLyricIndex
+        var lineChanged = docChanged || activeIndex != _lastWebLyricIndex;
+        var stateChanged = lineChanged
             || frame.Playing != _lastWebLyricPlaying
             || !string.Equals(frame.Text, _lastWebLyricText, StringComparison.Ordinal);
 
+        if (!stateChanged && !frame.Playing) return;
         if (!stateChanged && nowMs - _lastWebLyricsPushMs < 80) return;
 
         _lastWebLyricsPushMs = nowMs;
@@ -916,13 +1013,16 @@ public partial class MainViewModel : ObservableObject
                 : [];
         }
 
-        var activeWords = doc is not null && activeIndex >= 0 && activeIndex < doc.Lines.Count
-            ? doc.Lines[activeIndex].Words
-            : null;
-        var wordPayload = activeWords is { Count: > 0 }
-            ? activeWords.Select(word => new DimensionalRadio.Core.Wallpaper.WallpaperLyricWord(
-                word.Start, Math.Max(0, word.End - word.Start), word.Text)).ToArray()
-            : null;
+        if (lineChanged)
+        {
+            var activeWords = doc is not null && activeIndex >= 0 && activeIndex < doc.Lines.Count
+                ? doc.Lines[activeIndex].Words
+                : null;
+            _lastWebLyricWords = activeWords is { Count: > 0 }
+                ? activeWords.Select(word => new DimensionalRadio.Core.Wallpaper.WallpaperLyricWord(
+                    word.Start, Math.Max(0, word.End - word.Start), word.Text)).ToArray()
+                : null;
+        }
 
         var hasLyrics = !string.IsNullOrWhiteSpace(frame.Text) || (_lastWebLyricLines?.Count > 0);
         _runtime.UpdateWallpaperLyrics(new DimensionalRadio.Core.Wallpaper.WallpaperLyricsState(
@@ -935,7 +1035,7 @@ public partial class MainViewModel : ObservableObject
             frame.Duration,
             activeIndex,
             _lastWebLyricLines,
-            wordPayload,
+            _lastWebLyricWords,
             panel?.Position ?? 0));
     }
 
@@ -956,7 +1056,7 @@ public partial class MainViewModel : ObservableObject
         var edges = string.Join(',', targetMonitors.Select(monitorIndex =>
             $"{monitorIndex}:{EffectiveToastPosition(monitorIndex, desktopLyricsOn, settings.ToastPositionFor(monitorIndex))}"));
         var key = string.Join('|', settings.TrackToastEnabled, settings.TrackToastDisplayMode,
-            settings.TrackToastClickAction, settings.TrackToastHoverMode,
+            settings.TrackToastSubLineMode, settings.TrackToastClickAction, settings.TrackToastHoverMode,
             settings.TrackToastSeekStyle, settings.TrackToastDurationSeconds, desktopLyricsOn, consoleVisible, edges);
         if (!force && key == _toastSettingsKey) return;
         _toastSettingsKey = key;
@@ -1095,6 +1195,7 @@ public partial class MainViewModel : ObservableObject
         _taskbarController.UpdatePlayback(
             playback,
             settings.TaskbarControllerShowLyrics,
+            settings.TaskbarControllerSubLineMode,
             settings.TaskbarControllerCoverProgress,
             settings.TaskbarControllerCoverHover,
             settings.TaskbarControllerCoverClickAction,
@@ -1114,4 +1215,11 @@ public partial class MainViewModel : ObservableObject
     }
 
     private NavEntry Nav(string key) => NavEntries.First(entry => entry.Key == key);
+
+    /// <summary>主窗口隐藏进托盘时释放闲置缩略图与头像缓存。</summary>
+    public void ReleaseIdleCaches()
+    {
+        WallpaperCenter.ReleaseIdleThumbnails();
+        CreditsWindow.ClearAvatarCache();
+    }
 }

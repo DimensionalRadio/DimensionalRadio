@@ -350,9 +350,16 @@ public static class AppUpdateChecker
         // 每次下载使用独立临时文件，避免并行触发更新时互相覆盖或清理对方的进度。
         var tempPath = $"{targetPath}.{Guid.NewGuid():N}.downloading";
 
-        var expected = NormalizeSha256(expectedSha256);
-        if (expected is null && !string.IsNullOrWhiteSpace(checksumFileUrl))
+        var apiExpected = NormalizeSha256(expectedSha256);
+        string? expected = null;
+        if (!string.IsNullOrWhiteSpace(checksumFileUrl))
             expected = await TryFetchExpectedSha256Async(checksumFileUrl, safeName, mirror, cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(expected))
+            throw new InvalidDataException("更新包缺少有效的官方签名或校验值，已取消安装");
+
+        if (apiExpected is not null && !string.Equals(apiExpected, expected, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("更新包校验值与官方签名清单不一致，已取消安装");
 
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -458,11 +465,11 @@ public static class AppUpdateChecker
                 if (!resp.IsSuccessStatusCode) continue;
 
                 var text = await resp.Content.ReadAsStringAsync(cancellationToken);
-                // 若该 Release 附带了 SHA256SUMS.txt.sig，必须通过维护者公钥验签后才采信。
+                // 必须同时拉取并验证维护者 ECDSA P-256 签名，缺失或验签失败一律拒绝。
                 var sigText = await TryFetchOptionalTextAsync(checksumUrl + ".sig", mirror, cancellationToken);
-                if (!string.IsNullOrWhiteSpace(sigText) && !PluginManifestSignature.Verify(text, sigText))
+                if (string.IsNullOrWhiteSpace(sigText) || !PluginManifestSignature.Verify(text, sigText))
                 {
-                    RadioLog.Warn("SHA256SUMS.txt 签名校验失败，忽略该来源");
+                    RadioLog.Warn("SHA256SUMS.txt 签名缺失或校验失败，拒绝该来源");
                     continue;
                 }
                 var parsed = ParseSha256FromChecksumFile(text, targetFileName);

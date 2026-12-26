@@ -12,8 +12,28 @@ namespace DimensionalRadio.Plugins.Lyrics;
 internal static class LrclibClient
 {
     private const string SearchUrl = "https://lrclib.net/api/search";
-    private static readonly HttpClient Http = CreateHttp();
+    private static readonly object HttpLock = new();
+    private static HttpClient? _http;
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+    private static HttpClient Http
+    {
+        get
+        {
+            lock (HttpLock) return _http ??= CreateHttp();
+        }
+    }
+
+    public static void DisposeHttp()
+    {
+        HttpClient? client;
+        lock (HttpLock)
+        {
+            client = _http;
+            _http = null;
+        }
+        client?.Dispose();
+    }
 
     public static async Task<List<LrclibTrack>?> SearchAsync(string title, string artist, string? album,
         CancellationToken token)
@@ -177,7 +197,7 @@ internal static class LrclibClient
         if (value.Length >= 2 && value[0] == '\'' && value[^1] == '\'')
             return value[1..^1].Replace("''", "'");
 
-        if (value.Length >= 2 && value[0] == '"')
+        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
         {
             try
             {
@@ -199,7 +219,13 @@ internal static class LrclibClient
 
     private static HttpClient CreateHttp()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        var client = new HttpClient(new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(10)
+        };
         client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",
             "DimensionalRadio/1.0 (https://github.com/DimensionalRadio/DimensionalRadio)");
         return client;

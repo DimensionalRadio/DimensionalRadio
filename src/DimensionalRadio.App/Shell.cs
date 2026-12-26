@@ -12,7 +12,18 @@ namespace DimensionalRadio.App;
 /// </summary>
 internal static class Shell
 {
-    public static void OpenUrl(string target) => Start(new ProcessStartInfo(target) { UseShellExecute = true });
+    public static void OpenUrl(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target) ||
+            !Uri.TryCreate(target.Trim(), UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            RadioLog.Warn($"拒绝打开不安全的链接：{target}");
+            return;
+        }
+
+        Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+    }
 
     public static void OpenFolder(string path)
     {

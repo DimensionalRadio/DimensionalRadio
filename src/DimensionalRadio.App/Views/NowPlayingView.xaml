@@ -66,8 +66,56 @@
 
                 <!-- ============ 左栏：恒定专辑舞台 + 常驻曲目信息 + 进度 + 播控 ============ -->
                 <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,0,12">
-                    <!-- 316×316 圆角专辑封面 -->
-                    <Grid Width="316" Height="316" HorizontalAlignment="Center">
+                    <!-- 316×316 圆角专辑封面：播放饱满舒展，暂停轻柔微缩 -->
+                    <Grid x:Name="CoverStageGrid" Width="316" Height="316" HorizontalAlignment="Center"
+                          RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <ScaleTransform x:Name="CoverStageScale" ScaleX="1" ScaleY="1" />
+                        </Grid.RenderTransform>
+                        <Grid.Style>
+                            <Style TargetType="Grid">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPlaying}" Value="False">
+                                        <DataTrigger.EnterActions>
+                                            <BeginStoryboard>
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                     To="0.945" Duration="{StaticResource Dur260}">
+                                                        <DoubleAnimation.EasingFunction>
+                                                            <CubicEase EasingMode="EaseOut" />
+                                                        </DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                    <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                     To="0.945" Duration="{StaticResource Dur260}">
+                                                        <DoubleAnimation.EasingFunction>
+                                                            <CubicEase EasingMode="EaseOut" />
+                                                        </DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </DataTrigger.EnterActions>
+                                        <DataTrigger.ExitActions>
+                                            <BeginStoryboard>
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                     To="1" Duration="0:0:0.28">
+                                                        <DoubleAnimation.EasingFunction>
+                                                            <BackEase EasingMode="EaseOut" Amplitude="0.2" />
+                                                        </DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                    <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                     To="1" Duration="0:0:0.28">
+                                                        <DoubleAnimation.EasingFunction>
+                                                            <BackEase EasingMode="EaseOut" Amplitude="0.2" />
+                                                        </DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </DataTrigger.ExitActions>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Grid.Style>
                         <!-- 无封面时的黑胶唱片占位 -->
                         <Border CornerRadius="{StaticResource R18}" Background="{DynamicResource PanelBrush}"
                                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
@@ -151,12 +199,84 @@
                               MouseLeftButtonUp="OnProgressSeekUp"
                               LostMouseCapture="OnProgressSeekLost"
                               SizeChanged="OnProgressSeekSizeChanged">
-                            <Grid VerticalAlignment="Center" Height="4">
+                            <Grid x:Name="ProgressTrackHost" VerticalAlignment="Center" Height="4" RenderTransformOrigin="0.5,0.5">
+                                <Grid.RenderTransform>
+                                    <ScaleTransform ScaleY="1" />
+                                </Grid.RenderTransform>
+                                <Grid.Style>
+                                    <Style TargetType="Grid">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsMouseOver, ElementName=ProgressHit}" Value="True">
+                                                <DataTrigger.EnterActions>
+                                                    <BeginStoryboard>
+                                                        <Storyboard>
+                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                             To="1.45" Duration="{StaticResource Dur140}">
+                                                                <DoubleAnimation.EasingFunction>
+                                                                    <CubicEase EasingMode="EaseOut" />
+                                                                </DoubleAnimation.EasingFunction>
+                                                            </DoubleAnimation>
+                                                        </Storyboard>
+                                                    </BeginStoryboard>
+                                                </DataTrigger.EnterActions>
+                                                <DataTrigger.ExitActions>
+                                                    <BeginStoryboard>
+                                                        <Storyboard>
+                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                             To="1" Duration="{StaticResource Dur140}" />
+                                                        </Storyboard>
+                                                    </BeginStoryboard>
+                                                </DataTrigger.ExitActions>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
                                 <Border CornerRadius="{StaticResource R2}" Background="{DynamicResource TrackBrush}" />
                                 <Border x:Name="ProgressFill" HorizontalAlignment="Left" CornerRadius="{StaticResource R2}"
                                         Background="{DynamicResource AccentBrush}" />
                                 <Ellipse x:Name="ProgressThumb" Width="10" Height="10" HorizontalAlignment="Left"
-                                         VerticalAlignment="Center" Fill="{DynamicResource AccentBrush}" IsHitTestVisible="False" />
+                                         VerticalAlignment="Center" Fill="{DynamicResource AccentBrush}" IsHitTestVisible="False"
+                                         RenderTransformOrigin="0.5,0.5">
+                                    <Ellipse.RenderTransform>
+                                        <ScaleTransform ScaleX="0" ScaleY="0" />
+                                    </Ellipse.RenderTransform>
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=ProgressHit}" Value="True">
+                                                    <DataTrigger.EnterActions>
+                                                        <BeginStoryboard>
+                                                            <Storyboard>
+                                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                                 To="1" Duration="0:0:0.16">
+                                                                    <DoubleAnimation.EasingFunction>
+                                                                        <BackEase EasingMode="EaseOut" Amplitude="0.3" />
+                                                                    </DoubleAnimation.EasingFunction>
+                                                                </DoubleAnimation>
+                                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                 To="1" Duration="0:0:0.16">
+                                                                    <DoubleAnimation.EasingFunction>
+                                                                        <BackEase EasingMode="EaseOut" Amplitude="0.3" />
+                                                                    </DoubleAnimation.EasingFunction>
+                                                                </DoubleAnimation>
+                                                            </Storyboard>
+                                                        </BeginStoryboard>
+                                                    </DataTrigger.EnterActions>
+                                                    <DataTrigger.ExitActions>
+                                                        <BeginStoryboard>
+                                                            <Storyboard>
+                                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                                 To="0" Duration="{StaticResource Dur120}" />
+                                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                 To="0" Duration="{StaticResource Dur120}" />
+                                                            </Storyboard>
+                                                        </BeginStoryboard>
+                                                    </DataTrigger.ExitActions>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
                             </Grid>
                         </Grid>
                         <Grid Margin="0,7,0,0">
@@ -285,6 +405,10 @@
                                                                Foreground="{DynamicResource MutedBrush}" />
                                                 </Border>
                                                 <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Tab" Property="Background" Value="{DynamicResource HoverBrush}" />
+                                                        <Setter TargetName="Text" Property="Foreground" Value="{DynamicResource TextBrush}" />
+                                                    </Trigger>
                                                     <DataTrigger Binding="{Binding IsWorkbenchView}" Value="True">
                                                         <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AccentBrush}" />
                                                         <Setter TargetName="Text" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
@@ -302,6 +426,10 @@
                                                                Foreground="{DynamicResource MutedBrush}" />
                                                 </Border>
                                                 <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Tab" Property="Background" Value="{DynamicResource HoverBrush}" />
+                                                        <Setter TargetName="Text" Property="Foreground" Value="{DynamicResource TextBrush}" />
+                                                    </Trigger>
                                                     <DataTrigger Binding="{Binding IsLyricsView}" Value="True">
                                                         <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AccentBrush}" />
                                                         <Setter TargetName="Text" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />

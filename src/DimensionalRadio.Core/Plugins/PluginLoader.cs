@@ -160,7 +160,10 @@ public static class PluginLoader
 
                     // 插件 id 是设置、数据目录和停用名单的键：空 id 或撞 id 不能一起放进去，
                     // 不然两个插件会互相踩数据，出问题也分不清是谁。
-                    if (string.IsNullOrWhiteSpace(plugin.Id) || plugin.Id.IndexOfAny(['/', '\\', '.']) >= 0)
+                    if (string.IsNullOrWhiteSpace(plugin.Id) ||
+                        plugin.Id is "." or ".." ||
+                        plugin.Id != plugin.Id.Trim() ||
+                        plugin.Id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                     {
                         rejected.Add(new RejectedPlugin(fileName, $"插件 id“{plugin.Id}”不合法"));
                         RadioLog.Warn($"插件 {fileName} 的 id“{plugin.Id}”不合法，禁止载入");

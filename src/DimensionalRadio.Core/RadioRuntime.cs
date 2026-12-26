@@ -154,7 +154,7 @@ public sealed class RadioRuntime : IDisposable
     private IWallpaperProvider CreateWallpaper(RadioSettings settings)
     {
         var dll = MpvLibrary.ResolvePath();
-        var monitors = settings.EffectiveWallpaperMonitors();
+        var monitors = Enumerable.Range(0, Math.Max(1, Monitors.All().Count)).ToList();
         var engine = new WallpaperEngine(dll, monitors);
         engine.WebMediaTakenOver += () => WebMediaTakenOver?.Invoke(this, EventArgs.Empty);
         engine.WebPropertyUpdateRequested += ApplyWebPropertyUpdate;
@@ -1538,7 +1538,7 @@ public sealed class RadioRuntime : IDisposable
         if (scene is null) return "场景不存在";
 
         _manualWallpaperPaused = false;
-        var (success, error) = await SwitchWallpaperAsync($"{scene.WorkName} / {scene.Name}", scene.ResourcePath, scene.ResourceType);
+        var (success, error) = await SwitchSceneWithMonitorsLockedAsync(scene);
 
         if (!success)
         {
@@ -1562,75 +1562,556 @@ public sealed class RadioRuntime : IDisposable
     }
 
     private const int DesktopSceneId = -1;
+    private int _defaultSceneIndex;
+    private Timer? _defaultSceneRotateTimer;
 
-    /// <summary>有默认场景，且文件还在。文件被删了就当没设置，不去桌面上留一块黑屏。</summary>
+    /// <summary>有默认场景（共用列表或任意显示器独立覆盖），且至少有一个文件存在。</summary>
     public bool HasDefaultScene
     {
         get
         {
-            var path = Settings.DefaultScenePath;
-            return !string.IsNullOrWhiteSpace(path) && File.Exists(path);
+            var settings = Settings;
+            if (settings.EffectiveDefaultSceneList().Any(e => !string.IsNullOrWhiteSpace(e.Path) && File.Exists(e.Path)))
+                return true;
+            return settings.DefaultSceneMonitorOverrides.Values.Any(e => !string.IsNullOrWhiteSpace(e.Path) && File.Exists(e.Path));
         }
+    }
+
+    public int CurrentDefaultSceneIndex => _defaultSceneIndex;
+
+    private static SceneResourceType ParseSceneType(string? raw) =>
+        Enum.TryParse<SceneResourceType>(raw, true, out var parsed) ? parsed : SceneResourceType.Video;
+
+    private static List<DefaultSceneEntry> EnsureMutablePlaylist(RadioSettings settings)
+    {
+        if (settings.DefaultScenePlaylist.Count == 0 && !string.IsNullOrWhiteSpace(settings.DefaultScenePath))
+        {
+            settings.DefaultScenePlaylist.Add(new DefaultSceneEntry
+            {
+                Path = settings.DefaultScenePath,
+                Type = settings.DefaultSceneType,
+                Title = settings.DefaultSceneTitle
+            });
+        }
+        return settings.DefaultScenePlaylist;
+    }
+
+    private void SyncPrimaryDefaultSceneFields(RadioSettings settings)
+    {
+        var list = settings.DefaultScenePlaylist;
+        if (list.Count == 0)
+        {
+            _defaultSceneIndex = 0;
+            settings.DefaultScenePath = string.Empty;
+            settings.DefaultSceneTitle = string.Empty;
+            settings.DefaultSceneType = nameof(SceneResourceType.Video);
+            return;
+        }
+
+        _defaultSceneIndex = Math.Clamp(_defaultSceneIndex, 0, list.Count - 1);
+        var current = list[_defaultSceneIndex];
+        settings.DefaultScenePath = current.Path;
+        settings.DefaultSceneType = current.Type;
+        settings.DefaultSceneTitle = WallpaperSource.ResolveDisplayTitle(current.Path, current.Title);
+    }
+
+    private void ResetDefaultSceneRotateTimer()
+    {
+        var settings = Settings;
+        var intervalMinutes = settings.DefaultScenePlaylistIntervalMinutes;
+        var validCount = settings.EffectiveDefaultSceneList()
+            .Count(e => !string.IsNullOrWhiteSpace(e.Path) && File.Exists(e.Path));
+
+        if (intervalMinutes <= 0 || validCount <= 1 || _disposed)
+        {
+            _defaultSceneRotateTimer?.Dispose();
+            _defaultSceneRotateTimer = null;
+            return;
+        }
+
+        var due = TimeSpan.FromMinutes(intervalMinutes);
+        if (_defaultSceneRotateTimer is null)
+            _defaultSceneRotateTimer = new Timer(_ => _ = OnDefaultSceneRotateTickAsync(), null, due, due);
+        else
+            _defaultSceneRotateTimer.Change(due, due);
+    }
+
+    private async Task OnDefaultSceneRotateTickAsync()
+    {
+        if (_disposed || _manualWallpaperPaused || !IsDesktopScene(_state.CurrentScene)) return;
+        await NextDefaultSceneAsync();
     }
 
     private Scene BuildDefaultScene()
     {
         var settings = Settings;
-        var title = WallpaperSource.ResolveDisplayTitle(settings.DefaultScenePath, settings.DefaultSceneTitle);
+        var list = settings.EffectiveDefaultSceneList();
+        var current = list.Count > 0 ? list[Math.Clamp(_defaultSceneIndex, 0, list.Count - 1)] : null;
+        var path = current?.Path ?? settings.DefaultScenePath;
+        var rawTitle = current?.Title ?? settings.DefaultSceneTitle;
+        var title = WallpaperSource.ResolveDisplayTitle(path, rawTitle);
         if (string.IsNullOrWhiteSpace(title)) title = "默认场景";
+        var type = ParseSceneType(current?.Type ?? settings.DefaultSceneType);
 
-        var type = Enum.TryParse<SceneResourceType>(settings.DefaultSceneType, true, out var parsed)
-            ? parsed
-            : SceneResourceType.Video;
+        return new Scene(DesktopSceneId, 0, "桌面", title, path, type, true, true);
+    }
 
-        return new Scene(DesktopSceneId, 0, "桌面", title, settings.DefaultScenePath, type, true, true);
+    private async Task<(bool Success, string? Error, Scene? Scene)> ApplyDefaultScenesLockedAsync()
+    {
+        var settings = Settings;
+        var list = settings.EffectiveDefaultSceneList();
+        DefaultSceneEntry? shared = null;
+        if (list.Count > 0)
+        {
+            var clamped = Math.Clamp(_defaultSceneIndex, 0, list.Count - 1);
+            if (!string.IsNullOrWhiteSpace(list[clamped].Path) && File.Exists(list[clamped].Path))
+            {
+                shared = list[clamped];
+            }
+            else
+            {
+                var fallbackIdx = list.ToList().FindIndex(e => !string.IsNullOrWhiteSpace(e.Path) && File.Exists(e.Path));
+                if (fallbackIdx >= 0)
+                {
+                    _defaultSceneIndex = fallbackIdx;
+                    shared = list[fallbackIdx];
+                }
+            }
+        }
+
+        var monitors = settings.EnabledWallpaperMonitors(Monitors.All().Count);
+        var perMonitor = new Dictionary<int, (string Path, SceneResourceType Type)>();
+        foreach (var monitorIndex in monitors)
+        {
+            if (settings.DefaultSceneMonitorOverrides.TryGetValue(monitorIndex, out var ov)
+                && !string.IsNullOrWhiteSpace(ov.Path) && File.Exists(ov.Path))
+            {
+                perMonitor[monitorIndex] = (ov.Path, ParseSceneType(ov.Type));
+            }
+            else if (shared is not null)
+            {
+                perMonitor[monitorIndex] = (shared.Path, ParseSceneType(shared.Type));
+            }
+        }
+
+        if (perMonitor.Count == 0)
+        {
+            await CloseWallpaperAsync();
+            ResetDefaultSceneRotateTimer();
+            return (true, null, null);
+        }
+
+        var totalMonitors = Math.Max(1, Monitors.All().Count);
+        var distinct = perMonitor.Values.Distinct().ToList();
+        if (distinct.Count == 1 && perMonitor.Count == totalMonitors)
+        {
+            var only = distinct[0];
+            var scene = shared is not null
+                ? BuildDefaultScene()
+                : new Scene(DesktopSceneId, 0, "桌面", WallpaperSource.ResolveDisplayTitle(only.Path), only.Path, only.Type, true, true);
+            var (ok, err) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", only.Path, only.Type, loadOffset: false);
+            ResetDefaultSceneRotateTimer();
+            return (ok, err, ok ? scene : null);
+        }
+
+        if (_wallpaper is WallpaperEngine engine)
+        {
+            try
+            {
+                await engine.SetMonitorScenesAsync(perMonitor);
+                var scene = shared is not null
+                    ? BuildDefaultScene()
+                    : new Scene(DesktopSceneId, 0, "桌面", "多屏默认场景", perMonitor.Values.First().Path, perMonitor.Values.First().Type, true, true);
+                ResetDefaultSceneRotateTimer();
+                return (true, null, scene);
+            }
+            catch (Exception ex)
+            {
+                RadioLog.Warn("应用多屏独立默认场景失败", ex);
+                ResetDefaultSceneRotateTimer();
+                return (false, FriendlyError.Format(ex), null);
+            }
+        }
+
+        var first = distinct[0];
+        var fallbackScene = BuildDefaultScene();
+        var (fallbackOk, fallbackErr) = await SwitchWallpaperAsync($"桌面 / {fallbackScene.Name}", first.Path, first.Type, loadOffset: false);
+        ResetDefaultSceneRotateTimer();
+        return (fallbackOk, fallbackErr, fallbackOk ? fallbackScene : null);
     }
 
     public static bool IsDesktopScene(Scene? scene) => scene?.Id == DesktopSceneId;
 
     /// <summary>
-    /// 把视频 / 图片 / 网页设成默认场景。网页走 WebView2，视频和图片走内置 libmpv。
+    /// 把视频 / 图片 / 网页设成默认场景（加入列表并设为当前项）。
     /// 返回 null 表示成功，否则是给界面看的错误。
     /// </summary>
-    public async Task<string?> SetDefaultSceneAsync(string resourcePath, SceneResourceType type, string title)
+    public Task<string?> SetDefaultSceneAsync(string resourcePath, SceneResourceType type, string title) =>
+        AddDefaultSceneAsync(resourcePath, type, title, applyNow: true);
+
+    public async Task<string?> AddDefaultSceneAsync(string resourcePath, SceneResourceType type, string title, bool applyNow = true)
     {
         if (string.IsNullOrWhiteSpace(resourcePath)) return "没有选择壁纸";
         if (!File.Exists(resourcePath)) return "壁纸文件不存在";
 
-        // 手动设默认场景和后台调度走同一把锁，避免刚贴上去就被下一拍切回歌曲场景。
         await _gate.WaitAsync();
         try
         {
             _manualWallpaperPaused = false;
             var settings = Settings;
-            settings.DefaultScenePath = resourcePath;
-            settings.DefaultSceneType = type.ToString();
-            settings.DefaultSceneTitle = WallpaperSource.ResolveDisplayTitle(resourcePath, title);
+            var playlist = EnsureMutablePlaylist(settings);
+            var resolvedTitle = WallpaperSource.ResolveDisplayTitle(resourcePath, title);
+            var existingIdx = playlist.FindIndex(e => string.Equals(e.Path, resourcePath, StringComparison.OrdinalIgnoreCase));
+            if (existingIdx >= 0)
+            {
+                playlist[existingIdx].Type = type.ToString();
+                playlist[existingIdx].Title = resolvedTitle;
+                _defaultSceneIndex = existingIdx;
+            }
+            else
+            {
+                playlist.Add(new DefaultSceneEntry
+                {
+                    Path = resourcePath,
+                    Type = type.ToString(),
+                    Title = resolvedTitle
+                });
+                _defaultSceneIndex = playlist.Count - 1;
+            }
 
+            SyncPrimaryDefaultSceneFields(settings);
             _settings.Save(settings);
             SettingsChanged?.Invoke(this, settings);
 
-            var scene = BuildDefaultScene();
-            var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", resourcePath, type, loadOffset: false);
+            if (!applyNow)
+            {
+                ResetDefaultSceneRotateTimer();
+                return null;
+            }
+
+            var (success, error, scene) = await ApplyDefaultScenesLockedAsync();
             if (!success)
             {
                 Publish(_state with { WallpaperError = error, UpdatedAt = DateTimeOffset.Now });
                 return error;
             }
 
-            // 默认场景不是临时预览，别让视频播完一遍就自动退出。
             _previewLastPos = -1;
             _manualOverride = true;
-
             Publish(_state with
             {
                 CurrentScene = scene,
                 WallpaperError = null,
-                DecisionReason = $"已把「{scene.Name}」设为桌面默认场景",
+                DecisionReason = scene is not null ? $"已把「{scene.Name}」设为桌面默认场景" : "已清除桌面默认场景",
                 UpdatedAt = DateTimeOffset.Now
             });
 
-            RadioLog.Info($"默认场景：{scene.Name}（{type}）");
+            RadioLog.Info($"默认场景：{resolvedTitle}（{type}）");
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<string?> ActivateDefaultSceneAtAsync(int index)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var settings = Settings;
+            var list = settings.EffectiveDefaultSceneList();
+            if (index < 0 || index >= list.Count) return "无效的场景索引";
+            if (string.IsNullOrWhiteSpace(list[index].Path) || !File.Exists(list[index].Path))
+                return "壁纸文件不存在";
+
+            _manualWallpaperPaused = false;
+            _defaultSceneIndex = index;
+            SyncPrimaryDefaultSceneFields(settings);
+            _settings.Save(settings);
+            SettingsChanged?.Invoke(this, settings);
+
+            var (success, error, scene) = await ApplyDefaultScenesLockedAsync();
+            if (!success)
+            {
+                Publish(_state with { WallpaperError = error, UpdatedAt = DateTimeOffset.Now });
+                return error;
+            }
+
+            _previewLastPos = -1;
+            _manualOverride = true;
+            Publish(_state with
+            {
+                CurrentScene = scene,
+                WallpaperError = null,
+                DecisionReason = scene is not null ? $"已切换到默认场景「{scene.Name}」" : string.Empty,
+                UpdatedAt = DateTimeOffset.Now
+            });
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<string?> NextDefaultSceneAsync()
+    {
+        int nextIndex;
+        await _gate.WaitAsync();
+        try
+        {
+            var settings = Settings;
+            var list = settings.EffectiveDefaultSceneList();
+            var validIndexes = Enumerable.Range(0, list.Count)
+                .Where(i => !string.IsNullOrWhiteSpace(list[i].Path) && File.Exists(list[i].Path))
+                .ToList();
+            if (validIndexes.Count == 0) return "列表里没有可用壁纸";
+            if (validIndexes.Count == 1) nextIndex = validIndexes[0];
+            else if (settings.DefaultScenePlaylistOrder == DefaultScenePlaylistOrder.Shuffle)
+            {
+                var candidates = validIndexes.Where(i => i != _defaultSceneIndex).ToList();
+                nextIndex = candidates[Random.Shared.Next(candidates.Count)];
+            }
+            else
+            {
+                var pos = validIndexes.IndexOf(_defaultSceneIndex);
+                nextIndex = validIndexes[(pos + 1) % validIndexes.Count];
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+        return await ActivateDefaultSceneAtAsync(nextIndex);
+    }
+
+    public async Task RemoveDefaultSceneAtAsync(int index)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var settings = Settings;
+            var playlist = EnsureMutablePlaylist(settings);
+            if (index < 0 || index >= playlist.Count) return;
+
+            playlist.RemoveAt(index);
+            if (_defaultSceneIndex >= playlist.Count) _defaultSceneIndex = Math.Max(0, playlist.Count - 1);
+            SyncPrimaryDefaultSceneFields(settings);
+            _settings.Save(settings);
+            SettingsChanged?.Invoke(this, settings);
+
+            if (IsDesktopScene(_state.CurrentScene))
+            {
+                var (_, _, scene) = await ApplyDefaultScenesLockedAsync();
+                Publish(_state with { CurrentScene = scene, WallpaperError = null, UpdatedAt = DateTimeOffset.Now });
+            }
+            else
+            {
+                ResetDefaultSceneRotateTimer();
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public void MoveDefaultScene(int fromIndex, int toIndex)
+    {
+        var settings = Settings;
+        var playlist = EnsureMutablePlaylist(settings);
+        if (fromIndex < 0 || fromIndex >= playlist.Count || toIndex < 0 || toIndex >= playlist.Count || fromIndex == toIndex)
+            return;
+
+        var item = playlist[fromIndex];
+        playlist.RemoveAt(fromIndex);
+        playlist.Insert(toIndex, item);
+
+        if (_defaultSceneIndex == fromIndex) _defaultSceneIndex = toIndex;
+        else if (fromIndex < _defaultSceneIndex && toIndex >= _defaultSceneIndex) _defaultSceneIndex--;
+        else if (fromIndex > _defaultSceneIndex && toIndex <= _defaultSceneIndex) _defaultSceneIndex++;
+
+        SyncPrimaryDefaultSceneFields(settings);
+        _settings.Save(settings);
+        SettingsChanged?.Invoke(this, settings);
+    }
+
+    public void UpdateDefaultScenePlaylistOptions(int intervalMinutes, DefaultScenePlaylistOrder order)
+    {
+        var settings = Settings;
+        settings.DefaultScenePlaylistIntervalMinutes = Math.Max(0, intervalMinutes);
+        settings.DefaultScenePlaylistOrder = order;
+        _settings.Save(settings);
+        SettingsChanged?.Invoke(this, settings);
+        ResetDefaultSceneRotateTimer();
+    }
+
+    public async Task<string?> SetMonitorDefaultSceneAsync(int monitorIndex, string resourcePath, SceneResourceType type, string title)
+    {
+        if (string.IsNullOrWhiteSpace(resourcePath)) return "没有选择壁纸";
+        if (!File.Exists(resourcePath)) return "壁纸文件不存在";
+
+        await _gate.WaitAsync();
+        try
+        {
+            _manualWallpaperPaused = false;
+            var settings = Settings;
+            settings.DefaultSceneMonitorOverrides[monitorIndex] = new DefaultSceneEntry
+            {
+                Path = resourcePath,
+                Type = type.ToString(),
+                Title = WallpaperSource.ResolveDisplayTitle(resourcePath, title)
+            };
+            _settings.Save(settings);
+            SettingsChanged?.Invoke(this, settings);
+
+            var (success, error, scene) = await ApplyDefaultScenesLockedAsync();
+            if (!success)
+            {
+                Publish(_state with { WallpaperError = error, UpdatedAt = DateTimeOffset.Now });
+                return error;
+            }
+
+            _previewLastPos = -1;
+            _manualOverride = true;
+            Publish(_state with
+            {
+                CurrentScene = scene,
+                WallpaperError = null,
+                DecisionReason = $"已为显示器 {monitorIndex + 1} 设置独立默认场景",
+                UpdatedAt = DateTimeOffset.Now
+            });
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>设置指定显示器是否禁用动态壁纸（不显示壁纸，留出 Windows 原生桌面）。</summary>
+    public async Task<string?> SetMonitorDisabledAsync(int monitorIndex, bool disabled)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var settings = Settings;
+            if (disabled)
+            {
+                if (!settings.DisabledWallpaperMonitors.Contains(monitorIndex))
+                    settings.DisabledWallpaperMonitors.Add(monitorIndex);
+                settings.DisabledWallpaperMonitors.Sort();
+                settings.DefaultSceneMonitorOverrides.Remove(monitorIndex);
+            }
+            else
+            {
+                settings.DisabledWallpaperMonitors.Remove(monitorIndex);
+            }
+
+            _settings.Save(settings);
+            SettingsChanged?.Invoke(this, settings);
+
+            if (_state.CurrentScene is { } cur)
+            {
+                if (IsDesktopScene(cur))
+                {
+                    var (_, _, scene) = await ApplyDefaultScenesLockedAsync();
+                    Publish(_state with { CurrentScene = scene, WallpaperError = null, UpdatedAt = DateTimeOffset.Now });
+                }
+                else
+                {
+                    var (ok, err) = await SwitchSceneWithMonitorsLockedAsync(cur);
+                    if (!ok) Publish(_state with { WallpaperError = err, UpdatedAt = DateTimeOffset.Now });
+                }
+            }
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>按场景的 TargetMonitors 投放到对应屏幕；未指定的其他启用屏幕自动保留各自默认壁纸。</summary>
+    private async Task<(bool Success, string? Error)> SwitchSceneWithMonitorsLockedAsync(Scene scene)
+    {
+        var settings = Settings;
+        var totalMonitors = Math.Max(1, Monitors.All().Count);
+        var enabled = settings.EnabledWallpaperMonitors(totalMonitors);
+        if (enabled.Count == 0)
+        {
+            await CloseWallpaperAsync();
+            return (true, null);
+        }
+
+        var targets = Scene.ParseTargetMonitors(scene.TargetMonitors);
+        if ((targets is null || targets.Count == 0) && enabled.Count == totalMonitors)
+            return await SwitchWallpaperAsync($"{scene.WorkName} / {scene.Name}", scene.ResourcePath, scene.ResourceType);
+
+        var targetSet = targets is { Count: > 0 } ? targets.ToHashSet() : enabled.ToHashSet();
+        var list = settings.EffectiveDefaultSceneList();
+        var shared = list.Count > 0 ? list[Math.Clamp(_defaultSceneIndex, 0, list.Count - 1)] : null;
+        if (shared is not null && (string.IsNullOrWhiteSpace(shared.Path) || !File.Exists(shared.Path)))
+            shared = list.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.Path) && File.Exists(e.Path));
+
+        var perMonitor = new Dictionary<int, (string Path, SceneResourceType Type)>();
+        foreach (var monIdx in enabled)
+        {
+            if (targetSet.Contains(monIdx))
+            {
+                perMonitor[monIdx] = (scene.ResourcePath, scene.ResourceType);
+            }
+            else if (settings.DefaultSceneMonitorOverrides.TryGetValue(monIdx, out var ov)
+                && !string.IsNullOrWhiteSpace(ov.Path) && File.Exists(ov.Path))
+            {
+                perMonitor[monIdx] = (ov.Path, ParseSceneType(ov.Type));
+            }
+            else if (shared is not null)
+            {
+                perMonitor[monIdx] = (shared.Path, ParseSceneType(shared.Type));
+            }
+        }
+
+        if (_wallpaper is WallpaperEngine engine)
+        {
+            try
+            {
+                await engine.SetMonitorScenesAsync(perMonitor);
+                return (true, null);
+            }
+            catch (Exception ex)
+            {
+                RadioLog.Warn($"按屏投放场景「{scene.Name}」失败", ex);
+                return (false, FriendlyError.Format(ex));
+            }
+        }
+
+        return await SwitchWallpaperAsync($"{scene.WorkName} / {scene.Name}", scene.ResourcePath, scene.ResourceType);
+    }
+
+    public async Task<string?> ClearMonitorDefaultSceneAsync(int monitorIndex)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var settings = Settings;
+            if (!settings.DefaultSceneMonitorOverrides.Remove(monitorIndex)) return null;
+            _settings.Save(settings);
+            SettingsChanged?.Invoke(this, settings);
+
+            if (IsDesktopScene(_state.CurrentScene))
+            {
+                var (_, _, scene) = await ApplyDefaultScenesLockedAsync();
+                if (scene is null)
+                {
+                    _manualOverride = false;
+                    _previewLastPos = -1;
+                    _syncedPlaying = null;
+                }
+                Publish(_state with { CurrentScene = scene, WallpaperError = null, UpdatedAt = DateTimeOffset.Now });
+            }
             return null;
         }
         finally
@@ -1651,8 +2132,7 @@ public sealed class RadioRuntime : IDisposable
         {
             if (_disposed || !HasDefaultScene) return;
 
-            var scene = BuildDefaultScene();
-            var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", scene.ResourcePath, scene.ResourceType, loadOffset: false);
+            var (success, error, scene) = await ApplyDefaultScenesLockedAsync();
 
             Publish(_state with
             {
@@ -1668,32 +2148,37 @@ public sealed class RadioRuntime : IDisposable
         }
     }
 
-    /// <summary>清掉默认场景。当前桌面正贴着它就把桌面收回系统壁纸，歌曲场景不受影响。</summary>
-    public async Task<string?> ClearDefaultSceneAsync()
+    /// <summary>清空共用默认场景列表。includeMonitorOverrides 为 true 时同时清空所有扩展屏独立覆盖。</summary>
+    public async Task<string?> ClearDefaultSceneAsync(bool includeMonitorOverrides = false)
     {
         await _gate.WaitAsync();
         try
         {
             var settings = Settings;
-            settings.DefaultScenePath = string.Empty;
-            settings.DefaultSceneTitle = string.Empty;
-            settings.DefaultSceneType = nameof(SceneResourceType.Video);
+            settings.DefaultScenePlaylist.Clear();
+            if (includeMonitorOverrides) settings.DefaultSceneMonitorOverrides.Clear();
+            _defaultSceneIndex = 0;
+            SyncPrimaryDefaultSceneFields(settings);
 
             _settings.Save(settings);
             SettingsChanged?.Invoke(this, settings);
+            ResetDefaultSceneRotateTimer();
 
             if (IsDesktopScene(_state.CurrentScene))
             {
-                _manualOverride = false;
-                _previewLastPos = -1;
-                _syncedPlaying = null;
-                await CloseWallpaperAsync();
+                var (_, _, scene) = await ApplyDefaultScenesLockedAsync();
+                if (scene is null)
+                {
+                    _manualOverride = false;
+                    _previewLastPos = -1;
+                    _syncedPlaying = null;
+                }
 
                 Publish(_state with
                 {
-                    CurrentScene = null,
+                    CurrentScene = scene,
                     WallpaperError = null,
-                    DecisionReason = "已清除桌面默认场景",
+                    DecisionReason = scene is null ? "已清除桌面默认场景" : "已清空共用默认场景，保留各屏独立壁纸",
                     UpdatedAt = DateTimeOffset.Now
                 });
             }
@@ -1704,7 +2189,7 @@ public sealed class RadioRuntime : IDisposable
         catch (Exception exception)
         {
             RadioLog.Warn("清除桌面默认场景失败", exception);
-            return exception.Message;
+            return FriendlyError.Format(exception);
         }
         finally
         {
@@ -1721,8 +2206,7 @@ public sealed class RadioRuntime : IDisposable
             return (null, null);
         }
 
-        var scene = BuildDefaultScene();
-        var (success, error) = await SwitchWallpaperAsync($"桌面 / {scene.Name}", scene.ResourcePath, scene.ResourceType, loadOffset: false);
+        var (success, error, scene) = await ApplyDefaultScenesLockedAsync();
         if (success) return (scene, null);
 
         // 默认场景都起不来时别把旧画面留在桌面上，直接收掉。
@@ -1755,7 +2239,7 @@ public sealed class RadioRuntime : IDisposable
         _manualWallpaperPaused = false;
         if (IsDesktopScene(_state.CurrentScene))
         {
-            await ClearDefaultSceneAsync();
+            await ClearDefaultSceneAsync(includeMonitorOverrides: true);
             return;
         }
 
@@ -2351,8 +2835,7 @@ public sealed class RadioRuntime : IDisposable
             }
             else if (decision.ShouldSwitch && decision.Target is not null && !_manualOverride)
             {
-                var (success, error) = await SwitchWallpaperAsync(
-                    $"{decision.Target.WorkName} / {decision.Target.Name}", decision.Target.ResourcePath, decision.Target.ResourceType);
+                var (success, error) = await SwitchSceneWithMonitorsLockedAsync(decision.Target);
 
                 if (success) currentScene = decision.Target;
                 else wallpaperError = $"{decision.Target.Name}：{error}";
@@ -2624,6 +3107,8 @@ public sealed class RadioRuntime : IDisposable
 
         _lifetime.Cancel();
         CancelAppleOriginalMatch();
+        _defaultSceneRotateTimer?.Dispose();
+        _defaultSceneRotateTimer = null;
         _monitor.Dispose();
         _appleClock.Dispose();
         _qqDurations.Dispose();

@@ -12,7 +12,7 @@ namespace DimensionalRadio.Plugins.Lyrics;
 /// 设置项都声明在这里，宿主照着画界面 —— 加源、加清洗开关只动这个文件，不用碰主程序。
 /// 所有源都拿不到就什么都不交，界面显示什么由宿主决定。
 /// </summary>
-public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNoticePlugin
+public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNoticePlugin, IDisposable
 {
     /// <summary>插件独有引入的第三方开源库（与主程序共用的运行时库不再重复声明）。</summary>
     public IReadOnlyList<OssNotice> OpenSourceNotices =>
@@ -81,6 +81,14 @@ public sealed class LyricsPlugin : ILyricsPlugin, IOpenSourcePlugin, ILegalNotic
         _context = context;
         LyricsSources.Log = message => context.Log(message);
         _context.Log("歌词插件已就绪");
+    }
+
+    public void Dispose()
+    {
+        LyricsSources.Log = null;
+        _context = null;
+        IntegratedLyricsSource.DisposeHttp();
+        LrclibClient.DisposeHttp();
     }
 
     public async Task<bool> OnTrackChangedAsync(LyricRequest request, ILyricsSink sink,

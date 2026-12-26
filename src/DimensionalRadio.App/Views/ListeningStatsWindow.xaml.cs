@@ -855,7 +855,7 @@ public partial class ListeningStatsWindow : Window
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"复制失败：{ex.Message}";
+            StatusText.Text = $"复制失败：{FriendlyError.Format(ex)}";
         }
     }
 
@@ -887,7 +887,7 @@ public partial class ListeningStatsWindow : Window
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"保存失败：{ex.Message}";
+            StatusText.Text = $"保存失败：{FriendlyError.Format(ex)}";
         }
     }
 

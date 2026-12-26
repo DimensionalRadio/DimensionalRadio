@@ -16,6 +16,11 @@ internal sealed class VirtualizingUniformGrid : VirtualizingPanel, IScrollInfo
         new FrameworkPropertyMetadata(3, FrameworkPropertyMetadataOptions.AffectsMeasure),
         value => (int)value >= 1);
 
+    public static readonly DependencyProperty ContentPaddingProperty = DependencyProperty.Register(
+        nameof(ContentPadding), typeof(Thickness), typeof(VirtualizingUniformGrid),
+        new FrameworkPropertyMetadata(new Thickness(0),
+            FrameworkPropertyMetadataOptions.AffectsMeasure | FrameworkPropertyMetadataOptions.AffectsArrange));
+
     private const double LineDelta = 48;
     private const double WheelDelta = 48 * 3;
     private const int OverscanRows = 2;
@@ -33,6 +38,12 @@ internal sealed class VirtualizingUniformGrid : VirtualizingPanel, IScrollInfo
     {
         get => (int)GetValue(ColumnsProperty);
         set => SetValue(ColumnsProperty, value);
+    }
+
+    public Thickness ContentPadding
+    {
+        get => (Thickness)GetValue(ContentPaddingProperty);
+        set => SetValue(ContentPaddingProperty, value);
     }
 
     public ScrollViewer? ScrollOwner { get; set; }
@@ -63,9 +74,11 @@ internal sealed class VirtualizingUniformGrid : VirtualizingPanel, IScrollInfo
 
         EnsureRowHeights(count, columns);
 
+        var pad = ContentPadding;
         var viewportWidth = double.IsInfinity(availableSize.Width) ? 0 : availableSize.Width;
         var viewportHeight = double.IsInfinity(availableSize.Height) ? 0 : availableSize.Height;
-        var cellWidth = viewportWidth / columns;
+        var usableWidth = Math.Max(0, viewportWidth - pad.Left - pad.Right);
+        var cellWidth = usableWidth / columns;
 
         // 第一遍用上一轮的行高估可见区间；量完发现行高变了，就按新行高再来一遍。
         for (var pass = 0; pass < 2; pass++)
@@ -76,7 +89,8 @@ internal sealed class VirtualizingUniformGrid : VirtualizingPanel, IScrollInfo
         }
 
         var rows = RowCount(count, columns);
-        UpdateScrollInfo(new Size(viewportWidth, RowTop(rows)), new Size(viewportWidth, viewportHeight));
+        var extentHeight = rows > 0 ? RowTop(rows) + pad.Bottom : 0;
+        UpdateScrollInfo(new Size(viewportWidth, extentHeight), new Size(viewportWidth, viewportHeight));
 
         return new Size(viewportWidth, Math.Min(viewportHeight, _extent.Height));
     }
@@ -85,7 +99,8 @@ internal sealed class VirtualizingUniformGrid : VirtualizingPanel, IScrollInfo
     {
         var generator = ItemContainerGenerator;
         var columns = Columns;
-        var cellWidth = finalSize.Width / columns;
+        var pad = ContentPadding;
+        var cellWidth = Math.Max(0, finalSize.Width - pad.Left - pad.Right) / columns;
 
         for (var i = 0; i < InternalChildren.Count; i++)
         {
@@ -95,7 +110,7 @@ internal sealed class VirtualizingUniformGrid : VirtualizingPanel, IScrollInfo
 
             var row = itemIndex / columns;
             var column = itemIndex % columns;
-            child.Arrange(new Rect(column * cellWidth, RowTop(row) - _offset.Y, cellWidth, RowHeight(row)));
+            child.Arrange(new Rect(pad.Left + column * cellWidth, RowTop(row) - _offset.Y, cellWidth, RowHeight(row)));
         }
 
         return finalSize;
@@ -306,7 +321,7 @@ internal sealed class VirtualizingUniformGrid : VirtualizingPanel, IScrollInfo
 
     private double RowTop(int row)
     {
-        var top = 0.0;
+        var top = ContentPadding.Top;
         var limit = Math.Min(row, _rowHeights.Length);
         for (var i = 0; i < limit; i++)
             top += RowHeight(i);

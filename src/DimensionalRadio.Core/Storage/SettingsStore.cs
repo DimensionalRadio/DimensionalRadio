@@ -6,6 +6,23 @@ using DimensionalRadio.Core.Show;
 
 namespace DimensionalRadio.Core.Storage;
 
+/// <summary>默认场景列表中的单条壁纸记录。</summary>
+public sealed class DefaultSceneEntry
+{
+    public string Path { get; set; } = string.Empty;
+    public string Type { get; set; } = nameof(SceneResourceType.Video);
+    public string Title { get; set; } = string.Empty;
+
+    public DefaultSceneEntry Clone() => new() { Path = Path, Type = Type, Title = Title };
+}
+
+/// <summary>默认场景列表轮播顺序。</summary>
+public enum DefaultScenePlaylistOrder
+{
+    Sequential = 0,
+    Shuffle = 1
+}
+
 /// <summary>切歌通知的屏幕停靠位置（6 个锚点）。</summary>
 public enum TrackToastPosition
 {
@@ -166,6 +183,21 @@ public sealed class RadioSettings
     /// <summary>默认场景在壁纸中心显示的名字。</summary>
     public string DefaultSceneTitle { get; set; } = string.Empty;
 
+    /// <summary>默认场景轮播列表；为空时兼容旧版单条 DefaultScenePath。</summary>
+    public List<DefaultSceneEntry> DefaultScenePlaylist { get; set; } = [];
+
+    /// <summary>默认场景自动轮播间隔（分钟），0 表示关闭自动轮播。</summary>
+    public int DefaultScenePlaylistIntervalMinutes { get; set; } = 0;
+
+    /// <summary>默认场景自动轮播顺序（顺序 / 随机）。</summary>
+    public DefaultScenePlaylistOrder DefaultScenePlaylistOrder { get; set; } = DefaultScenePlaylistOrder.Sequential;
+
+    /// <summary>按显示器编号单独指定的默认场景覆盖；未指定的显示器自动跟随共用默认场景。</summary>
+    public Dictionary<int, DefaultSceneEntry> DefaultSceneMonitorOverrides { get; set; } = [];
+
+    /// <summary>在场景库中设置为「不显示壁纸」的显示器编号列表。</summary>
+    public List<int> DisabledWallpaperMonitors { get; set; } = [];
+
     /// <summary>启动时清掉下载目录里好几天没用过、也没绑成场景的 B 站视频。壁纸中心视频和网页壁纸不在这项里删。</summary>
     public bool CleanUnusedVideos { get; set; } = true;
 
@@ -192,6 +224,9 @@ public sealed class RadioSettings
 
     /// <summary>触发自动节能条件后的壁纸动作（暂停画面 / 停止并释放内存）。</summary>
     public WallpaperPauseAction WallpaperPauseAction { get; set; } = WallpaperPauseAction.Pause;
+
+    /// <summary>仅在检测到媒体播放源时启动桌面演出；无媒体源时彻底释放演出层，检测到播放源后自动重载。</summary>
+    public bool ShowOnlyWhenMediaActive { get; set; }
 
     /// <summary>总开关：允许次元电台接管 RGB 设备。</summary>
     public bool LightingTakeoverEnabled { get; set; } = true;
@@ -252,6 +287,9 @@ public sealed class RadioSettings
 
     /// <summary>任务栏控制器优先显示当前实时歌词。</summary>
     public bool TaskbarControllerShowLyrics { get; set; } = true;
+
+    /// <summary>任务栏控制器实时歌词时的副行显示内容。</summary>
+    public LyricSubLineMode TaskbarControllerSubLineMode { get; set; } = LyricSubLineMode.TrackInfo;
 
     /// <summary>任务栏控制器停靠基准（自动避让、靠右贴托盘或靠左）。</summary>
     public TaskbarControllerPosition TaskbarControllerPosition { get; set; } = TaskbarControllerPosition.Auto;
@@ -334,6 +372,9 @@ public sealed class RadioSettings
     /// <summary>通知形态：默认切歌才弹，也可以常驻显示当前歌词。</summary>
     public ToastDisplayMode TrackToastDisplayMode { get; set; } = ToastDisplayMode.OnTrackChange;
 
+    /// <summary>通知常驻歌词条的副行显示内容。</summary>
+    public LyricSubLineMode TrackToastSubLineMode { get; set; } = LyricSubLineMode.TranslationOrRomanization;
+
     /// <summary>点击通知的动作。</summary>
     public TrackToastClickAction TrackToastClickAction { get; set; } = TrackToastClickAction.OpenNowPlaying;
 
@@ -395,6 +436,11 @@ public sealed class RadioSettings
         copy.WallpaperMonitors = [.. WallpaperMonitors];
         copy.ShowMonitors = [.. ShowMonitors];
         copy.TrackToastMonitorPositions = new Dictionary<int, TrackToastPosition>(TrackToastMonitorPositions);
+        copy.DefaultScenePlaylist = [.. DefaultScenePlaylist.Select(e => e.Clone())];
+        copy.DefaultSceneMonitorOverrides = DefaultSceneMonitorOverrides.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value.Clone());
+        copy.DisabledWallpaperMonitors = [.. DisabledWallpaperMonitors];
         copy.ShowPresets = [.. ShowPresets];
         copy.WallpaperPropertyValues = WallpaperPropertyValues.ToDictionary(
             pair => pair.Key,
@@ -414,6 +460,28 @@ public sealed class RadioSettings
 
     /// <summary>演出实际要铺的显示器编号，去重升序；一块都没有就退回旧字段或主屏。</summary>
     public IReadOnlyList<int> EffectiveShowMonitors() => NormalizeMonitors(ShowMonitors, ShowMonitor);
+
+    /// <summary>返回所有未被设为「不显示壁纸」的在线显示器编号（升序）。</summary>
+    public IReadOnlyList<int> EnabledWallpaperMonitors(int monitorCount)
+    {
+        var total = Math.Max(1, monitorCount);
+        var disabled = DisabledWallpaperMonitors?.ToHashSet() ?? [];
+        var list = new List<int>(total);
+        for (var i = 0; i < total; i++)
+        {
+            if (!disabled.Contains(i)) list.Add(i);
+        }
+        return list;
+    }
+
+    /// <summary>当前生效的默认场景列表：优先返回轮播列表，否则兼容旧版单条默认场景。</summary>
+    public IReadOnlyList<DefaultSceneEntry> EffectiveDefaultSceneList()
+    {
+        if (DefaultScenePlaylist.Count > 0) return DefaultScenePlaylist;
+        if (!string.IsNullOrWhiteSpace(DefaultScenePath))
+            return [new DefaultSceneEntry { Path = DefaultScenePath, Type = DefaultSceneType, Title = DefaultSceneTitle }];
+        return [];
+    }
 
     private static IReadOnlyList<int> NormalizeMonitors(List<int>? monitors, int legacy)
     {
@@ -452,6 +520,12 @@ public sealed class RadioSettings
 
     /// <summary>用户最近一次同意的隐私政策版本；与 <see cref="CurrentPrivacyPolicyVersion"/> 不一致时启动弹窗提示重新确认。</summary>
     public string AcceptedPrivacyPolicyVersion { get; set; } = string.Empty;
+
+    /// <summary>当前随程序发布的特供壁纸使用说明版本（调整规则文案需要重新确认时同步更新）。</summary>
+    public const string CurrentExclusiveWallpaperTermsVersion = "2026-12-26";
+
+    /// <summary>用户最近一次同意的特供壁纸使用说明版本。</summary>
+    public string AcceptedExclusiveWallpaperTermsVersion { get; set; } = string.Empty;
 
     /// <summary>是否发送匿名使用统计（仅上报软件版本、语言、匿名启动计数与脱敏崩溃摘要）。</summary>
     public bool TelemetryEnabled { get; set; } = true;
@@ -626,6 +700,17 @@ public enum WallpaperVideoLoadMode
 {
     MemoryCache,
     Disk
+}
+
+/// <summary>任务栏控制器与常驻歌词通知的副行显示内容。数值按存盘用，只能追加不能重排。</summary>
+public enum LyricSubLineMode
+{
+    TranslationOrRomanization,
+    TranslationOnly,
+    RomanizationOnly,
+    TrackInfo,
+    ArtistOnly,
+    Off
 }
 
 /// <summary>任务栏控制器停靠位置。数值按存盘用，只能追加不能重排。</summary>

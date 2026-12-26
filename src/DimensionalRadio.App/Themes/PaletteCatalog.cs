@@ -107,20 +107,20 @@ internal static class PaletteCatalog
         "Dark", "暗夜靛蓝", 0,
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["BgBrush"] = "#101116",
-            ["PanelBrush"] = "#191B23",
-            ["PanelAltBrush"] = "#222530",
-            ["TextBrush"] = "#F1F1F5",
-            ["MutedBrush"] = "#9295A3",
-            ["AccentBrush"] = "#8B9CF6",
-            ["AccentSoftBrush"] = "#2A8B9CF6",
-            ["BorderBrush"] = "#2D303C",
+            ["BgBrush"] = "#0B0D13",
+            ["PanelBrush"] = "#141722",
+            ["PanelAltBrush"] = "#1C2030",
+            ["TextBrush"] = "#F3F4F8",
+            ["MutedBrush"] = "#8E94A8",
+            ["AccentBrush"] = "#7C8CFF",
+            ["AccentSoftBrush"] = "#267C8CFF",
+            ["BorderBrush"] = "#262B3E",
             ["DangerBrush"] = "#E0787D",
             ["OkBrush"] = "#7BC49A",
-            ["HoverBrush"] = "#14FFFFFF",
-            ["TrackBrush"] = "#1FFFFFFF",
-            ["ScrollThumbBrush"] = "#3A3E4C",
-            ["ScrollThumbHoverBrush"] = "#4A4F60",
+            ["HoverBrush"] = "#16FFFFFF",
+            ["TrackBrush"] = "#1EFFFFFF",
+            ["ScrollThumbBrush"] = "#363B4E",
+            ["ScrollThumbHoverBrush"] = "#4A5068",
             ["OnAccentBrush"] = "#0E0F14"
         });
 

@@ -23,7 +23,27 @@ internal static class IntegratedLyricsSource
 
     private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan SourceBudget = TimeSpan.FromSeconds(4);
-    private static readonly HttpClient Http = CreateHttp();
+    private static readonly object HttpLock = new();
+    private static HttpClient? _http;
+
+    private static HttpClient Http
+    {
+        get
+        {
+            lock (HttpLock) return _http ??= CreateHttp();
+        }
+    }
+
+    public static void DisposeHttp()
+    {
+        HttpClient? client;
+        lock (HttpLock)
+        {
+            client = _http;
+            _http = null;
+        }
+        client?.Dispose();
+    }
 
     // PetitLyrics 的 LSY 二进制布局，字段位置来自实际抓包。
     private const int LsyKeySwitchFlagOffset = 0x19;
@@ -480,7 +500,8 @@ internal static class IntegratedLyricsSource
     {
         var client = new HttpClient(new SocketsHttpHandler
         {
-            AutomaticDecompression = System.Net.DecompressionMethods.All
+            AutomaticDecompression = System.Net.DecompressionMethods.All,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
         })
         {
             Timeout = HttpTimeout

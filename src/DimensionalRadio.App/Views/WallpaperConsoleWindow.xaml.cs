@@ -35,7 +35,7 @@ public partial class WallpaperConsoleWindow : Window
 
     private const int GwlExStyle = -20;
     private const int WsExToolWindow = 0x00000080;
-    private const int WsExNoActivate = 0x00000010;
+    private const int WsExNoActivate = 0x08000000;
 
     private const int WmNcHitTest = 0x0084;
     private const int HtClient = 1;

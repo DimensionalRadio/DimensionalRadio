@@ -31,7 +31,22 @@ public sealed record Scene(
     string ResourcePath,
     SceneResourceType ResourceType,
     bool IsEnabled,
-    bool IsDefault);
+    bool IsDefault,
+    string? TargetMonitors = null)
+{
+    /// <summary>解析目标显示器编号列表；空或 null 表示投放到全部启用屏幕。</summary>
+    public static IReadOnlyList<int>? ParseTargetMonitors(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var list = raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => int.TryParse(s, out var idx) && idx >= 0 ? idx : -1)
+            .Where(idx => idx >= 0)
+            .Distinct()
+            .Order()
+            .ToList();
+        return list.Count > 0 ? list : null;
+    }
+}
 
 /// <summary>匹配是怎么得出的，界面上直接说清楚来源。</summary>
 public enum MatchKind

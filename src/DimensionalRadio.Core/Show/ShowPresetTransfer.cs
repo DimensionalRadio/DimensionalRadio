@@ -230,8 +230,9 @@ public static class ShowPresetTransfer
                 var key = element.ImagePath[AssetPrefix.Length..];
                 element.ImagePath = extractedPaths.TryGetValue(key, out var path) ? path : string.Empty;
             }
-            else if (!File.Exists(element.ImagePath))
+            else
             {
+                // 安全边界：共享演出包不允许携带任意本机/UNC 图片路径，避免触发 SMB 外联泄露凭据。
                 element.ImagePath = string.Empty;
             }
         }

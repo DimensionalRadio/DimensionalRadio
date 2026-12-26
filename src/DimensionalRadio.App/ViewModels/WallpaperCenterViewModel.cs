@@ -42,6 +42,8 @@ public sealed class WallpaperEntry
     [JsonPropertyName("md5")] public string Md5 { get; set; } = string.Empty;
 
     [JsonPropertyName("kind")] public string Kind { get; set; } = "video";
+    [JsonPropertyName("exclusive")] public bool Exclusive { get; set; }
+    [JsonPropertyName("aiGenerated")] public bool AiGenerated { get; set; }
     [JsonPropertyName("tags")] public List<string> Tags { get; set; } = [];
 }
 
@@ -61,6 +63,17 @@ public sealed partial class WallpaperCard(WallpaperEntry entry) : ObservableObje
     public bool HasAuthorLine => !string.IsNullOrWhiteSpace(AuthorLine);
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     public bool HasTags => Entry.Tags.Count > 0;
+
+    /// <summary>是否为次元电台特供壁纸（支持 JSON 字段、标签或 .drvid 直链）。</summary>
+    public bool IsExclusive =>
+        Entry.Exclusive ||
+        Entry.Tags.Any(t => string.Equals(t, "特供", StringComparison.OrdinalIgnoreCase)) ||
+        Entry.Download.Contains(DrVidPackager.FileExtension, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>是否为 AI 辅助生成壁纸（支持 JSON 字段或 AI 标签）。</summary>
+    public bool IsAiGenerated =>
+        Entry.AiGenerated ||
+        Entry.Tags.Any(t => string.Equals(t, "AI", StringComparison.OrdinalIgnoreCase));
 
     public string SizeText => Entry.SizeBytes > 0 ? $"{Entry.SizeBytes / 1048576.0:0.#} MB" : string.Empty;
 
@@ -154,6 +167,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     private readonly PluginHost _plugins;
     private readonly QqShareClient _qq = new();
     private readonly List<WallpaperCard> _allWallpapers = [];
+    private readonly List<VideoItemVm> _allLocalVideos = [];
     private readonly HashSet<WallpaperCard> _onlineActive = [];
     private readonly VideoMetadataViewportLoader _localMetadata;
     private readonly object _indexLock = new();
@@ -200,14 +214,25 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     public ObservableCollection<WallpaperCard> Wallpapers { get; } = [];
     public ObservableCollection<VideoItemVm> LocalVideos { get; } = [];
     public IReadOnlyList<string> Sections { get; } = [OnlineSection, LocalSection];
-    public IReadOnlyList<string> TagFilters { get; } = [AllTag, "推荐", "网页", "4K"];
+    public IReadOnlyList<string> TagFilters { get; } = [AllTag, "特供", "推荐", "网页", "4K"];
 
     [ObservableProperty] private string _selectedSection = OnlineSection;
     [ObservableProperty] private string _selectedTag = AllTag;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSearchQuery))]
+    [NotifyPropertyChangedFor(nameof(EmptyText))]
+    [NotifyPropertyChangedFor(nameof(LocalEmptyText))]
+    private string _searchQuery = string.Empty;
+    public bool HasSearchQuery => !string.IsNullOrWhiteSpace(SearchQuery);
+    [RelayCommand] private void ClearSearch() => SearchQuery = string.Empty;
     [ObservableProperty] private string _statusText = string.Empty;
     [ObservableProperty] private string _localSummary = "下载目录为空";
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private bool _isLocalLoading;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOnlineError))]
+    private string _onlineErrorText = string.Empty;
+    public bool HasOnlineError => !string.IsNullOrWhiteSpace(OnlineErrorText);
 
     /// <summary>右侧详情抽屉正在看的壁纸；null 时抽屉收起。</summary>
     [ObservableProperty] private WallpaperDetailVm? _selectedWallpaper;
@@ -235,7 +260,12 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     public bool IsLocalTab => SelectedSection == LocalSection;
     public bool IsEmpty => Wallpapers.Count == 0 && !IsLoading;
     public bool IsLocalEmpty => LocalVideos.Count == 0 && !IsLocalLoading;
-    public string EmptyText => _allWallpapers.Count == 0 ? "暂无壁纸" : "这个标签下暂无壁纸";
+    public string EmptyText => _allWallpapers.Count == 0
+        ? "暂无壁纸"
+        : HasSearchQuery ? "没有找到匹配的壁纸" : "这个标签下暂无壁纸";
+    public string LocalEmptyText => _allLocalVideos.Count == 0
+        ? "下载目录里还没有壁纸"
+        : HasSearchQuery ? "没有找到匹配的本地壁纸" : "下载目录里还没有壁纸";
     public string LocalFolder => _runtime.Settings.VideoDirectory;
 
     partial void OnSelectedSectionChanged(string value)
@@ -248,6 +278,12 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     }
 
     partial void OnSelectedTagChanged(string value) => ApplyFilter();
+
+    partial void OnSearchQueryChanged(string value)
+    {
+        ApplyFilter();
+        ApplyLocalFilter();
+    }
 
     partial void OnIsLoadingChanged(bool value)
     {
@@ -321,6 +357,20 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 return;
             }
         }
+        else if (DrVidPackager.IsDrVidFile(selectedPath))
+        {
+            try
+            {
+                var imported = PackageImportConfirm.PrepareUserDrVid(Application.Current?.MainWindow, selectedPath);
+                if (imported is null) return;
+                selectedPath = imported;
+            }
+            catch (Exception ex)
+            {
+                StatusText = $"导入 .drvid 失败：{ex.Message}";
+                return;
+            }
+        }
 
         var (type, resolvedPath, projectTitle) = WallpaperSource.ResolveSelection(selectedPath);
         var title = string.IsNullOrWhiteSpace(projectTitle) ? Path.GetFileNameWithoutExtension(resolvedPath) : projectTitle;
@@ -389,17 +439,40 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         if (IsLoading) return;
 
         IsLoading = true;
+        OnlineErrorText = string.Empty;
         StatusText = "正在拉取…";
         OnPropertyChanged(nameof(IsEmpty));
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, FeedUrl);
-            request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
-            using var response = await Http.SendAsync(request);
-            response.EnsureSuccessStatusCode();
+            var mirrors = new[] { _runtime.Settings.PluginMirror, PluginMirror.JsDelivr, PluginMirror.GhProxy, PluginMirror.GitHub }
+                .Distinct()
+                .ToArray();
 
-            var json = await response.Content.ReadAsStringAsync();
+            string? json = null;
+            Exception? lastError = null;
+            foreach (var mirror in mirrors)
+            {
+                var url = PluginCatalog.BuildRawUrl(mirror, FeedRepository, FeedBranch, FeedPath);
+                try
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                    request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
+                    using var response = await Http.SendAsync(request);
+                    response.EnsureSuccessStatusCode();
+                    json = await response.Content.ReadAsStringAsync();
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    RadioLog.Warn($"壁纸仓库线路 {mirror} 拉取失败，尝试下一线路：{url}", ex);
+                }
+            }
+
+            if (json is null)
+                throw lastError ?? new HttpRequestException("所有壁纸仓库线路均不可用");
+
             var document = JsonSerializer.Deserialize<WallpaperFeedDocument>(json, JsonOptions);
             var items = document?.Items ?? [];
             _onlineLoaded = true;
@@ -450,6 +523,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 JsonException => "仓库 JSON 格式不对",
                 _ => exception.Message
             };
+            OnlineErrorText = $"在线壁纸仓库加载失败：{StatusText}（可检查网络或切换仓库线路后重试）";
         }
         finally
         {
@@ -512,18 +586,71 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         return card;
     }
 
-    /// <summary>标签只做筛选，不改仓库里的原始顺序；4K 没打标签时按分辨率兜底。</summary>
+    /// <summary>标签与搜索词只做筛选，不改仓库里的原始顺序；4K 没打标签时按分辨率兜底。</summary>
     private void ApplyFilter()
     {
         ResetOnlineThumbnails();
         Wallpapers.Clear();
-        foreach (var card in _allWallpapers.Where(card => MatchesTag(card.Entry, SelectedTag)))
+        var terms = SplitSearchTerms(SearchQuery);
+        foreach (var card in _allWallpapers.Where(card => MatchesTag(card.Entry, SelectedTag) && MatchesSearch(card.Entry, terms)))
             Wallpapers.Add(card);
 
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(EmptyText));
         if (SelectedWallpaper is { IsOnline: true, Online: { } selected } && !Wallpapers.Contains(selected))
             SetSelectedWallpaper(null);
+    }
+
+    private void ApplyLocalFilter()
+    {
+        LocalVideos.Clear();
+        var terms = SplitSearchTerms(SearchQuery);
+        foreach (var item in _allLocalVideos.Where(item => MatchesLocalSearch(item, terms)))
+            LocalVideos.Add(item);
+
+        _localMetadata.Reset();
+        OnPropertyChanged(nameof(IsLocalEmpty));
+        OnPropertyChanged(nameof(LocalEmptyText));
+        if (SelectedWallpaper is { IsLocal: true, Local: { } selected } && !LocalVideos.Contains(selected))
+            SetSelectedWallpaper(null);
+    }
+
+    private static string[] SplitSearchTerms(string? query) =>
+        string.IsNullOrWhiteSpace(query)
+            ? []
+            : query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static bool MatchesSearch(WallpaperEntry entry, string[] terms)
+    {
+        if (terms.Length == 0) return true;
+        foreach (var term in terms)
+        {
+            var hit = entry.Title.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || entry.Author.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || entry.Description.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || entry.Resolution.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || (string.Equals(term, "特供", StringComparison.OrdinalIgnoreCase) &&
+                    (entry.Exclusive || entry.Download.Contains(DrVidPackager.FileExtension, StringComparison.OrdinalIgnoreCase)))
+                || (string.Equals(term, "AI", StringComparison.OrdinalIgnoreCase) && entry.AiGenerated)
+                || entry.Tags.Any(t => t.Contains(term, StringComparison.OrdinalIgnoreCase));
+            if (!hit) return false;
+        }
+        return true;
+    }
+
+    private static bool MatchesLocalSearch(VideoItemVm item, string[] terms)
+    {
+        if (terms.Length == 0) return true;
+        foreach (var term in terms)
+        {
+            var hit = item.FileName.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || item.BindingText.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || item.WebAuthor.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || item.WebDescription.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || item.FullPath.Contains(term, StringComparison.OrdinalIgnoreCase);
+            if (!hit) return false;
+        }
+        return true;
     }
 
     /// <summary>壁纸中心视图回调：只加载并保留当前在线列表视口附近的封面。</summary>
@@ -558,10 +685,20 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     public void UpdateLocalVisibleRange(int first, int last) =>
         _localMetadata.UpdateVisibleRange(LocalVideos, first, last);
 
+    /// <summary>主窗口收进托盘时释放全部在线与本地壁纸卡片缩略图缓存。</summary>
+    public void ReleaseIdleThumbnails()
+    {
+        UpdateOnlineVisibleRange(0, -1);
+        UpdateLocalVisibleRange(0, -1);
+    }
+
     private static bool MatchesTag(WallpaperEntry entry, string tag)
     {
         if (tag == AllTag) return true;
         if (entry.Tags.Any(value => string.Equals(value, tag, StringComparison.OrdinalIgnoreCase))) return true;
+
+        if (tag == "特供")
+            return entry.Exclusive || entry.Download.Contains(DrVidPackager.FileExtension, StringComparison.OrdinalIgnoreCase);
 
         return tag == "4K" &&
                (entry.Resolution.Contains("2160", StringComparison.OrdinalIgnoreCase) ||
@@ -594,9 +731,9 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             if (token.IsCancellationRequested) return;
 
             var selectedLocalPath = SelectedWallpaper?.Local?.FullPath;
-            LocalVideos.Clear();
-            foreach (var item in list) LocalVideos.Add(item);
-            _localMetadata.Reset();
+            _allLocalVideos.Clear();
+            _allLocalVideos.AddRange(list);
+            ApplyLocalFilter();
             RestoreDownloadedStates();
             RefreshDesktopFlags();
 
@@ -935,6 +1072,9 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             return;
         }
 
+        if (card.IsExclusive && !PackageImportConfirm.EnsureExclusiveWallpaperTermsAccepted(Application.Current?.MainWindow))
+            return;
+
         if (!card.HasLocalFile)
             await DownloadAsync(card);
 
@@ -972,6 +1112,9 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             RefreshDesktopFlags();
             return;
         }
+
+        if (item.IsExclusive && !PackageImportConfirm.EnsureExclusiveWallpaperTermsAccepted(Application.Current?.MainWindow))
+            return;
 
         if (!File.Exists(item.FullPath))
         {
@@ -1107,6 +1250,9 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     {
         if (card is null) return null;
 
+        if (card.IsExclusive && !PackageImportConfirm.EnsureExclusiveWallpaperTermsAccepted(Application.Current?.MainWindow))
+            return null;
+
         // 别处已经在下同一张，等它结束直接看结果，别再开一份。
         if (card.IsDownloading)
         {
@@ -1213,12 +1359,13 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         }
     }
 
-    /// <summary>在线网页壁纸如果下下来的是 .drweb，先解开再交给桌面引擎，装好后删掉下载目录里的包。</summary>
+    /// <summary>在线网页壁纸如果下下来的是 v1/普通 .drweb，先解开再交给桌面引擎；v2 独占加密 .drweb 保留原包走内存直读。</summary>
     private string? MaterializeDownloadedWeb(WallpaperEntry entry, string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return path;
         if (!string.Equals(entry.Kind, "web", StringComparison.OrdinalIgnoreCase)) return path;
         if (!path.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase)) return path;
+        if (WebWallpaperPackager.IsExclusiveEncrypted(path)) return path;
         var projectPath = WebWallpaperPackager.Import(path).ProjectJsonPath;
         WebWallpaperPackager.TryDeleteInstalledPackage(path, _runtime.Settings.VideoDirectory);
         return projectPath;
@@ -1291,9 +1438,14 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             throw new InvalidDataException("下载到的不是文件");
 
         var fileName = PickFileName(response, suggestedName, entry, url, response.RequestMessage?.RequestUri?.ToString() ?? url);
-        var target = existingPath is not null && File.Exists(existingPath)
+        var safeExisting = existingPath is not null &&
+                           AppPaths.IsInside(folder, existingPath) &&
+                           File.Exists(existingPath)
             ? existingPath
-            : UniquePath(folder, fileName);
+            : null;
+        var target = safeExisting ?? UniquePath(folder, fileName);
+        if (!AppPaths.IsInside(folder, target))
+            throw new InvalidDataException("壁纸保存路径越界，已拒绝下载");
         var temp = target + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
 
         try
@@ -1409,11 +1561,15 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         return stem + extension.ToLowerInvariant();
     }
 
+    private static readonly HashSet<string> AllowedDownloadExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".webm", ".mkv", ".mov", ".flv", ".m4v", ".drvid",
+        ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif",
+        ".drweb", ".html", ".htm"
+    };
+
     private static bool IsValidMediaExtension(string? ext) =>
-        !string.IsNullOrWhiteSpace(ext) &&
-        ext.Length is >= 2 and <= 6 &&
-        ext[0] == '.' &&
-        ext.Skip(1).All(char.IsAsciiLetterOrDigit);
+        !string.IsNullOrWhiteSpace(ext) && AllowedDownloadExtensions.Contains(ext);
 
     private static string? ContentDispositionName(HttpResponseMessage response)
     {

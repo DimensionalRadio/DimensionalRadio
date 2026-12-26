@@ -238,13 +238,14 @@ public sealed class LibraryStore
             );
 
             CREATE TABLE IF NOT EXISTS scenes (
-                id            INTEGER PRIMARY KEY AUTOINCREMENT,
-                work_id       INTEGER NOT NULL REFERENCES works(id) ON DELETE CASCADE,
-                name          TEXT NOT NULL,
-                resource_path TEXT NOT NULL DEFAULT '',
-                resource_type TEXT NOT NULL DEFAULT 'Video',
-                is_enabled    INTEGER NOT NULL DEFAULT 1,
-                is_default    INTEGER NOT NULL DEFAULT 0
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                work_id         INTEGER NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+                name            TEXT NOT NULL,
+                resource_path   TEXT NOT NULL DEFAULT '',
+                resource_type   TEXT NOT NULL DEFAULT 'Video',
+                is_enabled      INTEGER NOT NULL DEFAULT 1,
+                is_default      INTEGER NOT NULL DEFAULT 0,
+                target_monitors TEXT
             );
 
             CREATE TABLE IF NOT EXISTS scene_track_relations (
@@ -278,8 +279,23 @@ public sealed class LibraryStore
             CREATE INDEX IF NOT EXISTS ix_tracks_title ON tracks(title_key);
             CREATE INDEX IF NOT EXISTS ix_scenes_work ON scenes(work_id);
             CREATE INDEX IF NOT EXISTS ix_history_time ON play_history(played_at DESC);
+            CREATE INDEX IF NOT EXISTS ix_work_aliases_work ON work_aliases(work_id);
+            CREATE INDEX IF NOT EXISTS ix_relations_work ON track_work_relations(work_id);
+            CREATE INDEX IF NOT EXISTS ix_relations_track ON track_work_relations(track_id);
             """;
         command.ExecuteNonQuery();
+
+        // 兼容老版本曲库：安全补列 scenes.target_monitors。
+        try
+        {
+            using var alter = connection.CreateCommand();
+            alter.CommandText = "ALTER TABLE scenes ADD COLUMN target_monitors TEXT;";
+            alter.ExecuteNonQuery();
+        }
+        catch
+        {
+            // 列已存在时忽略。
+        }
     }
 
     // ---------------------------------------------------------------- 壁纸偏差
@@ -948,7 +964,7 @@ public sealed class LibraryStore
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT s.id, s.work_id, w.name, s.name, s.resource_path, s.resource_type, s.is_enabled, s.is_default
+            SELECT s.id, s.work_id, w.name, s.name, s.resource_path, s.resource_type, s.is_enabled, s.is_default, s.target_monitors
             FROM scenes s
             JOIN works w ON w.id = s.work_id
             WHERE (@work IS NULL OR s.work_id = @work)
@@ -968,7 +984,8 @@ public sealed class LibraryStore
                 reader.GetString(4),
                 Enum.TryParse<SceneResourceType>(reader.GetString(5), out var type) ? type : SceneResourceType.Video,
                 reader.GetInt64(6) != 0,
-                reader.GetInt64(7) != 0));
+                reader.GetInt64(7) != 0,
+                reader.IsDBNull(8) ? null : reader.GetString(8)));
         }
 
         return scenes;
@@ -984,7 +1001,7 @@ public sealed class LibraryStore
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT s.id, s.work_id, w.name, s.name, s.resource_path, s.resource_type, s.is_enabled, s.is_default
+            SELECT s.id, s.work_id, w.name, s.name, s.resource_path, s.resource_type, s.is_enabled, s.is_default, s.target_monitors
             FROM scene_track_relations r
             JOIN scenes s ON s.id = r.scene_id
             JOIN works w ON w.id = s.work_id
@@ -1005,7 +1022,8 @@ public sealed class LibraryStore
             reader.GetString(4),
             Enum.TryParse<SceneResourceType>(reader.GetString(5), out var type) ? type : SceneResourceType.Video,
             reader.GetInt64(6) != 0,
-            reader.GetInt64(7) != 0);
+            reader.GetInt64(7) != 0,
+            reader.IsDBNull(8) ? null : reader.GetString(8));
     }
 
     public int CreateScene(int workId, string name, string resourcePath, SceneResourceType type, bool isDefault)
@@ -1044,7 +1062,7 @@ public sealed class LibraryStore
         command.Transaction = transaction;
         command.CommandText = """
             UPDATE scenes
-            SET name = @name, resource_path = @path, resource_type = @type, is_enabled = @enabled, is_default = @default
+            SET name = @name, resource_path = @path, resource_type = @type, is_enabled = @enabled, is_default = @default, target_monitors = @monitors
             WHERE id = @id;
             """;
         command.Parameters.AddWithValue("@name", scene.Name.Trim());
@@ -1052,6 +1070,7 @@ public sealed class LibraryStore
         command.Parameters.AddWithValue("@type", scene.ResourceType.ToString());
         command.Parameters.AddWithValue("@enabled", scene.IsEnabled ? 1 : 0);
         command.Parameters.AddWithValue("@default", scene.IsDefault ? 1 : 0);
+        command.Parameters.AddWithValue("@monitors", string.IsNullOrWhiteSpace(scene.TargetMonitors) ? DBNull.Value : scene.TargetMonitors);
         command.Parameters.AddWithValue("@id", scene.Id);
         command.ExecuteNonQuery();
 

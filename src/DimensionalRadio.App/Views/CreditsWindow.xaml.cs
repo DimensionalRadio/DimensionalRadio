@@ -17,6 +17,8 @@ public partial class CreditsWindow : Window
     private static readonly ConcurrentDictionary<string, ImageSource> AvatarCache = new(StringComparer.Ordinal);
     private static readonly IEasingFunction EaseOut = new CubicEase { EasingMode = EasingMode.EaseOut };
 
+    internal static void ClearAvatarCache() => AvatarCache.Clear();
+
     private sealed class TesterCreditItem(string name, string qq, string note) : INotifyPropertyChanged
     {
         private ImageSource? _avatar;

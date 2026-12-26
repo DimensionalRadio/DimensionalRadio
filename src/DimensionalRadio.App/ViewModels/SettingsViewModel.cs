@@ -39,6 +39,10 @@ public sealed record ToastDisplayModeOption(ToastDisplayMode Value, string Label
 {
     public override string ToString() => Label;
 }
+public sealed record LyricSubLineModeOption(LyricSubLineMode Value, string Label)
+{
+    public override string ToString() => Label;
+}
 public sealed record TrackToastSeekStyleOption(TrackToastSeekStyle Value, string Label)
 {
     public override string ToString() => Label;
@@ -314,7 +318,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     public bool SupportsNvidiaVsr => GpuCapabilities.Current.SupportsNvidiaVsr;
     public bool SupportsNvidiaRtxHdr => GpuCapabilities.Current.SupportsNvidiaRtxHdr;
     public bool SupportsIntelVsr => GpuCapabilities.Current.SupportsIntelVsr;
-    [ObservableProperty] private ObservableCollection<MonitorOption> _wallpaperMonitorOptions = [];
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsWallpaperScaleFill))]
     [NotifyPropertyChangedFor(nameof(IsWallpaperScaleFit))]
@@ -444,6 +447,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     /// <summary>任务栏控制器：贴合任务栏空白区的常驻迷你控制条。</summary>
     [ObservableProperty] private bool _taskbarControllerEnabled;
     [ObservableProperty] private bool _taskbarControllerShowLyrics = true;
+    [ObservableProperty] private LyricSubLineModeOption _selectedTaskbarControllerSubLineMode = new(LyricSubLineMode.TrackInfo, "歌名 · 歌手");
     [ObservableProperty] private bool _taskbarControllerLocked;
     [ObservableProperty] private TaskbarControllerPosition _taskbarControllerPosition = TaskbarControllerPosition.Auto;
     [ObservableProperty] private TaskbarCoverProgressStyle _taskbarControllerCoverProgress = TaskbarCoverProgressStyle.Line;
@@ -481,6 +485,9 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAutoPauseRule))]
     private bool _pauseOnBattery;
+
+    [ObservableProperty]
+    private bool _showOnlyWhenMediaActive;
 
     public bool HasAutoPauseRule =>
         PauseOnBattery || (SelectedWallpaperPauseMode?.Value ?? WallpaperPauseMode.Off) != WallpaperPauseMode.Off;
@@ -558,39 +565,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     /// <summary>壁纸音量，0-100。</summary>
     [ObservableProperty] private double _wallpaperVolume = 70;
 
-    /// <summary>桌面默认场景的路径和显示名，设置页直接管理当前这一份。</summary>
-    [ObservableProperty] private string _defaultScenePath = string.Empty;
-    [ObservableProperty] private string _defaultSceneTitle = string.Empty;
-    [ObservableProperty] private string _defaultSceneNotice = string.Empty;
-
-    public bool HasDefaultScene => !string.IsNullOrWhiteSpace(DefaultScenePath);
-
-    public string DefaultSceneText
-    {
-        get
-        {
-            if (!HasDefaultScene) return "未设置";
-            var title = string.IsNullOrWhiteSpace(DefaultSceneTitle)
-                ? Path.GetFileNameWithoutExtension(DefaultScenePath)
-                : DefaultSceneTitle;
-            return File.Exists(DefaultScenePath) ? title : $"{title}（文件不存在）";
-        }
-    }
-
-    public string DefaultSceneActionText => HasDefaultScene ? "更换" : "选择";
-    public bool HasDefaultSceneNotice => !string.IsNullOrWhiteSpace(DefaultSceneNotice);
-
-    partial void OnDefaultScenePathChanged(string value) => NotifyDefaultScene();
-    partial void OnDefaultSceneTitleChanged(string value) => NotifyDefaultScene();
-    partial void OnDefaultSceneNoticeChanged(string value) => OnPropertyChanged(nameof(HasDefaultSceneNotice));
-
-    private void NotifyDefaultScene()
-    {
-        OnPropertyChanged(nameof(HasDefaultScene));
-        OnPropertyChanged(nameof(DefaultSceneText));
-        OnPropertyChanged(nameof(DefaultSceneActionText));
-    }
-
     /// <summary>通知开关、形态、位置、悬停行为、停留时长、多屏与全屏显示。</summary>
     [ObservableProperty] private bool _trackToastEnabled = true;
     [ObservableProperty]
@@ -598,6 +572,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [NotifyPropertyChangedFor(nameof(IsTrackToastDisplayOnChange))]
     [NotifyPropertyChangedFor(nameof(IsTrackToastDisplayPersistent))]
     private ToastDisplayModeOption _selectedTrackToastDisplayMode = new(ToastDisplayMode.OnTrackChange, "仅在切歌时显示");
+    [ObservableProperty] private LyricSubLineModeOption _selectedTrackToastSubLineMode = new(LyricSubLineMode.TranslationOrRomanization, "译文 / 罗马音");
 
     public bool IsTrackToastDisplayOnChange => SelectedTrackToastDisplayMode?.Value == ToastDisplayMode.OnTrackChange;
     public bool IsTrackToastDisplayPersistent => SelectedTrackToastDisplayMode?.Value == ToastDisplayMode.PersistentLyrics;
@@ -696,6 +671,16 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [
         new(ToastDisplayMode.OnTrackChange, "仅在切歌时显示"),
         new(ToastDisplayMode.PersistentLyrics, "常驻显示歌词")
+    ];
+
+    public IReadOnlyList<LyricSubLineModeOption> LyricSubLineModes { get; } =
+    [
+        new(LyricSubLineMode.TranslationOrRomanization, "译文 / 罗马音"),
+        new(LyricSubLineMode.TranslationOnly, "仅译文"),
+        new(LyricSubLineMode.RomanizationOnly, "仅罗马音"),
+        new(LyricSubLineMode.TrackInfo, "歌名 · 歌手"),
+        new(LyricSubLineMode.ArtistOnly, "仅歌手"),
+        new(LyricSubLineMode.Off, "不显示")
     ];
 
     // 下拉里的顺序：常用在前，"什么都不做"垫底。存盘走枚举数值，跟这里的排列无关，改顺序不动枚举。
@@ -830,8 +815,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
 
     /// <summary>插件自带的设置项。没有插件或者插件不声明设置时就是空的。</summary>
     [ObservableProperty] private IReadOnlyList<PluginSettingsGroup> _pluginGroups = [];
-
-    [ObservableProperty] private PluginSettingsGroup? _selectedPluginGroup;
 
     [ObservableProperty] private bool _hasPluginSettings;
 
@@ -1243,7 +1226,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         }
         catch (ThemePackageException exception)
         {
-            OnlineThemesStatus = $"在线同步失败（{exception.Message}）";
+            OnlineThemesStatus = $"在线同步失败（{FriendlyError.Format(exception, "网络或仓库暂不可用")}）";
             RadioLog.Warn($"读取在线样式包失败：{exception.Message}");
         }
         finally
@@ -1311,7 +1294,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         {
             RadioLog.Warn($"样式包安装失败：{entry.Name} — {exception.Message}");
             _downloads.Finish(task, "失败", failed: true);
-            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{entry.Name}」没有装成", exception.Message);
+            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{entry.Name}」没有装成", FriendlyError.Format(exception));
         }
         catch (UnauthorizedAccessException)
         {
@@ -1357,7 +1340,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         }
         catch (ThemePackageException exception)
         {
-            AppearanceNotice = exception.Message;
+            AppearanceNotice = FriendlyError.Format(exception);
         }
     }
 
@@ -1434,7 +1417,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private bool _showLightingTab;
     [ObservableProperty] private bool _showAppearanceTab;
     [ObservableProperty] private bool _showNotificationTab;
-    [ObservableProperty] private bool _showPluginsTab;
     [ObservableProperty] private bool _showHotkeysTab;
     [ObservableProperty] private bool _showStorageTab;
     [ObservableProperty] private bool _showAboutTab;
@@ -1460,7 +1442,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
-        ShowPluginsTab = false;
         ShowHotkeysTab = false;
         ShowStorageTab = false;
         ShowAboutTab = false;
@@ -1474,7 +1455,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
-        ShowPluginsTab = false;
         ShowHotkeysTab = false;
         ShowStorageTab = false;
         ShowAboutTab = false;
@@ -1488,7 +1468,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ShowLightingTab = true;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
-        ShowPluginsTab = false;
         ShowHotkeysTab = false;
         ShowStorageTab = false;
         ShowAboutTab = false;
@@ -1542,7 +1521,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ShowLightingTab = false;
         ShowAppearanceTab = true;
         ShowNotificationTab = false;
-        ShowPluginsTab = false;
         ShowHotkeysTab = false;
         ShowStorageTab = false;
         ShowAboutTab = false;
@@ -1557,21 +1535,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = true;
-        ShowPluginsTab = false;
-        ShowHotkeysTab = false;
-        ShowStorageTab = false;
-        ShowAboutTab = false;
-    }
-
-    [RelayCommand]
-    private void SelectPlugins()
-    {
-        ShowGeneralTab = false;
-        ShowWallpaperTab = false;
-        ShowLightingTab = false;
-        ShowAppearanceTab = false;
-        ShowNotificationTab = false;
-        ShowPluginsTab = true;
         ShowHotkeysTab = false;
         ShowStorageTab = false;
         ShowAboutTab = false;
@@ -1585,7 +1548,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
-        ShowPluginsTab = false;
         ShowHotkeysTab = true;
         ShowStorageTab = false;
         ShowAboutTab = false;
@@ -1599,7 +1561,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
-        ShowPluginsTab = false;
         ShowHotkeysTab = false;
         ShowStorageTab = true;
         ShowAboutTab = false;
@@ -1614,7 +1575,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ShowLightingTab = false;
         ShowAppearanceTab = false;
         ShowNotificationTab = false;
-        ShowPluginsTab = false;
         ShowHotkeysTab = false;
         ShowStorageTab = false;
         ShowAboutTab = true;
@@ -1745,15 +1705,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         ApplyAndSaveHotkeys();
     }
 
-    [RelayCommand]
-    private void SelectPluginGroup(PluginSettingsGroup group) => SelectedPluginGroup = group;
-
-    partial void OnSelectedPluginGroupChanged(PluginSettingsGroup? value)
-    {
-        foreach (var group in PluginGroups)
-            group.IsSelected = ReferenceEquals(group, value);
-    }
-
     /// <summary>全局搜索选中扩展或某条扩展设置时，通知宿主跳转到扩展中心并滑出对应抽屉。</summary>
     public event EventHandler<string>? OpenExtensionDrawerRequested;
 
@@ -1762,14 +1713,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         if (string.IsNullOrWhiteSpace(pluginId)) return null;
         if (PluginGroups.Count == 0 && _host.Loaded.Count > 0) Refresh();
         return PluginGroups.FirstOrDefault(g => string.Equals(g.Id, pluginId, StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>从扩展中心点齿轮跳过来时，切到「插件」分区并选中目标插件。</summary>
-    public void FocusPlugin(string pluginId)
-    {
-        SelectPlugins();
-        var match = PluginGroups.FirstOrDefault(g => string.Equals(g.Id, pluginId, StringComparison.OrdinalIgnoreCase));
-        if (match is not null) SelectedPluginGroup = match;
     }
 
     [RelayCommand]
@@ -1805,10 +1748,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.EnableNis = EnableNis;
         settings.EnableDeband = EnableDeband;
         settings.EnableIccColorManagement = EnableIccColorManagement;
-        var wallpaperMonitors = WallpaperMonitorOptions.Where(m => m.IsSelected).Select(m => m.Index).Order().ToList();
-        if (wallpaperMonitors.Count == 0) wallpaperMonitors.Add(0);
-        settings.WallpaperMonitors = wallpaperMonitors;
-        settings.WallpaperMonitor = wallpaperMonitors[0];
         settings.WallpaperScaleMode = SelectedWallpaperScaleMode?.Value ?? WallpaperScaleMode.Fill;
         settings.WallpaperTransition = SelectedWallpaperTransition?.Value ?? WallpaperTransitionStyle.Fade;
         settings.WallpaperVideoLoadMode = SelectedWallpaperVideoLoadMode?.Value ?? WallpaperVideoLoadMode.MemoryCache;
@@ -1840,6 +1779,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.DesktopLyricsAutoInverse = DesktopLyricsAutoInverse;
         settings.TaskbarControllerEnabled = TaskbarControllerEnabled;
         settings.TaskbarControllerShowLyrics = TaskbarControllerShowLyrics;
+        settings.TaskbarControllerSubLineMode = SelectedTaskbarControllerSubLineMode?.Value ?? LyricSubLineMode.TrackInfo;
         settings.TaskbarControllerLocked = TaskbarControllerLocked;
         settings.TaskbarControllerPosition = TaskbarControllerPosition;
         settings.TaskbarControllerCoverProgress = TaskbarControllerCoverProgress;
@@ -1854,6 +1794,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.WallpaperPauseMode = pauseMode;
         settings.PauseOnFullscreen = pauseMode != WallpaperPauseMode.Off;
         settings.PauseOnBattery = PauseOnBattery;
+        settings.ShowOnlyWhenMediaActive = ShowOnlyWhenMediaActive;
         settings.WallpaperPauseAction = WallpaperPauseAction;
         settings.LightingTakeoverEnabled = LightingTakeoverEnabled;
         settings.WallpaperLightingEnabled = WallpaperLightingEnabled;
@@ -1872,6 +1813,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.WallpaperVolume = Math.Clamp(WallpaperVolume, 0, 100);
         settings.TrackToastEnabled = TrackToastEnabled;
         settings.TrackToastDisplayMode = SelectedTrackToastDisplayMode?.Value ?? ToastDisplayMode.OnTrackChange;
+        settings.TrackToastSubLineMode = SelectedTrackToastSubLineMode?.Value ?? LyricSubLineMode.TranslationOrRomanization;
         settings.TrackToastClickAction = SelectedTrackToastClickAction?.Value ?? TrackToastClickAction.OpenNowPlaying;
         settings.TrackToastDurationSeconds = TrackToastDurationSeconds;
         settings.TrackToastPosition = TrackToastPosition;
@@ -1906,64 +1848,6 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         if (dialog.ShowDialog() != true) return;
 
         DownloadDirectory = dialog.FolderName;
-    }
-
-    /// <summary>选一个视频、图片或网页当桌面默认场景。</summary>
-    [RelayCommand]
-    private async Task BrowseDefaultSceneAsync()
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = "选择桌面默认场景",
-            Filter = WallpaperSource.BuildDialogFilter()
-        };
-
-        if (dialog.ShowDialog() != true) return;
-
-        var selectedPath = dialog.FileName;
-        if (selectedPath.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var imported = PackageImportConfirm.PrepareUserWebPack(Application.Current.MainWindow, selectedPath);
-                if (imported is null) return;
-                selectedPath = imported;
-            }
-            catch (Exception exception)
-            {
-                DefaultSceneNotice = $"导入 .drweb 失败：{exception.Message}";
-                return;
-            }
-        }
-
-        var (type, resolvedPath, projectTitle) = WallpaperSource.ResolveSelection(selectedPath);
-        var title = string.IsNullOrWhiteSpace(projectTitle) ? Path.GetFileNameWithoutExtension(resolvedPath) : projectTitle;
-        var error = await _runtime.SetDefaultSceneAsync(resolvedPath, type, title);
-        if (error is not null)
-        {
-            DefaultSceneNotice = error;
-            return;
-        }
-
-        DefaultScenePath = resolvedPath;
-        DefaultSceneTitle = title;
-        DefaultSceneNotice = $"已设为「{title}」";
-    }
-
-    /// <summary>清掉桌面默认场景，当前正贴着它的话收回系统壁纸。</summary>
-    [RelayCommand]
-    private async Task ClearDefaultSceneAsync()
-    {
-        var error = await _runtime.ClearDefaultSceneAsync();
-        if (error is not null)
-        {
-            DefaultSceneNotice = error;
-            return;
-        }
-
-        DefaultScenePath = string.Empty;
-        DefaultSceneTitle = string.Empty;
-        DefaultSceneNotice = "已清除桌面默认场景";
     }
 
     [RelayCommand]
@@ -2055,14 +1939,8 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         EnableDeband = settings.EnableDeband;
         EnableIccColorManagement = settings.EnableIccColorManagement;
 
-        // 显示器可能拔了或者插了新的，重建列表；勾的屏不在了就去掉，一块不剩退回主屏。
+        // 刷新显示器列表供演出显示器使用。
         WallpaperMonitors = Monitors.All();
-        var configuredWallpaperMonitors = settings.EffectiveWallpaperMonitors().ToHashSet();
-        WallpaperMonitorOptions = new ObservableCollection<MonitorOption>(
-            WallpaperMonitors.Select(m => new MonitorOption(
-                m.Index, m.Label, configuredWallpaperMonitors.Contains(m.Index), OnWallpaperMonitorToggled)));
-        if (WallpaperMonitorOptions.Count > 0 && WallpaperMonitorOptions.All(m => !m.IsSelected))
-            WallpaperMonitorOptions[0].IsSelected = true;
         SelectedWallpaperScaleMode = WallpaperScaleModes.FirstOrDefault(m => m.Value == settings.WallpaperScaleMode)
             ?? WallpaperScaleModes[0];
         SelectedWallpaperTransition = WallpaperTransitions.FirstOrDefault(m => m.Value == settings.WallpaperTransition)
@@ -2099,6 +1977,8 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         DesktopLyricsAutoInverse = settings.DesktopLyricsAutoInverse;
         TaskbarControllerEnabled = settings.TaskbarControllerEnabled;
         TaskbarControllerShowLyrics = settings.TaskbarControllerShowLyrics;
+        SelectedTaskbarControllerSubLineMode = LyricSubLineModes.FirstOrDefault(m => m.Value == settings.TaskbarControllerSubLineMode)
+            ?? LyricSubLineModes[3];
         TaskbarControllerLocked = settings.TaskbarControllerLocked;
         TaskbarControllerPosition = settings.TaskbarControllerPosition;
         TaskbarControllerCoverProgress = settings.TaskbarControllerCoverProgress;
@@ -2109,6 +1989,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         SelectedWallpaperPauseMode = WallpaperPauseModes.FirstOrDefault(m => m.Value == settings.WallpaperPauseMode)
             ?? WallpaperPauseModes[1];
         PauseOnBattery = settings.PauseOnBattery;
+        ShowOnlyWhenMediaActive = settings.ShowOnlyWhenMediaActive;
         WallpaperPauseAction = settings.WallpaperPauseAction;
         RefreshLightingStatus();
         LightingTakeoverEnabled = settings.LightingTakeoverEnabled;
@@ -2127,11 +2008,11 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         WallpaperLightingWindows = settings.WallpaperLightingWindows;
         WallpaperAudioEnabled = settings.WallpaperAudioEnabled;
         WallpaperVolume = Math.Clamp(settings.WallpaperVolume, 0, 100);
-        DefaultScenePath = settings.DefaultScenePath;
-        DefaultSceneTitle = settings.DefaultSceneTitle;
         TrackToastEnabled = settings.TrackToastEnabled;
         SelectedTrackToastDisplayMode = TrackToastDisplayModes.FirstOrDefault(m => m.Value == settings.TrackToastDisplayMode)
             ?? TrackToastDisplayModes[0];
+        SelectedTrackToastSubLineMode = LyricSubLineModes.FirstOrDefault(m => m.Value == settings.TrackToastSubLineMode)
+            ?? LyricSubLineModes[0];
         SelectedTrackToastClickAction = TrackToastClickActions.FirstOrDefault(a => a.Value == settings.TrackToastClickAction)
             ?? TrackToastClickActions[0];
         TrackToastDurationSeconds = TrackToastDurations.Contains(settings.TrackToastDurationSeconds)
@@ -2272,15 +2153,9 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
                 PluginHost.FooterOf(plugin), legal?.TermsOfUse, legal?.PrivacyPolicy));
         }
 
-        var previousId = SelectedPluginGroup?.Id;
         PluginGroups = groups;
         HasPluginSettings = groups.Count > 0;
         LoadedPluginCountText = $"{_host.Loaded.Count} 个插件";
-
-        var next = previousId is not null
-            ? groups.FirstOrDefault(g => string.Equals(g.Id, previousId, StringComparison.OrdinalIgnoreCase))
-            : null;
-        SelectedPluginGroup = next ?? groups.FirstOrDefault();
     }
 
     /// <summary>把旧版开关值迁移成二选一模式的选项值（如时钟的 divergence-mode 旧 true/false → 世界线探测器/时钟）。</summary>
@@ -2538,6 +2413,7 @@ partial void OnDesktopLyricsAutoInverseChanged(bool value) => ScheduleSave();
 
 partial void OnTaskbarControllerEnabledChanged(bool value) => ScheduleSave();
 partial void OnTaskbarControllerShowLyricsChanged(bool value) => ScheduleSave();
+partial void OnSelectedTaskbarControllerSubLineModeChanged(LyricSubLineModeOption value) => ScheduleSave();
 partial void OnTaskbarControllerLockedChanged(bool value) => ScheduleSave();
 
 partial void OnTaskbarControllerPositionChanged(TaskbarControllerPosition value)
@@ -2652,6 +2528,7 @@ private void ResetTaskbarPosition()
 
 partial void OnTrackToastEnabledChanged(bool value) => ScheduleSave();
 partial void OnSelectedTrackToastDisplayModeChanged(ToastDisplayModeOption value) => ScheduleSave();
+partial void OnSelectedTrackToastSubLineModeChanged(LyricSubLineModeOption value) => ScheduleSave();
 partial void OnSelectedTrackToastClickActionChanged(TrackToastClickActionOption value) => Persist();
 partial void OnTrackToastDurationSecondsChanged(double value) => ScheduleSave();
 partial void OnTrackToastPositionChanged(TrackToastPosition value)
@@ -2696,21 +2573,11 @@ private void OnToastMonitorToggled()
     ScheduleSave();
 }
 
-    private void OnWallpaperMonitorToggled()
-    {
-        if (_suppress) return;
-        // 至少保留一块显示器被选中，若全部取消则自动勾选主屏。
-        if (WallpaperMonitorOptions.All(m => !m.IsSelected) && WallpaperMonitorOptions.Count > 0)
-        {
-            WallpaperMonitorOptions[0].IsSelected = true;
-            return;
-        }
-        ScheduleSave();
-    }
     partial void OnIgnoreBrowserSmtcChanged(bool value) => ScheduleSave();
     partial void OnTelemetryEnabledChanged(bool value) => ScheduleSave();
     partial void OnSelectedWallpaperPauseModeChanged(WallpaperPauseModeOption? value) => ScheduleSave();
     partial void OnPauseOnBatteryChanged(bool value) => ScheduleSave();
+    partial void OnShowOnlyWhenMediaActiveChanged(bool value) => ScheduleSave();
     partial void OnWallpaperPauseActionChanged(WallpaperPauseAction value) => ScheduleSave();
 
     [RelayCommand]
@@ -2740,14 +2607,12 @@ private void OnToastMonitorToggled()
         {
             var version = typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
             ConfigBackupService.ExportBackup(dialog.FileName, _runtime.Settings, version);
-            MessageBox.Show("配置备份已导出（已自动剔除敏感凭证）。", "次元电台",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+            ConfirmWindow.Alert(Application.Current.MainWindow, "备份完成", "配置备份已导出（已自动剔除敏感凭证）。");
         }
         catch (Exception exception)
         {
             RadioLog.Warn("导出配置备份失败", exception);
-            MessageBox.Show($"备份失败：{exception.Message}", "次元电台",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            ConfirmWindow.Alert(Application.Current.MainWindow, "备份失败", FriendlyError.Format(exception));
         }
     }
 
@@ -2761,24 +2626,22 @@ private void OnToastMonitorToggled()
         };
         if (dialog.ShowDialog() != true) return;
 
-        var confirm = MessageBox.Show(
+        var confirmed = ConfirmWindow.Show(
+            Application.Current.MainWindow,
+            "恢复配置",
             "恢复将覆盖当前设置、曲库与演出图片，完成后需重启应用。是否继续？",
-            "次元电台",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
-        if (confirm != MessageBoxResult.Yes) return;
+            "继续恢复");
+        if (!confirmed) return;
 
         try
         {
             var meta = ConfigBackupService.ImportBackup(dialog.FileName);
-            MessageBox.Show($"已恢复备份（{meta.CreatedAt:yyyy-MM-dd HH:mm}），请重启次元电台。", "次元电台",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+            ConfirmWindow.Alert(Application.Current.MainWindow, "恢复完成", $"已恢复备份（{meta.CreatedAt:yyyy-MM-dd HH:mm}），请重启次元电台。");
         }
         catch (Exception exception)
         {
             RadioLog.Warn("恢复配置备份失败", exception);
-            MessageBox.Show($"恢复失败：{exception.Message}", "次元电台",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            ConfirmWindow.Alert(Application.Current.MainWindow, "恢复失败", FriendlyError.Format(exception));
         }
     }
     partial void OnLightingTakeoverEnabledChanged(bool value) => ScheduleSave();
@@ -3049,6 +2912,7 @@ private void OnToastMonitorToggled()
         {
             // 常规 · 系统
             new("开机自动启动", "常规 · 系统", "随 Windows 登录自动启动", "自启 startup boot", SelectGeneral),
+            new("关闭主窗口时", "常规 · 系统", "设置点击关闭按钮时的默认行为：每次询问、收到托盘或直接退出", "关闭 退出 托盘 最小化 询问 叉号 close tray exit", SelectGeneral),
             new("任务栏缩略图显示封面", "常规 · 系统", "鼠标悬停任务栏图标时显示专辑封面", "封面 缩略图 taskbar thumbnail", SelectGeneral),
             new("发送匿名使用统计", "常规 · 系统", "仅上报软件版本与系统语言，可随时关闭", "telemetry analytics umami 统计 遥测 匿名", SelectGeneral),
 
@@ -3057,6 +2921,7 @@ private void OnToastMonitorToggled()
 
             // 常规 · 任务栏控制器
             new("任务栏控制器", "常规 · 任务栏控制器", "在任务栏显示迷你封面、歌词与播放控制按钮，支持自动避让与锁定位置", "任务栏 控制器 迷你 播放条 歌词 锁定 自动避让 封面 进度 悬停 大图 点击 打开播放器 taskbar controller", SelectGeneral),
+            new("任务栏歌词副行", "常规 · 任务栏控制器", "自定义任务栏实时歌词下方的副行内容（译文、罗马音、歌名 · 歌手、仅歌手或不显示）", "任务栏 歌词 副行 译文 罗马音 歌手 歌名", SelectGeneral),
 
             // 常规 · 跟播与识别
             new("启动时自动监听播放", "常规 · 跟播与识别", "开启后启动软件即自动监听系统媒体播放状态", "自动监听 跟播 启动 播放 smtc", SelectGeneral),
@@ -3073,12 +2938,17 @@ private void OnToastMonitorToggled()
             // 壁纸 · 壁纸播放
             new("匹配时自动切换壁纸", "壁纸 · 壁纸播放", "播放已识别作品的歌曲时自动切换对应动态壁纸", "自动 切换 壁纸 跟播 场景", SelectWallpaper),
             new("切换冷却", "壁纸 · 壁纸播放", "连续切歌时限制壁纸切换的最短间隔秒数", "冷却 间隔 秒数 切歌 防抖", SelectWallpaper),
-            new("壁纸显示器", "壁纸 · 壁纸播放", "勾选动态壁纸要铺的显示器，可多选", "显示器 屏幕 多屏 副屏 主屏 monitor", SelectWallpaper),
             new("填充方式", "壁纸 · 壁纸播放", "调整视频壁纸的填充、适应、拉伸或居中显示方式", "填充 适应 拉伸 居中 裁剪 比例 scale", SelectWallpaper),
+            new("切换动画", "壁纸 · 壁纸播放", "切换壁纸时的过渡动画（淡入淡出 / 左滑 / 上滑 / 缩放 / 擦除 / 随机 / 无）", "动画 过渡 切换 淡入淡出 滑动 缩放 擦除 随机 transition fade slide", SelectWallpaper),
+            new("移除 Windows 默认淡入淡出", "壁纸 · 壁纸播放", "关闭切换系统壁纸时的默认过渡淡入淡出", "淡入淡出 windows 系统 桌面 过渡", SelectWallpaper),
+            new("替换桌面图片与锁屏图片", "壁纸 · 壁纸播放", "随当前壁纸同步更新 Windows 桌面与锁屏静态图", "桌面 锁屏 同步 静态图 lockscreen wallpaper", SelectWallpaper),
             new("视频加载方式", "壁纸 · 壁纸播放", "内存缓存随播放按需增长、最多占用 128 MiB，或直接读磁盘", "加载 方式 按需 内存 缓存 磁盘 预读 占用 video cache disk", SelectWallpaper),
-            new("全屏应用时自动暂停壁纸", "壁纸 · 壁纸播放", "检测到前台全屏游戏或全屏视频时自动暂停壁纸", "全屏 暂停 游戏 省电 gpu", SelectWallpaper),
+            new("自动节能时机", "壁纸 · 自动节能", "全屏、最大化、失焦或电池供电时自动节能（同时作用于壁纸与桌面演出）", "自动节能 全屏 最大化 失焦 暂停 电池 省电 gpu power", SelectWallpaper),
+            new("电池供电时启用节能", "壁纸 · 自动节能", "笔记本使用电池供电时自动触发节能", "电池 笔记本 省电 节能 battery", SelectWallpaper),
+            new("节能方式", "壁纸 · 自动节能", "选择自动节能时是暂停画面还是停止并释放内存", "节能 释放 内存 暂停 停止 stop free memory", SelectWallpaper),
+            new("仅在歌曲播放时启动演出", "壁纸 · 自动节能", "未检测到媒体源时释放桌面演出，检测到播放源后自动重新加载", "演出 释放 媒体源 播放 节能 show idle release", SelectWallpaper),
+            new("ICC 色彩管理", "外观 · 色彩管理", "界面、视频与网页壁纸统一接入显示器色彩配置", "icc 色彩 管理 广色域 color management profile", SelectAppearance),
             new("壁纸声音与音量", "壁纸 · 壁纸播放", "开关动态壁纸音轨并调节音量百分比", "静音 音量 声音 音频 mute volume", SelectWallpaper),
-            new("桌面默认场景", "壁纸 · 壁纸播放", "没有曲目匹配到作品时展示的兜底动态壁纸", "默认壁纸 默认场景 兜底", SelectWallpaper),
 
             // 壁纸 · 画质增强
             new("RTX 视频超分 (VSR)", "壁纸 · 画质增强", "依赖 RTX 显卡与驱动 VSR（需驱动 530+ 且低于 1080P）", "nvidia rtx vsr 超分 画质 清晰度", SelectWallpaper),
@@ -3105,6 +2975,7 @@ private void OnToastMonitorToggled()
             // 通知
             new("切歌通知与屏幕位置预览", "通知", "开关切歌通知、拖动预览屏幕位置与吸附定位", "灵动岛 气泡 toast 通知 位置 拖动 预览", SelectNotification),
             new("显示方式与点击通知", "通知 · 通知行为", "设置灵动岛/卡片显示方式，以及点击通知时打开播放器或主页", "显示方式 点击 行为 灵动岛 卡片 播放器", SelectNotification),
+            new("常驻歌词副行", "通知 · 通知行为", "自定义常驻歌词条下方的副行内容（译文、罗马音、歌名 · 歌手、仅歌手或不显示）", "常驻 歌词 副行 译文 罗马音 歌手 歌名", SelectNotification),
             new("通知停留时长与悬停行为", "通知 · 通知行为", "设置通知自动收起秒数及鼠标悬停时保持/展开控制", "停留 时长 悬停 秒数 控制", SelectNotification),
             new("进度条样式与全屏显示通知", "通知 · 通知行为", "选择通知进度条样式并控制全屏应用时是否弹出", "进度条 样式 全屏 通知", SelectNotification),
             new("显示屏幕与每屏不同位置", "通知 · 显示屏幕", "勾选显示通知的屏幕并支持每块屏幕单独设位置", "多屏 显示器 屏幕 位置 独立", SelectNotification),
@@ -3120,10 +2991,14 @@ private void OnToastMonitorToggled()
 
             // 关于
             new("检查更新", "关于", "检查 GitHub Releases 是否有新版本与更新亮点", "升级 新版本 update release", () => { SelectAbout(); _ = CheckForUpdateAsync(); }),
+            new("听歌足迹", "关于", "查看纯本地听歌统计并生成分享卡片", "足迹 统计 榜单 分享卡片 听歌记录 footprint stats", SelectAbout),
+            new("整机配置备份与恢复", "关于", "导出或恢复 .drbackup 备份文件", "备份 恢复 drbackup backup restore 换机", SelectAbout),
+            new("疑难解答与硬件诊断", "灯光 · 设备状态与测试", "查看灯效冲突排查与 HID 硬件诊断信息", "疑难 排查 灯没亮 诊断 hid vid pid troubleshoot", SelectLighting),
             new("更新日志", "关于", "查看 GitHub Releases 各版本更新亮点", "changelog 版本 历史 变更", () => { SelectAbout(); _ = OpenChangelogAsync(); }),
             new("欢迎引导", "关于", "重新查看首次启动欢迎页与使用引导", "onboarding welcome guide 欢迎 引导 新手 上手", SelectAbout),
             new("赞助我们", "关于", "支持次元电台持续开发", "打赏 支持 捐助 sponsor", () => { SelectAbout(); OpenSponsor(); }),
             new("致谢与版权 / 开源许可 / 隐私说明", "关于", "查看作者署名、插件版权、开源协议与隐私政策", "license notice privacy 协议 版权 隐私", SelectAbout),
+            new("报告问题与反馈", "关于", "提交性能、内存、故障反馈或功能建议", "报告 问题 反馈 bug issue 性能 内存 崩溃 建议", () => { SelectAbout(); OpenIssueReport(); }),
         };
 
         foreach (var item in builtins)
@@ -3408,6 +3283,15 @@ private void OnToastMonitorToggled()
     private void OpenCredits()
     {
         var window = new Views.CreditsWindow(_host.PluginCredits);
+        if (Application.Current.MainWindow is { } owner) window.Owner = owner;
+        window.ShowDialog();
+    }
+
+    /// <summary>报告问题：收集性能、内存、故障反馈或功能建议，可自动附带脱敏环境摘要。</summary>
+    [RelayCommand]
+    private void OpenIssueReport()
+    {
+        var window = new Views.IssueReportWindow(_host.Loaded.Count);
         if (Application.Current.MainWindow is { } owner) window.Owner = owner;
         window.ShowDialog();
     }

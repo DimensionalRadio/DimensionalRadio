@@ -14,26 +14,19 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="Pill" CornerRadius="{StaticResource R8}" Padding="12,7" Background="Transparent">
-                            <Grid>
-                                <TextBlock x:Name="Label" Text="{Binding}" FontSize="{StaticResource Fs13}"
-                                           Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-                                <Border x:Name="Indicator" Height="2" Width="16" CornerRadius="1"
-                                        Background="{DynamicResource AccentBrush}"
-                                        HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                                        Margin="0,0,0,-5" Visibility="Collapsed" />
-                            </Grid>
+                        <Border x:Name="Pill" CornerRadius="14" Padding="13,6" Background="Transparent">
+                            <TextBlock x:Name="Label" Text="{Binding}" FontSize="{StaticResource Fs12_5}"
+                                       Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Pill" Property="Background" Value="#0EFFFFFF" />
+                                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource HoverBrush}" />
                                 <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource TextBrush}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                                <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
                                 <Setter TargetName="Label" Property="FontWeight" Value="SemiBold" />
-                                <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -41,14 +34,17 @@
             </Setter>
         </Style>
 
-        <!-- 紧凑 3 列卡片样式 -->
+        <!-- 紧凑 3 列卡片样式：四周留足 6px 缓冲，HoverLift 上浮放大不裁边 -->
         <Style x:Key="CompactExtensionCard" TargetType="Border" BasedOn="{StaticResource Card}">
-            <Setter Property="Padding" Value="14,12" />
-            <Setter Property="Margin" Value="0,0,12,12" />
+            <Setter Property="CornerRadius" Value="{StaticResource R18}" />
+            <Setter Property="Padding" Value="16,15" />
+            <Setter Property="Margin" Value="6" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="views:UiMotion.HoverLift" Value="True" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource PanelAltBrush}" />
                 </Trigger>
                 <DataTrigger Binding="{Binding IsHighlighted}" Value="True">
                     <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
@@ -118,7 +114,7 @@
             </Setter>
         </Style>
 
-        <!-- 插件设置的图形开关：轨道 + 滑块，开启强调色、关闭灰底，不用文字避免歧义 -->
+        <!-- 插件设置的图形开关：轨道 + 滑块弹性滑动 -->
         <Style x:Key="PluginToggleSwitch" TargetType="ToggleButton">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Focusable" Value="False" />
@@ -127,14 +123,40 @@
                     <ControlTemplate TargetType="ToggleButton">
                         <Border x:Name="Track" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource PanelAltBrush}">
                             <Ellipse x:Name="Knob" Width="18" Height="18" Fill="{DynamicResource MutedBrush}"
-                                     HorizontalAlignment="Left" Margin="3,0,0,0" />
+                                     HorizontalAlignment="Left" Margin="3,0,0,0">
+                                <Ellipse.RenderTransform>
+                                    <TranslateTransform x:Name="KnobSlide" X="0" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentBrush}" />
                                 <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource OnAccentBrush}" />
-                                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right" />
-                                <Setter TargetName="Knob" Property="Margin" Value="0,0,3,0" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="KnobSlide" Storyboard.TargetProperty="X"
+                                                             To="18" Duration="{StaticResource Dur180}">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <BackEase EasingMode="EaseOut" Amplitude="0.22" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="KnobSlide" Storyboard.TargetProperty="X"
+                                                             To="0" Duration="{StaticResource Dur180}">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <BackEase EasingMode="EaseOut" Amplitude="0.22" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Track" Property="Opacity" Value="0.86" />
@@ -151,7 +173,7 @@
 
     <Grid>
         <!-- 主区域 -->
-        <Grid Margin="34,6,30,22">
+        <Grid Margin="20,2,20,10">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -161,26 +183,16 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- 顶栏：左侧轻透分类切换 + 右侧开发指南、搜索框与刷新按钮 -->
+            <!-- 顶栏：左侧扩展数量 + 右侧开发指南与刷新按钮 -->
             <Grid Grid.Row="0" Margin="0,2,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <ListBox Grid.Column="0" HorizontalAlignment="Left" ItemsSource="{Binding Kinds}" SelectedItem="{Binding KindFilter}"
-                         ItemContainerStyle="{StaticResource KindChipItem}"
-                         Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                         ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal" />
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                </ListBox>
+                <TextBlock Grid.Column="0" Text="{Binding StatusText}" FontSize="{StaticResource Fs12}"
+                           Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="2,0,0,0" />
 
                 <Button Grid.Column="1" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
                         Padding="11,8" ToolTip="查看扩展开发 SDK 与接口文档" Command="{Binding OpenPluginDevGuideCommand}">
@@ -192,40 +204,7 @@
                     </StackPanel>
                 </Button>
 
-                <Border Grid.Column="2" Margin="8,0,0,0" Width="184" Height="38" CornerRadius="{StaticResource R10}" Padding="10,0"
-                        Background="{DynamicResource PanelBrush}"
-                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                        VerticalAlignment="Center">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}"
-                                   Foreground="{DynamicResource MutedBrush}"
-                                   VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <TextBox Grid.Column="1" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                                 Background="Transparent" BorderThickness="0"
-                                 Foreground="{DynamicResource TextBrush}" CaretBrush="{DynamicResource AccentBrush}"
-                                 FontSize="{StaticResource Fs12_5}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Text="搜索扩展…" FontSize="{StaticResource Fs12_5}"
-                                   Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False"
-                                   VerticalAlignment="Center">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding SearchText}" Value="">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Grid>
-                </Border>
-
-                <Button Grid.Column="3" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                <Button Grid.Column="2" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
                         Padding="11,8" ToolTip="刷新扩展仓库" Command="{Binding ReloadCommand}">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}"
@@ -288,14 +267,12 @@
                 </Border>
             </StackPanel>
 
-            <!-- 主体：3 列紧凑图标卡片墙（不翻长页，点击卡片滑出右侧详情与设置抽屉） -->
-            <ScrollViewer Grid.Row="3" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+            <!-- 主体：3 列紧凑图标卡片墙（顶部与四周留足安全缓冲，首行不被悬浮栏遮挡，HoverLift 不被裁边） -->
+            <Grid Grid.Row="3" Margin="0,10,0,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                           Visibility="{Binding ShowPluginList, Converter={StaticResource BoolToVisibility}}">
-                <StackPanel Margin="0,0,0,8">
-                    <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource Fs11_5}"
-                               Foreground="{DynamicResource MutedBrush}" Margin="2,0,0,10" />
-
-                    <ItemsControl ItemsSource="{Binding Displayed}" Margin="0,0,-12,0">
+                <StackPanel Margin="6,58,6,14">
+                    <ItemsControl ItemsSource="{Binding Displayed}" Margin="0">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <UniformGrid Columns="3" VerticalAlignment="Top" />
@@ -311,7 +288,7 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
 
-                                        <!-- 顶部：36×36 图标 + 名称/状态点 + 右上角配置标 -->
+                                        <!-- 顶部：42×42 图标底座 + 名称/状态胶囊 + 右上角设置标 -->
                                         <Grid Grid.Row="0">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
@@ -319,25 +296,25 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
 
-                                            <Border Grid.Column="0" Width="36" Height="36" CornerRadius="{StaticResource R10}"
+                                            <Border Grid.Column="0" Width="42" Height="42" CornerRadius="{StaticResource R12}"
                                                     Background="{DynamicResource AccentSoftBrush}"
                                                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                                                    Margin="0,0,10,0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding KindGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs15}"
+                                                    Margin="0,0,12,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding KindGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs17}"
                                                            Foreground="{DynamicResource AccentBrush}"
                                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
 
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
                                                 <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
+                                                    <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs14}" FontWeight="SemiBold"
                                                                TextTrimming="CharacterEllipsis" MaxWidth="136" VerticalAlignment="Center" />
-                                                    <Border Background="#26F59E0B" CornerRadius="{StaticResource R5}" Padding="5,1"
+                                                    <Border Background="#26F59E0B" CornerRadius="{StaticResource R6}" Padding="6,1"
                                                             Margin="6,0,0,0" VerticalAlignment="Center"
                                                             Visibility="{Binding IsRecommended, Converter={StaticResource BoolToVisibility}}">
                                                         <TextBlock Text="推荐" FontSize="{StaticResource Fs9_5}" FontWeight="SemiBold" Foreground="#FBBF24" />
                                                     </Border>
-                                                    <Border Background="#26EF4444" CornerRadius="{StaticResource R5}" Padding="5,1"
+                                                    <Border Background="#26EF4444" CornerRadius="{StaticResource R6}" Padding="6,1"
                                                             Margin="6,0,0,0" VerticalAlignment="Center"
                                                             ToolTip="{Binding MandatoryTooltip}"
                                                             Visibility="{Binding IsMandatoryUpdate, Converter={StaticResource BoolToVisibility}}">
@@ -345,81 +322,114 @@
                                                     </Border>
                                                 </StackPanel>
 
-                                                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                                    <Ellipse Width="5.5" Height="5.5" VerticalAlignment="Center" Margin="0,0,5,0">
-                                                        <Ellipse.Style>
-                                                            <Style TargetType="Ellipse">
-                                                                <Setter Property="Fill" Value="{DynamicResource MutedBrush}" />
-                                                                <Setter Property="Opacity" Value="0.5" />
+                                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                                    <Border CornerRadius="{StaticResource R6}" Padding="6,1.5" VerticalAlignment="Center">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Background" Value="{DynamicResource TrackBrush}" />
                                                                 <Style.Triggers>
                                                                     <DataTrigger Binding="{Binding Installed}" Value="True">
-                                                                        <Setter Property="Fill" Value="{DynamicResource OkBrush}" />
-                                                                        <Setter Property="Opacity" Value="1" />
+                                                                        <Setter Property="Background" Value="#1F7BC49A" />
                                                                     </DataTrigger>
                                                                     <DataTrigger Binding="{Binding UpdateAvailable}" Value="True">
-                                                                        <Setter Property="Fill" Value="{DynamicResource AccentBrush}" />
-                                                                        <Setter Property="Opacity" Value="1" />
+                                                                        <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
                                                                     </DataTrigger>
                                                                     <DataTrigger Binding="{Binding IsMandatoryUpdate}" Value="True">
-                                                                        <Setter Property="Fill" Value="#EF4444" />
-                                                                        <Setter Property="Opacity" Value="1" />
+                                                                        <Setter Property="Background" Value="#26EF4444" />
                                                                     </DataTrigger>
                                                                     <DataTrigger Binding="{Binding IsRejected}" Value="True">
-                                                                        <Setter Property="Fill" Value="#EF4444" />
-                                                                        <Setter Property="Opacity" Value="1" />
+                                                                        <Setter Property="Background" Value="#26EF4444" />
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
-                                                        </Ellipse.Style>
-                                                    </Ellipse>
-                                                    <TextBlock Text="{Binding KindBadge}" FontSize="{StaticResource Fs11}" Foreground="{DynamicResource MutedBrush}" />
-                                                    <TextBlock Text=" · " FontSize="{StaticResource Fs11}" Foreground="{DynamicResource MutedBrush}" />
-                                                    <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource Fs11}">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding UpdateAvailable}" Value="True">
-                                                                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                                                                        <Setter Property="FontWeight" Value="SemiBold" />
-                                                                    </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding IsMandatoryUpdate}" Value="True">
-                                                                        <Setter Property="Foreground" Value="#F87171" />
-                                                                        <Setter Property="FontWeight" Value="SemiBold" />
-                                                                    </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding IsRejected}" Value="True">
-                                                                        <Setter Property="Foreground" Value="#F87171" />
-                                                                        <Setter Property="FontWeight" Value="SemiBold" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
+                                                        </Border.Style>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Ellipse Width="5" Height="5" VerticalAlignment="Center" Margin="0,0,4,0">
+                                                                <Ellipse.Style>
+                                                                    <Style TargetType="Ellipse">
+                                                                        <Setter Property="Fill" Value="{DynamicResource MutedBrush}" />
+                                                                        <Setter Property="Opacity" Value="0.65" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding Installed}" Value="True">
+                                                                                <Setter Property="Fill" Value="{DynamicResource OkBrush}" />
+                                                                                <Setter Property="Opacity" Value="1" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding UpdateAvailable}" Value="True">
+                                                                                <Setter Property="Fill" Value="{DynamicResource AccentBrush}" />
+                                                                                <Setter Property="Opacity" Value="1" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding IsMandatoryUpdate}" Value="True">
+                                                                                <Setter Property="Fill" Value="#EF4444" />
+                                                                                <Setter Property="Opacity" Value="1" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding IsRejected}" Value="True">
+                                                                                <Setter Property="Fill" Value="#EF4444" />
+                                                                                <Setter Property="Opacity" Value="1" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Ellipse.Style>
+                                                            </Ellipse>
+                                                            <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource Fs10_5}">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding Installed}" Value="True">
+                                                                                <Setter Property="Foreground" Value="{DynamicResource OkBrush}" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding UpdateAvailable}" Value="True">
+                                                                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding IsMandatoryUpdate}" Value="True">
+                                                                                <Setter Property="Foreground" Value="#F87171" />
+                                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding IsRejected}" Value="True">
+                                                                                <Setter Property="Foreground" Value="#F87171" />
+                                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <TextBlock Text="{Binding KindBadge}" FontSize="{StaticResource Fs10_5}"
+                                                               Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
                                                 </StackPanel>
                                             </StackPanel>
 
-                                            <TextBlock Grid.Column="2" Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}"
-                                                       Foreground="{DynamicResource AccentBrush}" Opacity="0.85"
-                                                       VerticalAlignment="Top" Margin="0,2,0,0" ToolTip="支持内嵌设置"
-                                                       Visibility="{Binding HasSettings, Converter={StaticResource BoolToVisibility}}" />
+                                            <Border Grid.Column="2" Width="26" Height="26" CornerRadius="{StaticResource R8}"
+                                                    Background="{DynamicResource TrackBrush}" VerticalAlignment="Top"
+                                                    ToolTip="支持内嵌设置"
+                                                    Visibility="{Binding HasSettings, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs11_5}"
+                                                           Foreground="{DynamicResource AccentBrush}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
                                         </Grid>
 
                                         <!-- 中部：2 行简介 -->
-                                        <TextBlock Grid.Row="1" Text="{Binding Description}" FontSize="{StaticResource Fs12}" LineHeight="17"
+                                        <TextBlock Grid.Row="1" Text="{Binding Description}" FontSize="{StaticResource Fs12}" LineHeight="18"
                                                    Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"
-                                                   MaxHeight="34" TextTrimming="CharacterEllipsis"
-                                                   Margin="0,10,0,10" VerticalAlignment="Top" />
+                                                   MaxHeight="36" TextTrimming="CharacterEllipsis"
+                                                   Margin="0,12,0,12" VerticalAlignment="Top" />
 
-                                        <!-- 底部：版本 + 紧凑操作按钮 -->
+                                        <!-- 底部：版本胶囊 + 紧凑操作按钮 -->
                                         <Grid Grid.Row="2">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="{Binding VersionText}" FontSize="{StaticResource Fs11}"
-                                                       Foreground="{DynamicResource MutedBrush}" Opacity="0.82"
-                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                            <Button Grid.Column="1" Content="{Binding ActionText}" Padding="10,4" FontSize="{StaticResource Fs11_5}"
+                                            <Border Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                    CornerRadius="{StaticResource R6}" Background="{DynamicResource TrackBrush}" Padding="7,2">
+                                                <TextBlock Text="{Binding VersionText}" FontSize="{StaticResource Fs10_5}"
+                                                           Foreground="{DynamicResource MutedBrush}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </Border>
+                                            <Button Grid.Column="1" Content="{Binding ActionText}" Padding="12,5" FontSize="{StaticResource Fs11_5}"
                                                     IsEnabled="{Binding CanAct}"
                                                     Visibility="{Binding ShowAction, Converter={StaticResource BoolToVisibility}}"
                                                     Command="{Binding DataContext.ActCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -458,8 +468,81 @@
                 </StackPanel>
             </ScrollViewer>
 
+            <!-- 顶部居中悬浮分类筛选与搜索框（不占列表高度，与壁纸中心风格一致） -->
+            <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,4,0,0"
+                    CornerRadius="20" Padding="6,5"
+                    Background="Transparent"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                    Panel.ZIndex="2">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.32" />
+                </Border.Effect>
+                <Grid>
+                    <Border Background="{DynamicResource PanelBrush}" Opacity="0.93"
+                            CornerRadius="20" Margin="-6,-5" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <ListBox ItemsSource="{Binding Kinds}" SelectedItem="{Binding KindFilter}"
+                                 ItemContainerStyle="{StaticResource KindChipItem}"
+                                 Background="Transparent" BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                        </ListBox>
+
+                        <Rectangle Width="1" Height="16" Margin="6,0,8,0" Fill="{DynamicResource BorderBrush}" VerticalAlignment="Center" />
+
+                        <Grid Width="190" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="&#xE721;" FontFamily="Segoe MDL2 Assets"
+                                       FontSize="{StaticResource Fs12}" Foreground="{DynamicResource MutedBrush}"
+                                       VerticalAlignment="Center" Margin="2,0,6,0" />
+                            <Grid Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="搜索扩展…" FontSize="{StaticResource Fs12}"
+                                           Foreground="{DynamicResource MutedBrush}" Opacity="0.78"
+                                           VerticalAlignment="Center" IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding SearchText}" Value="">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBox x:Name="PluginSearchBox"
+                                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="Transparent" BorderThickness="0"
+                                         Foreground="{DynamicResource TextBrush}"
+                                         CaretBrush="{DynamicResource TextBrush}"
+                                         FontSize="{StaticResource Fs12}"
+                                         VerticalContentAlignment="Center"
+                                         Padding="0,2" />
+                            </Grid>
+                            <Button Grid.Column="2" Content="×" FontSize="{StaticResource Fs13}"
+                                    Width="20" Height="20" Margin="2,0,0,0" Padding="0"
+                                    Background="Transparent" BorderThickness="0" Cursor="Hand"
+                                    Foreground="{DynamicResource MutedBrush}"
+                                    Command="{Binding ClearSearchCommand}"
+                                    ToolTip="清空搜索"
+                                    Visibility="{Binding HasSearchText, Converter={StaticResource BoolToVisibility}}" />
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            </Grid>
+
             <!-- 加载中：3 列呼吸骨架屏 -->
-            <Grid x:Name="SkeletonGrid" Grid.Row="3" Margin="0,14,0,0"
+            <Grid x:Name="SkeletonGrid" Grid.Row="3" Margin="6,58,6,14"
                   Visibility="{Binding IsLoading, Converter={StaticResource BoolToVisibility}}">
                 <Grid.Triggers>
                     <EventTrigger RoutedEvent="Loaded">
@@ -624,9 +707,9 @@
             </Border>
 
             <!-- 开发者模式横幅 -->
-            <Border x:Name="DeveloperBanner" Grid.Row="5" Margin="0,10,0,0"
-                    BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1" CornerRadius="{StaticResource R10}"
-                    Padding="14,10" Background="{DynamicResource PanelBrush}"
+            <Border x:Name="DeveloperBanner" Grid.Row="5" Margin="6,8,6,0"
+                    BorderBrush="#55F59E0B" BorderThickness="1" CornerRadius="{StaticResource R14}"
+                    Padding="14,9" Background="{DynamicResource PanelBrush}"
                     ClipToBounds="True" Visibility="Collapsed">
                 <Border.RenderTransform>
                     <TranslateTransform x:Name="DeveloperSlide" />
@@ -637,11 +720,13 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="开发者模式" FontSize="{StaticResource Fs12_5}" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
+                        <Border Background="#26F59E0B" CornerRadius="{StaticResource R6}" Padding="8,2.5" VerticalAlignment="Center">
+                            <TextBlock Text="开发者模式" FontSize="{StaticResource Fs11_5}" FontWeight="SemiBold"
+                                       Foreground="#FBBF24" VerticalAlignment="Center" />
+                        </Border>
                         <TextBlock Text="扩展来源校验已关闭"
                                    FontSize="{StaticResource Fs12}" Foreground="{DynamicResource MutedBrush}"
-                                   VerticalAlignment="Center" Margin="12,0,0,0" />
+                                   VerticalAlignment="Center" Margin="10,0,0,0" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal">
                         <Button Content="重载扩展" Style="{StaticResource GhostButton}"
@@ -780,22 +865,34 @@
                                     <ContentControl.ContentTemplate>
                                         <DataTemplate>
                                             <StackPanel>
-                                                <Grid Margin="0,0,0,8">
+                                                <!-- 独立「插件开关」行，与下方「插件设置」分组清晰分离 -->
+                                                <StackPanel Visibility="{Binding HasEnabledGate, Converter={StaticResource BoolToVisibility}}">
+                                                    <Grid Margin="0,0,0,10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="插件开关" FontSize="{StaticResource Fs13}" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                                                        <ToggleButton Grid.Column="1" Style="{StaticResource PluginToggleSwitch}" VerticalAlignment="Center"
+                                                                      IsChecked="{Binding EnabledGate.Flag}"
+                                                                      IsEnabled="{Binding EnabledGate.IsControlEnabled}" />
+                                                    </Grid>
+                                                    <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Margin="0,0,0,12" />
+                                                </StackPanel>
+
+                                                <Grid Margin="0">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="扩展设置" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                                                    <TextBlock Text="插件设置" FontSize="{StaticResource Fs15}" FontWeight="Bold"
+                                                               Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
                                                     <Button Grid.Column="1" Content="扫码登录" Style="{StaticResource GhostButton}"
-                                                            Padding="10,4" FontSize="{StaticResource Fs11_5}" Margin="0,0,10,0"
+                                                            Padding="10,4" FontSize="{StaticResource Fs11_5}"
                                                             Visibility="{Binding HasLogin, Converter={StaticResource BoolToVisibility}}"
                                                             Command="{Binding DataContext.SettingsHost.BeginQrLoginCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                             CommandParameter="{Binding Login}" />
-                                                    <ToggleButton Grid.Column="2" Style="{StaticResource PluginToggleSwitch}" VerticalAlignment="Center"
-                                                                  IsChecked="{Binding EnabledGate.Flag}"
-                                                                  IsEnabled="{Binding EnabledGate.IsControlEnabled}"
-                                                                  Visibility="{Binding HasEnabledGate, Converter={StaticResource BoolToVisibility}}" />
                                                 </Grid>
 
                                                 <Grid IsEnabled="{Binding IsBodyActive}">
@@ -812,14 +909,11 @@
                                                     <ItemsControl ItemsSource="{Binding Sections}">
                                                         <ItemsControl.ItemTemplate>
                                                             <DataTemplate>
-                                                                <StackPanel Margin="0,8,0,0">
-                                                                    <!-- 分区标签 + 细线：所有分区都直接展开平铺，只做视觉分隔 -->
-                                                                    <StackPanel Margin="0,6,0,2"
-                                                                                Visibility="{Binding HasTitle, Converter={StaticResource BoolToVisibility}}">
-                                                                        <TextBlock Text="{Binding Title}" FontSize="{StaticResource Fs13}" FontWeight="SemiBold"
-                                                                                   Foreground="{DynamicResource TextBrush}" Margin="0,0,0,4" />
-                                                                        <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" Opacity="0.6" />
-                                                                    </StackPanel>
+                                                                <StackPanel Margin="0,2,0,0">
+                                                                    <!-- 子分组标题：去掉多余隔断条，与上方「插件设置」形成清晰层级 -->
+                                                                    <TextBlock Text="{Binding Title}" Style="{StaticResource SectionTitle}"
+                                                                               Margin="0,10,0,6"
+                                                                               Visibility="{Binding HasTitle, Converter={StaticResource BoolToVisibility}}" />
 
                                                                     <TextBlock Text="{Binding Hint}" Style="{StaticResource Caption}"
                                                                                Margin="0,2,0,4" TextWrapping="Wrap"

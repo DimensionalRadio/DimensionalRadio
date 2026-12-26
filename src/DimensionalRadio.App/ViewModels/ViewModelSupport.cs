@@ -42,7 +42,7 @@ internal static class ArtworkImage
         }
         catch (Exception exception)
         {
-            var head = BitConverter.ToString(bytes, 0, Math.Min(16, bytes.Length));
+            var head = Convert.ToHexString(bytes.AsSpan(0, Math.Min(16, bytes.Length)));
             RadioLog.Warn($"封面解码失败（{bytes.Length} 字节，头 {head}）", exception);
             return null;
         }

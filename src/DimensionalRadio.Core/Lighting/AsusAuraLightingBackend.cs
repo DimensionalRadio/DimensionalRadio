@@ -48,6 +48,7 @@ public sealed class AsusAuraLightingBackend : IDisposable
     private static extern bool CloseHandle(IntPtr hObject);
 
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
 
@@ -110,6 +111,7 @@ public sealed class AsusAuraLightingBackend : IDisposable
         {
             if (_disposed || _enabled == enabled) return;
             _enabled = enabled;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!enabled)
             {
                 _latestFrame = null;
@@ -128,6 +130,7 @@ public sealed class AsusAuraLightingBackend : IDisposable
         {
             if (_disposed || _active == active) return;
             _active = active;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!active)
             {
                 _latestFrame = null;
@@ -156,7 +159,6 @@ public sealed class AsusAuraLightingBackend : IDisposable
         {
             while (!token.IsCancellationRequested)
             {
-                await Task.Delay(80, token);
 
                 bool shouldRun;
                 long nextAttempt;
@@ -169,9 +171,11 @@ public sealed class AsusAuraLightingBackend : IDisposable
                 if (!shouldRun)
                 {
                     if (_session is not null || _hidSession is not null || _tufSession is not null) ReleaseSession();
-                    await Task.Delay(1000, token);
+                    await _wake.WaitAsync(token);
                     continue;
                 }
+
+                await Task.Delay(80, token);
 
                 if (_session is null && _hidSession is null && _tufSession is null)
                 {

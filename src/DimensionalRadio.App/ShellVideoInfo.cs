@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using DimensionalRadio.Core.Wallpaper;
 
 namespace DimensionalRadio.App;
 
@@ -24,6 +25,33 @@ internal static class ShellVideoInfo
     public static ImageSource? TryGetThumbnail(string filePath, int width = 240, int height = 136)
     {
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return null;
+
+        // .drvid / .drweb 是私有容器，资源管理器无法出缩略图，直接读取内嵌加密/打包封面。
+        if (DrVidPackager.IsDrVidFile(filePath))
+        {
+            try
+            {
+                var info = DrVidPackager.Peek(filePath);
+                return DecodeEmbeddedImage(info.PreviewBytes, Math.Max(width, 480));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        if (filePath.EndsWith(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var info = WebWallpaperPackager.Peek(filePath);
+                return DecodeEmbeddedImage(info.PreviewBytes, Math.Max(width, 480));
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
         IShellItemImageFactory? factory = null;
         var hBitmap = IntPtr.Zero;
@@ -59,6 +87,25 @@ internal static class ShellVideoInfo
     {
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return (null, null);
 
+        if (DrVidPackager.IsDrVidFile(filePath))
+        {
+            try
+            {
+                var info = DrVidPackager.Peek(filePath);
+                var res = info.Width > 0 && info.Height > 0
+                    ? FormatQualityLabel((uint)info.Width, (uint)info.Height)
+                    : null;
+                var dur = info.DurationSeconds > 0
+                    ? FormatDuration(TimeSpan.FromSeconds(info.DurationSeconds))
+                    : null;
+                return (res, dur);
+            }
+            catch
+            {
+                return (null, null);
+            }
+        }
+
         IShellItem2? item = null;
         try
         {
@@ -89,6 +136,28 @@ internal static class ShellVideoInfo
         finally
         {
             if (item is not null) Marshal.ReleaseComObject(item);
+        }
+    }
+
+    private static BitmapImage? DecodeEmbeddedImage(byte[]? bytes, int decodeWidth)
+    {
+        if (bytes is null || bytes.Length == 0) return null;
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            bmp.DecodePixelWidth = decodeWidth;
+            bmp.StreamSource = stream;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch
+        {
+            return null;
         }
     }
 

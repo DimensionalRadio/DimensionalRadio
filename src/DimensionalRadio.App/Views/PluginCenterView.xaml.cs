@@ -253,10 +253,29 @@ public partial class PluginCenterView : UserControl
 
     private void OnViewPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && _vm is { IsDrawerOpen: true })
+        if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
-            _vm.CloseDrawerCommand.Execute(null);
+            PluginSearchBox.Focus();
+            PluginSearchBox.SelectAll();
             e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Escape)
+        {
+            if (_vm is { IsDrawerOpen: true })
+            {
+                _vm.CloseDrawerCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (PluginSearchBox.IsKeyboardFocusWithin)
+            {
+                if (_vm is { HasSearchText: true })
+                    _vm.ClearSearchCommand.Execute(null);
+                else
+                    Keyboard.ClearFocus();
+                e.Handled = true;
+            }
         }
     }
 
@@ -326,7 +345,10 @@ public partial class PluginCenterView : UserControl
 
         var added = found.Count(path => item.AddFolder(path));
         if (added == 0)
-            ConfirmWindow.Alert(Window.GetWindow(this), "探测目录", "目录已经在列表里了。");
+            if (Window.GetWindow(this) is MainWindow main)
+                main.ShowToast("歌词目录已经在列表里了");
+            else
+                ConfirmWindow.Alert(Window.GetWindow(this), "探测目录", "目录已经在列表里了。");
     }
 
     private void OnRemovePluginFolder(object sender, RoutedEventArgs e)

@@ -47,6 +47,8 @@
     <CornerRadius x:Key="R14">14</CornerRadius>
     <CornerRadius x:Key="R16">16</CornerRadius>
     <CornerRadius x:Key="R18">18</CornerRadius>
+    <CornerRadius x:Key="R20">20</CornerRadius>
+    <CornerRadius x:Key="R22">22</CornerRadius>
 
     <!-- 交互动效时长：只收 300ms 以内的界面反馈，长动画属于演出层，不归这里管 -->
     <Duration x:Key="Dur80">0:0:0.08</Duration>
@@ -54,5 +56,7 @@
     <Duration x:Key="Dur140">0:0:0.14</Duration>
     <Duration x:Key="Dur150">0:0:0.15</Duration>
     <Duration x:Key="Dur180">0:0:0.18</Duration>
+    <Duration x:Key="Dur220">0:0:0.22</Duration>
+    <Duration x:Key="Dur260">0:0:0.26</Duration>
 
 </ResourceDictionary>

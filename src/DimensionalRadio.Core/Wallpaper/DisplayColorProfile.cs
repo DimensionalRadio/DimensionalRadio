@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace DimensionalRadio.Core.Wallpaper;
 
@@ -40,11 +39,14 @@ public static class DisplayColorProfile
             try
             {
                 uint length = 1024;
-                var buffer = new StringBuilder((int)length);
-                if (GetICMProfileW(hdc, ref length, buffer) && buffer.Length > 0)
+                var buffer = new char[length];
+                if (GetICMProfileW(hdc, ref length, buffer))
                 {
-                    var candidate = buffer.ToString();
-                    if (File.Exists(candidate))
+                    var nul = Array.IndexOf(buffer, '\0');
+                    var candidate = nul >= 0
+                        ? new string(buffer, 0, nul)
+                        : new string(buffer, 0, (int)Math.Min(length, (uint)buffer.Length));
+                    if (candidate.Length > 0 && File.Exists(candidate))
                     {
                         validPath = candidate;
                         var fileName = Path.GetFileName(candidate);
@@ -73,5 +75,5 @@ public static class DisplayColorProfile
     private static extern bool DeleteDC(IntPtr hdc);
 
     [DllImport("gdi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool GetICMProfileW(IntPtr hdc, ref uint pBufSize, StringBuilder pszFilename);
+    private static extern bool GetICMProfileW(IntPtr hdc, ref uint pBufSize, [Out] char[] pszFilename);
 }

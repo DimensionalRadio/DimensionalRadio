@@ -16,7 +16,7 @@ using DimensionalRadio.Plugins.Shared;
 namespace DimensionalRadio.App.ViewModels;
 
 /// <summary>通知常驻歌词条读的一帧：正文、译文、句内已唱秒数和这句歌词的时长。</summary>
-public readonly record struct ToastLyricState(string Text, string Translation, double Elapsed, double Duration);
+public readonly record struct ToastLyricState(string Text, string Translation, string Romanization, double Elapsed, double Duration);
 
 /// <summary>演出页的频谱样式胶囊：只带名字和选中态，点下去由 <see cref="ShowViewModel"/> 统一改。</summary>
 public sealed partial class ShowSpectrumStyleOption : ObservableObject
@@ -187,15 +187,30 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
 
     public bool IsShowManuallyPaused => _manuallyPaused;
     private bool _fullscreenSuspended;
+    private bool IsSuppressedByMediaIdle => _runtime.Settings.ShowOnlyWhenMediaActive && !HasSession;
 
     /// <summary>全屏应用遮挡桌面时自动挂起演出层，退出全屏后恢复。</summary>
     public void SetFullscreenSuspended(bool suspended)
     {
         if (_fullscreenSuspended == suspended) return;
         _fullscreenSuspended = suspended;
-        if (!Enabled || _manuallyPaused) return;
+        SyncAutoPowerState();
+    }
 
-        if (suspended || _updateSuspended)
+    /// <summary>
+    /// 按当前演出开关、媒体源状态（仅在歌曲播放时启动演出）、手动暂停与全屏/更新挂起状态，
+    /// 统一决定桌面演出层是释放、隐藏还是加载显示。
+    /// </summary>
+    public void SyncAutoPowerState()
+    {
+        if (!Enabled) return;
+
+        if (IsSuppressedByMediaIdle)
+        {
+            ReleaseStage();
+            _lyricsBoard.SetStageWants(false);
+        }
+        else if (_manuallyPaused || _fullscreenSuspended || _updateSuspended)
         {
             HideStage();
             _lyricsBoard.SetStageWants(false);
@@ -224,22 +239,10 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
             return;
         }
 
-        // 手动暂停和全屏避让时舞台本来就不该出现，恢复时也要等它们都结束。
-        if (suspended || _manuallyPaused || _fullscreenSuspended)
-        {
-            HideStage();
-            _lyricsBoard.SetStageWants(false);
-        }
-        else
-        {
-            EnsureStage();
-            _lyricsBoard.SetStageWants(true);
-        }
-
-        SyncShowHosted();
+        SyncAutoPowerState();
     }
 
-    public bool IsShowActive => Enabled && !_manuallyPaused && !_fullscreenSuspended && !_updateSuspended;
+    public bool IsShowActive => Enabled && !_manuallyPaused && !_fullscreenSuspended && !_updateSuspended && !IsSuppressedByMediaIdle;
 
     public bool IsShowPaused => _manuallyPaused;
 
@@ -249,18 +252,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         if (!Enabled) return;
 
         _manuallyPaused = !_manuallyPaused;
-        if (_manuallyPaused)
-        {
-            HideStage();
-            _lyricsBoard.SetStageWants(false);
-        }
-        else if (!_fullscreenSuspended && !_updateSuspended)
-        {
-            EnsureStage();
-            _lyricsBoard.SetStageWants(true);
-        }
-
-        SyncShowHosted();
+        SyncAutoPowerState();
     }
 
     /// <summary>按指定状态暂停或恢复桌面演出（用于 GPU 保护机制）。</summary>
@@ -336,7 +328,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     private double _lyricDuration;
 
     /// <summary>通知常驻歌词条拿的一帧，滚动按句内时间算。</summary>
-    internal ToastLyricState ToastLyric => new(LyricText, LyricTranslation, _lyricElapsed, _lyricDuration);
+    internal ToastLyricState ToastLyric => new(LyricText, LyricTranslation, LyricRomanization, _lyricElapsed, _lyricDuration);
     [ObservableProperty] private bool _showLyricsTranslation = true;
     [ObservableProperty] private bool _showLyricsRomanization = true;
     [ObservableProperty] private bool _hasLyric;
@@ -439,9 +431,12 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
             : playback.Artist;
         Album = playback.Album ?? string.Empty;
         SourceName = playback.SourceName ?? string.Empty;
+        var wasHasSession = HasSession;
         HasSession = playback.HasSession;
         IsPlaying = playback.HasSession && playback.IsPlaying;
         SceneName = state.CurrentScene?.Name ?? "未应用场景";
+        if (Enabled && (wasHasSession != HasSession || (_stages.Count == 0 && !IsSuppressedByMediaIdle && !_manuallyPaused && !_fullscreenSuspended && !_updateSuspended)))
+            SyncAutoPowerState();
 
         if (!ReferenceEquals(_lastArtworkBytes, playback.Artwork))
         {
@@ -566,7 +561,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
             }
             else
             {
-                ConfirmWindow.Alert(owner, "导出成功", $"已导出演出「{preset.Name}」。");
+                (owner as MainWindow)?.ShowToast($"已导出演出「{preset.Name}」");
             }
         }
         catch (Exception exception)
@@ -590,7 +585,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         {
             if (!PackageImportConfirm.ConfirmShow(Application.Current.MainWindow, dialog.FileName)) return;
             var name = ImportCustomPresetFromFile(dialog.FileName);
-            ConfirmWindow.Alert(Application.Current.MainWindow, "导入完成", $"已导入演出「{name}」。");
+            (Application.Current.MainWindow as MainWindow)?.ShowToast($"已导入演出「{name}」");
         }
         catch (Exception exception)
         {
@@ -651,6 +646,14 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
 
     private void DeleteCustomPreset(string id)
     {
+        var presetName = Presets.FirstOrDefault(p => p.Id == id)?.Name ?? "该自定义演出";
+        if (!ConfirmWindow.Show(
+                Application.Current.MainWindow,
+                "删除自定义演出",
+                $"确定要删除「{presetName}」吗？删除后无法恢复。",
+                "删除"))
+            return;
+
         if (_savePending) SaveNow();
         if (!_show.DeleteCustom(id)) return;
         if (ActivePresetId == id)
@@ -660,6 +663,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         }
         RebuildPresets();
         NotifyDefinition();
+        (Application.Current.MainWindow as MainWindow)?.ShowToast($"已删除演出「{presetName}」");
     }
 
     [RelayCommand]
@@ -886,6 +890,13 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
                 stage.Hide();
     }
 
+    private void ReleaseStage()
+    {
+        if (_stages.Count == 0) return;
+        foreach (var stage in _stages.Values) stage.Dispose();
+        _stages.Clear();
+    }
+
     public void Detach()
     {
         _beatTimer.Stop();
@@ -913,12 +924,8 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
 
         if (value)
         {
-            if (!_updateSuspended)
-            {
-                EnsureStage();
-                _lyricsBoard.SetStageWants(true);
-            }
-            if (_runtime.Settings.DesktopLyrics)
+            SyncAutoPowerState();
+            if (_runtime.Settings.DesktopLyrics && !IsSuppressedByMediaIdle)
                 (Application.Current.MainWindow as MainWindow)?.ShowToast("已开启桌面演出，桌面歌词已自动暂时隐藏");
         }
         else

@@ -33,10 +33,32 @@ public sealed class AudioSpectrumService : IDisposable
 
     private readonly object _gate = new();
     private readonly Dictionary<int, float[]> _bandEdgesCache = [];
+    private readonly Dictionary<int, CachedBandFrame> _bandFrameCache = [];
     private readonly double[] _bandMagnitudes = new double[MaximumBandCount];
     private readonly Timer _idleWatcher;
 
+    private sealed class CachedBandFrame(int bandCount)
+    {
+        public readonly float[] Levels = new float[bandCount];
+        public bool Active;
+        public long FftTick;
+        public int FftWriteIndex = -1;
+    }
+
+    private sealed record MixFormatSignature(int SampleRate, int Channels, int BitsPerSample, WaveFormatEncoding Encoding)
+    {
+        public static MixFormatSignature From(WaveFormat format) =>
+            new(format.SampleRate, format.Channels, format.BitsPerSample, format.Encoding);
+    }
+
     private WasapiRecorder? _capture;
+    private BufferedWaveProvider? _sampleBuffer;
+    private ISampleProvider? _sampleProvider;
+    private float[] _sampleScratch = [];
+    private int _captureBlockAlign;
+    private string? _activeDeviceId;
+    private MixFormatSignature? _activeMixFormat;
+    private bool _usingProcessLoopback;
     private bool _starting;
     private bool _disposed;
     private long _retryNotBeforeTick;
@@ -116,6 +138,13 @@ public sealed class AudioSpectrumService : IDisposable
                 _powerValid = true;
             }
 
+            if (!needFft && _bandFrameCache.TryGetValue(bandCount, out var cached)
+                && cached.FftTick == _lastFftTick && cached.FftWriteIndex == _lastFftWriteIndex)
+            {
+                cached.Levels.AsSpan(0, bandCount).CopyTo(destination);
+                return cached.Active;
+            }
+
             var binWidth = _sampleRate / (double)_fftSize;
             var normalization = 4.0 / ((double)_fftSize * _fftSize);
             var edges = ResolveBandEdges(bandCount);
@@ -135,14 +164,24 @@ public sealed class AudioSpectrumService : IDisposable
             if (needFft || _reference <= 0)
                 AdvanceReference(peakMagnitude, now);
 
+            if (!_bandFrameCache.TryGetValue(bandCount, out cached))
+            {
+                cached = new CachedBandFrame(bandCount);
+                _bandFrameCache[bandCount] = cached;
+            }
+
             var active = false;
             for (var band = 0; band < bandCount; band++)
             {
                 var level = ToNormalizedLevel(_bandMagnitudes[band], _reference);
                 destination[band] = level;
+                cached.Levels[band] = level;
                 if (level > 0.001f) active = true;
             }
 
+            cached.Active = active;
+            cached.FftTick = _lastFftTick;
+            cached.FftWriteIndex = _lastFftWriteIndex;
             return active;
         }
     }
@@ -164,11 +203,37 @@ public sealed class AudioSpectrumService : IDisposable
             _starting = true;
         }
 
-        Task.Run(() =>
+        Task.Run(async () =>
         {
             try
             {
-                var capture = new WasapiRecorderBuilder().WithLoopbackCapture().Build();
+                WasapiRecorder capture;
+                string? deviceId = null;
+                MixFormatSignature? mixFormatBaseline = null;
+                var usingProcessLoopback = false;
+
+                if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
+                {
+                    try
+                    {
+                        // Win10 20348+ / Win11 优先走进程回环（排除自身进程树），绕开 Oopz/KOOK 等语音软件与声卡驱动的设备级回环冲突。
+                        capture = await new WasapiRecorderBuilder()
+                            .WithProcessLoopback((uint)Environment.ProcessId, ProcessLoopbackMode.ExcludeTargetProcessTree)
+                            .BuildAsync()
+                            .ConfigureAwait(false);
+                        usingProcessLoopback = true;
+                    }
+                    catch (Exception processException)
+                    {
+                        RadioLog.Warn("进程回环采集不可用，回退到默认输出设备回环采集", processException);
+                        (capture, deviceId, mixFormatBaseline) = CreateDeviceLoopback();
+                    }
+                }
+                else
+                {
+                    (capture, deviceId, mixFormatBaseline) = CreateDeviceLoopback();
+                }
+
                 capture.DataAvailable += OnDataAvailable;
                 capture.RecordingStopped += OnRecordingStopped;
 
@@ -182,9 +247,29 @@ public sealed class AudioSpectrumService : IDisposable
                         return;
                     }
 
+                    var format = capture.WaveFormat;
+                    if (format.Channels is < 1 or > 32 || format.SampleRate <= 0 || format.BlockAlign <= 0)
+                        throw new NotSupportedException($"不支持的回环音频格式：{format}");
+
                     _capture = capture;
-                    _channels = capture.WaveFormat.Channels;
-                    ConfigureFft(capture.WaveFormat.SampleRate);
+                    _activeDeviceId = deviceId;
+                    _usingProcessLoopback = usingProcessLoopback;
+                    // 只有基线 MixFormat 核心字段与采集格式一致时才启用看门狗，避免包装差异导致每秒重建循环。
+                    _activeMixFormat = mixFormatBaseline is not null &&
+                                       mixFormatBaseline == MixFormatSignature.From(format)
+                        ? mixFormatBaseline
+                        : null;
+                    _channels = format.Channels;
+                    _captureBlockAlign = format.BlockAlign;
+                    _sampleBuffer = new BufferedWaveProvider(
+                        format.AsStandardWaveFormat(),
+                        TimeSpan.FromSeconds(Math.Max(0.25, 2048d / format.SampleRate)))
+                    {
+                        ReadFully = false
+                    };
+                    _sampleProvider = _sampleBuffer.ToSampleProvider();
+                    _sampleScratch = new float[1024 * _channels];
+                    ConfigureFft(format.SampleRate);
                     ClearSamples();
                     capture.StartRecording();
                 }
@@ -206,13 +291,64 @@ public sealed class AudioSpectrumService : IDisposable
         if (_disposed) return;
 
         var shouldStop = false;
+        string? activeDeviceId;
+        MixFormatSignature? activeMixFormat;
+        bool usingProcessLoopback;
         lock (_gate)
         {
-            if (_capture is not null && Environment.TickCount64 - _lastReadTick > IdleStopMilliseconds)
+            if (_capture is null) return;
+            if (Environment.TickCount64 - _lastReadTick > IdleStopMilliseconds)
                 shouldStop = true;
+            activeDeviceId = _activeDeviceId;
+            activeMixFormat = _activeMixFormat;
+            usingProcessLoopback = _usingProcessLoopback;
+        }
+
+        // 设备回环活跃期间同时监测默认输出设备切换与 MixFormat 变化（如蓝牙切免提 / 虚拟声卡改采样率），变化即重建。
+        if (!shouldStop && !usingProcessLoopback && !string.IsNullOrEmpty(activeDeviceId))
+        {
+            try
+            {
+                using var enumerator = new MMDeviceEnumerator();
+                using var current = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                if (!string.Equals(current.ID, activeDeviceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    shouldStop = true;
+                }
+                else if (activeMixFormat is not null)
+                {
+                    using var audioClient = current.CreateAudioClient();
+                    var currentMix = MixFormatSignature.From(audioClient.MixFormat);
+                    if (currentMix != activeMixFormat)
+                    {
+                        RadioLog.Info($"默认输出设备混音格式已变化（{activeMixFormat} -> {currentMix}），重建频谱采集");
+                        shouldStop = true;
+                    }
+                }
+            }
+            catch
+            {
+                // 暂时读不到默认端点或混音格式时保持当前采集，不主动抖动重建。
+            }
         }
 
         if (shouldStop) Stop();
+    }
+
+    private static (WasapiRecorder Capture, string DeviceId, MixFormatSignature? MixFormat) CreateDeviceLoopback()
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        var deviceId = device.ID;
+        MixFormatSignature? mixFormat = null;
+        try
+        {
+            using var audioClient = device.CreateAudioClient();
+            mixFormat = MixFormatSignature.From(audioClient.MixFormat);
+        }
+        catch { }
+        var capture = new WasapiRecorderBuilder().WithDevice(device).WithLoopbackCapture().Build();
+        return (capture, deviceId, mixFormat);
     }
 
     private void Stop()
@@ -222,6 +358,12 @@ public sealed class AudioSpectrumService : IDisposable
         {
             capture = _capture;
             _capture = null;
+            _activeDeviceId = null;
+            _activeMixFormat = null;
+            _usingProcessLoopback = false;
+            _sampleBuffer = null;
+            _sampleProvider = null;
+            _sampleScratch = [];
             ClearSamples();
         }
 
@@ -243,23 +385,52 @@ public sealed class AudioSpectrumService : IDisposable
     private void OnDataAvailable(ReadOnlySpan<byte> buffer, AudioClientBufferFlags flags,
         long devicePosition, long qpcPosition)
     {
-        var channels = _channels;
-        if (channels <= 0) return;
-
-        var frames = buffer.Length / (sizeof(float) * channels);
         lock (_gate)
         {
-            if (_ring.Length == 0) return;
+            if (_ring.Length == 0 || _sampleBuffer is null || _sampleProvider is null || _captureBlockAlign <= 0)
+                return;
 
-            for (var frame = 0; frame < frames; frame++)
+            var channels = _channels;
+            var blockAlign = _captureBlockAlign;
+            if (channels <= 0 || buffer.Length < blockAlign) return;
+
+            if ((flags & AudioClientBufferFlags.Silent) != 0)
             {
-                var sum = 0f;
-                for (var channel = 0; channel < channels; channel++)
-                    sum += MemoryMarshal.Read<float>(buffer.Slice((frame * channels + channel) * sizeof(float)));
+                var silentFrames = buffer.Length / blockAlign;
+                for (var frame = 0; frame < silentFrames; frame++)
+                {
+                    _ring[_writeIndex] = 0f;
+                    _writeIndex = (_writeIndex + 1) % _ringSize;
+                    _sampleCount = Math.Min(_sampleCount + 1, _ringSize);
+                }
+                _lastPacketTick = Environment.TickCount64;
+                return;
+            }
 
-                _ring[_writeIndex] = sum / channels;
-                _writeIndex = (_writeIndex + 1) % _ringSize;
-                _sampleCount = Math.Min(_sampleCount + 1, _ringSize);
+            var usableLength = buffer.Length - buffer.Length % blockAlign;
+            var packet = buffer[..usableLength];
+            var chunkLimit = 1024 * blockAlign;
+            // 分块喂给 BufferedWaveProvider + ToSampleProvider，兼容 16/24/32-bit PCM 与 Float/Extensible 格式。
+            while (!packet.IsEmpty)
+            {
+                var length = Math.Min(packet.Length, chunkLimit);
+                _sampleBuffer.AddSamples(packet[..length]);
+                packet = packet[length..];
+
+                int read;
+                while ((read = _sampleProvider.Read(_sampleScratch.AsSpan())) > 0)
+                {
+                    for (var offset = 0; offset + channels <= read; offset += channels)
+                    {
+                        var sum = 0f;
+                        for (var channel = 0; channel < channels; channel++)
+                            sum += _sampleScratch[offset + channel];
+                        var mono = sum / channels;
+                        _ring[_writeIndex] = float.IsFinite(mono) ? Math.Clamp(mono, -1f, 1f) : 0f;
+                        _writeIndex = (_writeIndex + 1) % _ringSize;
+                        _sampleCount = Math.Min(_sampleCount + 1, _ringSize);
+                    }
+                }
             }
 
             _lastPacketTick = Environment.TickCount64;

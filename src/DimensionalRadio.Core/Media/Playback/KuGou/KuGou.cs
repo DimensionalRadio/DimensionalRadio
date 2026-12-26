@@ -8,7 +8,6 @@
 
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 
 
 
@@ -291,9 +290,9 @@ public sealed class KuGou : IDisposable
             // 桌面歌词窗口也带有“ - 酷狗音乐”后缀，排除工具窗口和有所有者的弹窗。
             if (pid != _process.Id || (NativeWindow.GetWindowLong(window, NativeWindow.GwlExStyle) & 0x80) != 0 ||
                 NativeWindow.GetWindow(window, 4) != 0) return string.Empty;
-            var text = new StringBuilder(1024);
-            _ = GetWindowText(window, text, text.Capacity);
-            return text.ToString();
+            var buffer = new char[1024];
+            var len = GetWindowText(window, buffer, buffer.Length);
+            return len > 0 ? new string(buffer, 0, len) : string.Empty;
         }
 
         var caption = _metadataWindow == 0 ? string.Empty : Read(_metadataWindow);
@@ -311,7 +310,7 @@ public sealed class KuGou : IDisposable
     }
 
     [DllImport("user32.dll", EntryPoint = "GetWindowTextW", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowText(nint window, StringBuilder text, int count);
+    private static extern int GetWindowText(nint window, [Out] char[] text, int count);
 
     public void Dispose()
     {

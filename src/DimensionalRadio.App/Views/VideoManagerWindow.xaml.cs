@@ -29,7 +29,7 @@ public sealed partial class VideoItemVm : ObservableObject
         IReadOnlyList<string> boundScenes, int? firstSceneId, bool canRedownload,
         string? displayName = null, SceneResourceType resourceType = SceneResourceType.Video,
         WeWebProject? webProject = null, bool canDelete = true, bool isInVideoDirectory = true,
-        bool isWallpaperEngineCopy = false)
+        bool isWallpaperEngineCopy = false, DrVidPackageInfo? drVidInfo = null)
     {
         FullPath = fullPath;
         ResourceType = resourceType;
@@ -44,8 +44,8 @@ public sealed partial class VideoItemVm : ObservableObject
         BoundScenes = boundScenes;
         FirstSceneId = firstSceneId;
         CanRedownload = canRedownload;
-        WebAuthor = webProject?.Author ?? string.Empty;
-        WebVersion = webProject?.Version ?? string.Empty;
+        WebAuthor = webProject?.Author ?? drVidInfo?.Author ?? string.Empty;
+        WebVersion = webProject?.Version ?? drVidInfo?.Version ?? string.Empty;
         WebWorkshopId = webProject?.WorkshopId ?? string.Empty;
         WebDescription = webProject?.Description ?? string.Empty;
         PreviewPath = webProject?.PreviewFullPath;
@@ -54,6 +54,19 @@ public sealed partial class VideoItemVm : ObservableObject
         CanDelete = canDelete;
         IsInVideoDirectory = isInVideoDirectory;
         IsWallpaperEngineCopy = isWallpaperEngineCopy;
+        IsExclusive = DrVidPackager.IsDrVidFile(fullPath);
+        IsAiGenerated = drVidInfo?.AiGenerated == true;
+        DrVidFpsText = drVidInfo is { Fps: > 0 } ? $"{drVidInfo.Fps:0.#} fps" : string.Empty;
+        if (drVidInfo is not null)
+        {
+            if (drVidInfo.Width > 0 && drVidInfo.Height > 0)
+                _resolution = $"{drVidInfo.Width}×{drVidInfo.Height}";
+            if (drVidInfo.DurationSeconds > 0)
+            {
+                var span = TimeSpan.FromSeconds(drVidInfo.DurationSeconds);
+                _duration = span.TotalHours >= 1 ? span.ToString(@"h\:mm\:ss") : span.ToString(@"mm\:ss");
+            }
+        }
         IsBound = boundScenes.Count > 0;
         BindingText = IsBound ? $"已绑定：{string.Join("、", boundScenes)}" : "未绑定场景";
         BadgeBackground = IsBound
@@ -71,6 +84,9 @@ public sealed partial class VideoItemVm : ObservableObject
     public bool CanDelete { get; }
     public bool IsInVideoDirectory { get; }
     public bool IsWallpaperEngineCopy { get; }
+    public bool IsExclusive { get; }
+    public bool IsAiGenerated { get; }
+    public string DrVidFpsText { get; }
     public bool ShowKindBadge => IsWeb;
     public string FileName { get; }
     public DateTime ModifiedLocal { get; }

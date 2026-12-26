@@ -449,7 +449,16 @@ internal static class SpectrumVisualFactory
         return mask;
     }
 
-    internal static IEasingFunction CreateEaseOut() => new PowerEase { EasingMode = EasingMode.EaseOut, Power = 3 };
+    private static readonly IEasingFunction SharedEaseOut = CreateFrozenEaseOut();
+
+    private static IEasingFunction CreateFrozenEaseOut()
+    {
+        var ease = new PowerEase { EasingMode = EasingMode.EaseOut, Power = 3 };
+        ease.Freeze();
+        return ease;
+    }
+
+    internal static IEasingFunction CreateEaseOut() => SharedEaseOut;
 }
 
 /// <summary>
@@ -1023,11 +1032,14 @@ internal sealed class SpectrumVisualSet
                 IsHitTestVisible = false
             };
             var cap = CreateBlock(_foreground, width + 2, 2, 1);
+            var capTransform = new TranslateTransform();
+            cap.RenderTransform = capTransform;
             Canvas.SetLeft(frame, left);
             Canvas.SetLeft(cap, left - 1);
+            Canvas.SetTop(cap, 0);
             _host.Children.Add(frame);
             _host.Children.Add(cap);
-            _outlines.Add(new OutlineVisual(frame, cap));
+            _outlines.Add(new OutlineVisual(frame, cap, capTransform));
         }
     }
 
@@ -1039,11 +1051,16 @@ internal sealed class SpectrumVisualSet
         {
             var level = ResolveLevel(levels, index);
             var top = floorY - Math.Max(2, level * usable);
+            var height = Math.Max(1, floorY - top);
             var visual = _outlines[index];
-            visual.Frame.Height = Math.Max(1, floorY - top);
-            Canvas.SetTop(visual.Frame, top);
+            if (Math.Abs(visual.LastHeight - height) > 0.25)
+            {
+                visual.Frame.Height = height;
+                Canvas.SetTop(visual.Frame, top);
+                visual.LastHeight = height;
+            }
             visual.Frame.Opacity = 0.42 + 0.5 * level;
-            Canvas.SetTop(visual.Cap, Math.Max(0, top - 1));
+            visual.CapTransform.Y = Math.Max(0, top - 1);
             visual.Cap.Opacity = 0.55 + 0.45 * level;
         }
     }
@@ -1052,10 +1069,15 @@ internal sealed class SpectrumVisualSet
     private void BuildLines()
     {
         var width = Math.Clamp(ResolveBandWidth() * 0.4, 2.0, 6.0);
+        var usable = Math.Max(1, _height - 7);
         for (var index = 0; index < _bandCount; index++)
         {
-            var bar = CreateBlock(_foreground, width, 1, width / 2);
+            var bar = CreateBlock(_foreground, width, usable, width / 2);
+            var scale = new ScaleTransform(1, 0);
+            bar.RenderTransformOrigin = new Point(0.5, 1);
+            bar.RenderTransform = scale;
             Canvas.SetLeft(bar, ResolveBandLeft(index, width));
+            Canvas.SetTop(bar, 4);
             _lineBars.Add(bar);
             _host.Children.Add(bar);
         }
@@ -1063,15 +1085,14 @@ internal sealed class SpectrumVisualSet
 
     private void ApplyLines(ReadOnlySpan<float> levels)
     {
-        var floorY = _height - 3;
-        var usable = Math.Max(0, _height - 7);
+        var usable = Math.Max(1, _height - 7);
         for (var index = 0; index < _lineBars.Count; index++)
         {
             var level = ResolveLevel(levels, index);
-            var top = floorY - Math.Max(0.8, level * usable);
             var bar = _lineBars[index];
-            bar.Height = Math.Max(0.8, floorY - top);
-            Canvas.SetTop(bar, top);
+            var targetHeight = Math.Max(0.8, level * usable);
+            if (bar.RenderTransform is ScaleTransform scale)
+                scale.ScaleY = targetHeight / usable;
             bar.Opacity = 0.28 + 0.68 * level;
         }
     }
@@ -1083,32 +1104,49 @@ internal sealed class SpectrumVisualSet
     private void BuildGhosts()
     {
         var width = ResolveBandWidth();
+        var usable = Math.Max(1, _height - 7);
+        var lineHeight = Math.Max(0.8, Math.Min(1.4, width * 0.16));
         for (var index = 0; index < _bandCount; index++)
         {
             var left = ResolveBandLeft(index, width);
             var trail = CreateBlock(_foreground, width, 1);
             trail.Opacity = 0;
-            var body = CreateBlock(_foreground, width, 1);
+            var trailScale = new ScaleTransform(1, 1);
+            var trailShift = new TranslateTransform();
+            trail.RenderTransform = new TransformGroup { Children = { trailScale, trailShift } };
+            var body = CreateBlock(_foreground, width, usable);
+            var bodyScale = new ScaleTransform(1, 0);
+            body.RenderTransformOrigin = new Point(0.5, 1);
+            body.RenderTransform = bodyScale;
             Canvas.SetLeft(trail, left);
+            Canvas.SetTop(trail, 0);
             Canvas.SetLeft(body, left);
+            Canvas.SetTop(body, 4);
             _host.Children.Add(trail);
             _host.Children.Add(body);
 
             // 峰值线和残线比柱体宽一圈，压在上面更醒目
             var peak = CreateBlock(_foreground, width + 4, 1.6, 0.8);
             peak.Opacity = 0;
+            var peakShift = new TranslateTransform();
+            peak.RenderTransform = peakShift;
             Canvas.SetLeft(peak, left - 2);
+            Canvas.SetTop(peak, 0);
             _host.Children.Add(peak);
             var glows = new Border[GhostLineCount];
+            var glowShifts = new TranslateTransform[GhostLineCount];
             for (var line = 0; line < glows.Length; line++)
             {
-                glows[line] = CreateBlock(_foreground, width + 4, 1);
+                glows[line] = CreateBlock(_foreground, width + 4, lineHeight);
                 glows[line].Opacity = 0;
+                glowShifts[line] = new TranslateTransform();
+                glows[line].RenderTransform = glowShifts[line];
                 Canvas.SetLeft(glows[line], left - 2);
+                Canvas.SetTop(glows[line], 0);
                 _host.Children.Add(glows[line]);
             }
 
-            _ghosts.Add(new GhostVisual(body, trail, peak, glows));
+            _ghosts.Add(new GhostVisual(body, bodyScale, trail, trailScale, trailShift, peak, peakShift, glows, glowShifts));
         }
     }
 
@@ -1124,9 +1162,8 @@ internal sealed class SpectrumVisualSet
         var dt = Math.Clamp((float)elapsed, 0f, 0.1f);
 
         var floorY = _height - 3;
-        var usable = Math.Max(0, _height - 7);
+        var usable = Math.Max(1, _height - 7);
         var lineGap = Math.Max(3, usable * 0.055);
-        var lineHeight = Math.Max(0.8, Math.Min(1.4, ResolveBandWidth() * 0.16));
         for (var index = 0; index < _ghosts.Count; index++)
         {
             var level = ResolveLevel(levels, index);
@@ -1136,11 +1173,11 @@ internal sealed class SpectrumVisualSet
                 : Math.Max(level, _ghostPeaks[index] - GhostPeakFallPerSecond * dt);
             _ghostPeaks[index] = peak;
 
-            var top = floorY - Math.Max(1, level * usable);
+            var bodyHeight = Math.Max(1, level * usable);
+            var top = floorY - bodyHeight;
             var peakY = floorY - peak * usable;
             var visual = _ghosts[index];
-            visual.Body.Height = Math.Max(1, floorY - top);
-            Canvas.SetTop(visual.Body, top);
+            visual.BodyScale.ScaleY = bodyHeight / usable;
             // 柱体压到两成上下；拖尾和峰值线要明显比柱体亮，下坠才看得出来
             visual.Body.Opacity = 0.12 + 0.10 * level;
 
@@ -1149,12 +1186,12 @@ internal sealed class SpectrumVisualSet
             visual.Trail.Opacity = gap > 0.5 ? 0.32 : 0;
             if (gap > 0.5)
             {
-                Canvas.SetTop(visual.Trail, peakY);
-                visual.Trail.Height = gap;
+                visual.TrailShift.Y = peakY;
+                visual.TrailScale.ScaleY = gap;
             }
 
             visual.Peak.Opacity = peak > 0.02 ? 0.95 : 0;
-            if (peak > 0.02) Canvas.SetTop(visual.Peak, Math.Max(0, peakY - 0.8));
+            if (peak > 0.02) visual.PeakShift.Y = Math.Max(0, peakY - 0.8);
 
             for (var line = 0; line < visual.Glows.Length; line++)
             {
@@ -1162,8 +1199,7 @@ internal sealed class SpectrumVisualSet
                 var visible = peak > 0.02 && glowY >= 1;
                 visual.Glows[line].Opacity = visible ? 0.42 / (line + 1) : 0;
                 if (!visible) continue;
-                Canvas.SetTop(visual.Glows[line], glowY);
-                visual.Glows[line].Height = lineHeight;
+                visual.GlowShifts[line].Y = glowY;
             }
         }
     }
@@ -1507,6 +1543,10 @@ internal sealed class SpectrumVisualSet
         TranslateTransform? bottomTransform)
     {
         private (double Target, bool Animate)? _last;
+        private readonly DoubleAnimation _scaleAnimation = new()
+        {
+            EasingFunction = SpectrumVisualFactory.CreateEaseOut()
+        };
         internal Border Bar { get; } = bar;
         internal ScaleTransform Scale { get; } = scale;
         internal Border TopCap { get; } = topCap;
@@ -1516,7 +1556,7 @@ internal sealed class SpectrumVisualSet
 
         internal void Apply(double target, bool animate, TimeSpan duration)
         {
-            if (_last is { } last && Math.Abs(last.Target - target) < 1e-6 && last.Animate == animate) return;
+            if (_last is { } last && Math.Abs(last.Target - target) < 0.002 && last.Animate == animate) return;
 
             _last = (target, animate);
             if (!animate || duration <= TimeSpan.Zero)
@@ -1526,12 +1566,9 @@ internal sealed class SpectrumVisualSet
                 return;
             }
 
-            Scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation
-            {
-                To = target,
-                Duration = duration,
-                EasingFunction = SpectrumVisualFactory.CreateEaseOut()
-            }, HandoffBehavior.SnapshotAndReplace);
+            _scaleAnimation.To = target;
+            _scaleAnimation.Duration = duration;
+            Scale.BeginAnimation(ScaleTransform.ScaleYProperty, _scaleAnimation, HandoffBehavior.SnapshotAndReplace);
         }
     }
 
@@ -1551,18 +1588,29 @@ internal sealed class SpectrumVisualSet
         internal TranslateTransform PeakTransform { get; } = peakTransform;
     }
 
-    private sealed class OutlineVisual(Border frame, Border cap)
+    private sealed class OutlineVisual(Border frame, Border cap, TranslateTransform capTransform)
     {
         internal Border Frame { get; } = frame;
         internal Border Cap { get; } = cap;
+        internal TranslateTransform CapTransform { get; } = capTransform;
+        internal double LastHeight { get; set; } = -1;
     }
 
-    private sealed class GhostVisual(Border body, Border trail, Border peak, Border[] glows)
+    private sealed class GhostVisual(
+        Border body, ScaleTransform bodyScale,
+        Border trail, ScaleTransform trailScale, TranslateTransform trailShift,
+        Border peak, TranslateTransform peakShift,
+        Border[] glows, TranslateTransform[] glowShifts)
     {
         internal Border Body { get; } = body;
+        internal ScaleTransform BodyScale { get; } = bodyScale;
         internal Border Trail { get; } = trail;
+        internal ScaleTransform TrailScale { get; } = trailScale;
+        internal TranslateTransform TrailShift { get; } = trailShift;
         internal Border Peak { get; } = peak;
+        internal TranslateTransform PeakShift { get; } = peakShift;
         internal Border[] Glows { get; } = glows;
+        internal TranslateTransform[] GlowShifts { get; } = glowShifts;
     }
 
     private sealed class LayerVisual(

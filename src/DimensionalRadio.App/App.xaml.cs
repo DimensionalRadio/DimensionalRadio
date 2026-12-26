@@ -79,10 +79,12 @@ public partial class App : Application
             return;
         }
 
-        // 为当前用户注册作品包、演出包和网页壁纸包关联，双击直接用次元电台打开。
+        // 为当前用户注册作品包、演出包、网页壁纸包和特供视频壁纸关联，双击直接用次元电台打开。
         EnsureDrPackFileAssociation();
         EnsurePackFileAssociation(ShowPresetTransfer.FileExtension, "DimensionalRadio.ShowPack", "次元电台演出套装");
         EnsurePackFileAssociation(WebWallpaperPackager.FileExtension, "DimensionalRadio.WebWallpaper", "次元电台网页壁纸包");
+        EnsurePackFileAssociation(DrVidPackager.FileExtension, "DimensionalRadio.EncryptedVideo", "次元电台特供视频壁纸");
+        EnsureDrVidThumbnailAssociation();
 
         // 所有窗口——包括插件自己弹的——统一圆角和标题栏配色，别每个窗口抄一遍。
         WindowAppearance.RegisterForAllWindows();
@@ -1068,6 +1070,94 @@ public partial class App : Application
         }
     }
 
+    /// <summary>在 HKCU\Software\Classes 注册 .drvid 的缩略图提供程序、胶片边框与右下角图标角标，无需管理员权限。</summary>
+    private static void EnsureDrVidThumbnailAssociation()
+    {
+        const string thumbProviderClsid = "{6F9A3C7E-4D1B-4E2A-9B8D-7C1E5F2A3B4C}";
+        const string thumbHandlerIid = "{e357fccd-a995-4576-b01f-234630154e96}";
+        const string progId = "DimensionalRadio.EncryptedVideo";
+        const string thumbDllName = "DimensionalRadio.ShellThumbnail.comhost.dll";
+
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath)) return;
+
+            var exeDir = Path.GetDirectoryName(exePath);
+            if (string.IsNullOrWhiteSpace(exeDir)) return;
+
+            var iconValue = $"\"{exePath}\",0";
+            var thumbDllPath = Path.Combine(exeDir, "shell-thumbnail", thumbDllName);
+            var hasThumbDll = File.Exists(thumbDllPath);
+            var changed = false;
+
+            using (var extKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{DrVidPackager.FileExtension}"))
+            {
+                if (!string.Equals(extKey.GetValue("PerceivedType") as string, "video", StringComparison.OrdinalIgnoreCase))
+                {
+                    extKey.SetValue("PerceivedType", "video", RegistryValueKind.String);
+                    changed = true;
+                }
+            }
+
+            using (var progKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{progId}"))
+            {
+                if (progKey.GetValue("Treatment") is not int treatment || treatment != 3)
+                {
+                    progKey.SetValue("Treatment", 3, RegistryValueKind.DWord);
+                    changed = true;
+                }
+
+                if (!string.Equals(progKey.GetValue("TypeOverlay") as string, iconValue, StringComparison.OrdinalIgnoreCase))
+                {
+                    progKey.SetValue("TypeOverlay", iconValue, RegistryValueKind.String);
+                    changed = true;
+                }
+            }
+
+            if (hasThumbDll)
+            {
+                using (var shellExKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{DrVidPackager.FileExtension}\ShellEx\{thumbHandlerIid}"))
+                {
+                    if (!string.Equals(shellExKey.GetValue(null) as string, thumbProviderClsid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        shellExKey.SetValue(null, thumbProviderClsid, RegistryValueKind.String);
+                        changed = true;
+                    }
+                }
+
+                using (var clsidKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\CLSID\{thumbProviderClsid}"))
+                {
+                    const string desc = "DimensionalRadio .drvid Thumbnail Provider";
+                    if (!string.Equals(clsidKey.GetValue(null) as string, desc, StringComparison.Ordinal))
+                    {
+                        clsidKey.SetValue(null, desc, RegistryValueKind.String);
+                        changed = true;
+                    }
+
+                    using var inprocKey = clsidKey.CreateSubKey("InprocServer32");
+                    if (!string.Equals(inprocKey.GetValue(null) as string, thumbDllPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        inprocKey.SetValue(null, thumbDllPath, RegistryValueKind.String);
+                        changed = true;
+                    }
+                    if (!string.Equals(inprocKey.GetValue("ThreadingModel") as string, "Apartment", StringComparison.OrdinalIgnoreCase))
+                    {
+                        inprocKey.SetValue("ThreadingModel", "Apartment", RegistryValueKind.String);
+                        changed = true;
+                    }
+                }
+            }
+
+            if (changed)
+                SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero); // SHCNE_ASSOCCHANGED
+        }
+        catch (Exception ex)
+        {
+            RadioLog.Info($"注册 .drvid 缩略图扩展跳过：{ex.Message}");
+        }
+    }
+
     [DllImport("shell32.dll")]
     private static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
 
@@ -1213,17 +1303,18 @@ public partial class App : Application
     /// <summary>拔插屏、改分辨率、改刷新率时系统会连续发好几次事件，等一秒半稳定后只重建一次壁纸后端。</summary>
     private void OnSystemDisplaySettingsChanged(object? sender, EventArgs e)
     {
-        _displayChangeDebounce?.Cancel();
-        _displayChangeDebounce?.Dispose();
         var cancellation = new CancellationTokenSource();
-        _displayChangeDebounce = cancellation;
+        var previous = Interlocked.Exchange(ref _displayChangeDebounce, cancellation);
+        previous?.Cancel();
+        previous?.Dispose();
+        var token = cancellation.Token;
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(1500, cancellation.Token);
-                if (cancellation.IsCancellationRequested || _runtime is null) return;
+                await Task.Delay(1500, token);
+                if (token.IsCancellationRequested || _runtime is null) return;
                 await _runtime.HandleDisplayChangedAsync();
             }
             catch (OperationCanceledException)
@@ -1241,9 +1332,9 @@ public partial class App : Application
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSystemSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged;
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnSystemDisplaySettingsChanged;
-        _displayChangeDebounce?.Cancel();
-        _displayChangeDebounce?.Dispose();
-        _displayChangeDebounce = null;
+        var displayDebounce = Interlocked.Exchange(ref _displayChangeDebounce, null);
+        displayDebounce?.Cancel();
+        displayDebounce?.Dispose();
         if (_sessionStarted) CrashSession.EndCleanly();
         _gpuGuard?.Dispose();
         _hotkeys?.Dispose();

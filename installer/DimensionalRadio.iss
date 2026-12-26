@@ -136,6 +136,17 @@ Root: HKA; Subkey: "Software\Classes\.drweb"; ValueType: string; ValueName: ""; 
 Root: HKA; Subkey: "Software\Classes\DimensionalRadio.WebWallpaper"; ValueType: string; ValueName: ""; ValueData: "次元电台网页壁纸包"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\DimensionalRadio.WebWallpaper\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"
 Root: HKA; Subkey: "Software\Classes\DimensionalRadio.WebWallpaper\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.drvid"; ValueType: string; ValueName: ""; ValueData: "DimensionalRadio.EncryptedVideo"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.drvid"; ValueType: string; ValueName: "PerceivedType"; ValueData: "video"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.drvid\ShellEx\{{e357fccd-a995-4576-b01f-234630154e96}"; ValueType: string; ValueName: ""; ValueData: "{{6F9A3C7E-4D1B-4E2A-9B8D-7C1E5F2A3B4C}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\DimensionalRadio.EncryptedVideo"; ValueType: string; ValueName: ""; ValueData: "次元电台特供视频壁纸"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\DimensionalRadio.EncryptedVideo"; ValueType: dword; ValueName: "Treatment"; ValueData: "3"
+Root: HKA; Subkey: "Software\Classes\DimensionalRadio.EncryptedVideo"; ValueType: string; ValueName: "TypeOverlay"; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKA; Subkey: "Software\Classes\DimensionalRadio.EncryptedVideo\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKA; Subkey: "Software\Classes\DimensionalRadio.EncryptedVideo\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\CLSID\{{6F9A3C7E-4D1B-4E2A-9B8D-7C1E5F2A3B4C}"; ValueType: string; ValueName: ""; ValueData: "DimensionalRadio .drvid Thumbnail Provider"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\CLSID\{{6F9A3C7E-4D1B-4E2A-9B8D-7C1E5F2A3B4C}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\shell-thumbnail\DimensionalRadio.ShellThumbnail.comhost.dll"
+Root: HKA; Subkey: "Software\Classes\CLSID\{{6F9A3C7E-4D1B-4E2A-9B8D-7C1E5F2A3B4C}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DimensionalRadio"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: autostart; Flags: uninsdeletevalue
 ; 在 Windows 图形设置中登记本程序，默认高性能显卡（0=让 Windows 决定，1=节能，2=高性能）。
 ; createvalueifdoesntexist 保住用户自己改过的选择；uninsdeletevalue 卸载时清掉，免得留下指向空路径的条目。

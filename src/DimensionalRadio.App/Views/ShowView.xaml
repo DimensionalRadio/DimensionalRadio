@@ -223,7 +223,7 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="30,4,28,24">
+    <Grid Margin="20,4,20,14">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="268" />
             <ColumnDefinition Width="24" />
@@ -494,12 +494,8 @@
 
                 <!-- 外框也锁 16:9，不只是把内部舞台等比缩放。 -->
                 <Grid Grid.Row="1" x:Name="PreviewFrame" SizeChanged="OnPreviewFrameSizeChanged">
-                    <Border x:Name="PreviewMask" CornerRadius="{StaticResource R18}" Background="#FFFFFF" />
                     <Border Padding="0" CornerRadius="{StaticResource R18}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
-                        <Border.OpacityMask>
-                            <VisualBrush Visual="{Binding ElementName=PreviewMask}" />
-                        </Border.OpacityMask>
-                        <Grid Background="#090C14">
+                        <Grid Background="#090C14" views:UiMotion.ClipCornerRadius="17">
                             <Viewbox Stretch="Uniform" IsHitTestVisible="False">
                                 <views:ShowStageView IsPreview="True" />
                             </Viewbox>

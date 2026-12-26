@@ -22,7 +22,11 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bg" CornerRadius="{StaticResource R18}" Background="{TemplateBinding Background}">
+                        <Border x:Name="Bg" CornerRadius="{StaticResource R18}" Background="{TemplateBinding Background}"
+                                RenderTransformOrigin="0.5,0.5">
+                            <Border.RenderTransform>
+                                <ScaleTransform x:Name="BtnScale" ScaleX="1" ScaleY="1" />
+                            </Border.RenderTransform>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -31,6 +35,34 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Bg" Property="Background" Value="#42FFFFFF" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="0.88" Duration="0:0:0.07" />
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="0.88" Duration="0:0:0.07" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="1" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="1" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -43,7 +75,11 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bg" CornerRadius="1000" Background="{TemplateBinding Background}">
+                        <Border x:Name="Bg" CornerRadius="1000" Background="{TemplateBinding Background}"
+                                RenderTransformOrigin="0.5,0.5">
+                            <Border.RenderTransform>
+                                <ScaleTransform x:Name="BtnScale" ScaleX="1" ScaleY="1" />
+                            </Border.RenderTransform>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -52,6 +88,34 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Bg" Property="Opacity" Value="0.72" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="0.88" Duration="0:0:0.07" />
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="0.88" Duration="0:0:0.07" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="1" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="1" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -220,22 +284,39 @@
                                 </Grid>
                             </Border>
 
-                            <Border x:Name="LyricClip" Grid.Column="1" Margin="8,0,8,0" ClipToBounds="True"
-                                    VerticalAlignment="Center">
-                                <!-- 外层横向容器放开宽度测量，防止长文本在平移前被纵向 StackPanel 提前截断 -->
-                                <StackPanel Orientation="Horizontal">
-                                    <StackPanel x:Name="LyricStack" HorizontalAlignment="Left">
-                                        <StackPanel.RenderTransform>
-                                            <TranslateTransform x:Name="PersistLyricSlide" X="0" />
-                                        </StackPanel.RenderTransform>
+                            <StackPanel Grid.Column="1" Margin="8,0,8,0" VerticalAlignment="Center">
+                                <!-- 主行与副行各自独立裁切与平移，避免长主行滚动时连带拖走短副行 -->
+                                <Border x:Name="PersistLyricClip" ClipToBounds="True">
+                                    <StackPanel Orientation="Horizontal">
                                         <TextBlock x:Name="PersistLyric" FontSize="{StaticResource Fs12}"
-                                                   Foreground="#E6FFFFFF" TextWrapping="NoWrap" HorizontalAlignment="Left" />
-                                        <TextBlock x:Name="PersistTranslation" FontSize="{StaticResource Fs10}"
-                                                   Foreground="#A6FFFFFF" Margin="0,1,0,0" TextWrapping="NoWrap"
-                                                   HorizontalAlignment="Left" Visibility="Collapsed" />
+                                                   Foreground="#E6FFFFFF" TextWrapping="NoWrap" HorizontalAlignment="Left"
+                                                   RenderTransformOrigin="0,0.5">
+                                            <TextBlock.RenderTransform>
+                                                <TransformGroup>
+                                                    <TranslateTransform x:Name="PersistLyricSlide" X="0" />
+                                                    <TranslateTransform x:Name="PersistLyricEnterOffset" X="0" Y="0" />
+                                                    <ScaleTransform x:Name="PersistLyricEnterScale" ScaleX="1" ScaleY="1" />
+                                                </TransformGroup>
+                                            </TextBlock.RenderTransform>
+                                        </TextBlock>
                                     </StackPanel>
-                                </StackPanel>
-                            </Border>
+                                </Border>
+                                <Border x:Name="PersistTranslationClip" ClipToBounds="True" Margin="0,1,0,0" Visibility="Collapsed">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock x:Name="PersistTranslation" FontSize="{StaticResource Fs10}"
+                                                   Foreground="#A6FFFFFF" TextWrapping="NoWrap" HorizontalAlignment="Left"
+                                                   RenderTransformOrigin="0,0.5">
+                                            <TextBlock.RenderTransform>
+                                                <TransformGroup>
+                                                    <TranslateTransform x:Name="PersistTranslationSlide" X="0" />
+                                                    <TranslateTransform x:Name="PersistTranslationEnterOffset" X="0" Y="0" />
+                                                    <ScaleTransform x:Name="PersistTranslationEnterScale" ScaleX="1" ScaleY="1" />
+                                                </TransformGroup>
+                                            </TextBlock.RenderTransform>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
 
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Height="16">
                                 <Border x:Name="PersistBar0" Width="2.5" Height="6" CornerRadius="{StaticResource R1_5}" Margin="1,0" VerticalAlignment="Center" />

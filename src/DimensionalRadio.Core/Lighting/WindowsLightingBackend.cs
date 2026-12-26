@@ -326,7 +326,7 @@ public sealed class WindowsLightingBackend : IDisposable
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, System.Text.StringBuilder? packageFullName);
+    private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, [Out] char[]? packageFullName);
 
     private void ResetDevices()
     {

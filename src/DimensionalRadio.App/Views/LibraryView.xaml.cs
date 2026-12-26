@@ -91,6 +91,9 @@ public partial class LibraryView : UserControl
             case nameof(LibraryViewModel.SelectedWork) when _boundVm.SelectedWork is not null:
                 SlideInFromRight(WorkDetailRoot, WorkDetailSlide);
                 break;
+            case nameof(LibraryViewModel.ShowDefaultScenePanel) when _boundVm.ShowDefaultScenePanel:
+                SlideInFromRight(DefaultSceneRoot, DefaultSceneSlide);
+                break;
             case nameof(LibraryViewModel.ShowScenesTab) when _boundVm.ShowScenesTab:
                 FadeSlideUp(ScenesTabRoot, ScenesTabSlide);
                 break;

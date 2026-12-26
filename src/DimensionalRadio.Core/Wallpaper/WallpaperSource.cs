@@ -101,6 +101,9 @@ public sealed class WeWebProject
         if (string.Equals(Path.GetFileName(fullPath), "project.json", StringComparison.OrdinalIgnoreCase))
             return ParseWebProject(fullPath, null);
 
+        if (WebWallpaperPackager.IsDrWebFile(fullPath))
+            return DrWebVirtualPackage.TryLoadProjectMetadata(fullPath);
+
         if (!IsHtml(fullPath)) return null;
 
         var directory = Path.GetDirectoryName(fullPath);
@@ -120,24 +123,59 @@ public sealed class WeWebProject
         var directory = Path.GetDirectoryName(Path.GetFullPath(projectJsonPath));
         if (string.IsNullOrEmpty(directory)) return null;
 
+        return ParseFromJsonObject(
+            directory,
+            root,
+            entryFull => File.Exists(entryFull),
+            entryOverride);
+    }
+
+    internal static WeWebProject? ParseFromJsonObject(
+        string rootOrPackagePath,
+        JsonObject root,
+        Func<string, bool>? entryExistsCheck,
+        string? entryOverride = null)
+    {
+        if (!string.Equals(ReadString(root, "type"), "web", StringComparison.OrdinalIgnoreCase)) return null;
+
+        var isVirtualPackage = WebWallpaperPackager.IsDrWebFile(rootOrPackagePath);
         var entry = entryOverride;
         if (string.IsNullOrWhiteSpace(entry)) entry = ReadString(root, "file");
         if (string.IsNullOrWhiteSpace(entry)) entry = "index.html";
 
-        var entryFull = CombineInside(directory, entry);
-        if (entryFull is null)
+        string entryRelative;
+        string previewRelative;
+        if (isVirtualPackage)
         {
-            entry = "index.html";
-            entryFull = CombineInside(directory, entry);
+            var normalizedEntry = WebWallpaperPackager.NormalizeSafeRelativePath(entry) ?? "index.html";
+            if (entryExistsCheck is not null && !entryExistsCheck(normalizedEntry))
+            {
+                normalizedEntry = "index.html";
+                if (!entryExistsCheck(normalizedEntry)) return null;
+            }
+            entryRelative = normalizedEntry;
+            var declaredPreview = ReadString(root, "preview");
+            previewRelative = WebWallpaperPackager.NormalizeSafeRelativePath(declaredPreview ?? string.Empty) ?? string.Empty;
         }
-        if (entryFull is null || !File.Exists(entryFull)) return null;
+        else
+        {
+            var entryFull = CombineInside(rootOrPackagePath, entry);
+            if (entryFull is null)
+            {
+                entry = "index.html";
+                entryFull = CombineInside(rootOrPackagePath, entry);
+            }
+            if (entryFull is null) return null;
+            if (entryExistsCheck is not null && !entryExistsCheck(entryFull)) return null;
+            entryRelative = Path.GetRelativePath(rootOrPackagePath, entryFull).Replace('\\', '/');
+            previewRelative = ResolvePreviewRelative(rootOrPackagePath, ReadString(root, "preview"));
+        }
 
         var general = root["general"] as JsonObject;
         var supportsAudio = ReadBool(general, "supportsaudioprocessing");
         var localization = general?["localization"] as JsonObject;
         var (properties, defaultProperties) = ParseProperties(general?["properties"] as JsonObject, localization);
 
-        // 老项目和工坊里下的包不一定有 author，版本也可能是数字，统一按标量转成文本。
         var author = ReadString(root, "author");
         if (string.IsNullOrWhiteSpace(author)) author = ReadString(general, "author");
         var date = ReadString(root, "date");
@@ -146,15 +184,15 @@ public sealed class WeWebProject
 
         return new WeWebProject
         {
-            RootDirectory = directory,
-            EntryRelativePath = Path.GetRelativePath(directory, entryFull).Replace('\\', '/'),
+            RootDirectory = rootOrPackagePath,
+            EntryRelativePath = entryRelative,
             Title = ReadString(root, "title") ?? string.Empty,
             Author = author ?? string.Empty,
             Version = ReadScalar(root, "version"),
             Date = date ?? string.Empty,
             Description = ReadString(root, "description") ?? string.Empty,
             WorkshopId = ReadScalar(root, "workshopid"),
-            PreviewRelativePath = ResolvePreviewRelative(directory, ReadString(root, "preview")),
+            PreviewRelativePath = previewRelative,
             SupportsAudioProcessing = supportsAudio,
             DefaultProperties = defaultProperties,
             Properties = properties
@@ -220,7 +258,10 @@ public sealed class WeWebProject
             }
 
             var property = (JsonObject)definition.DeepClone();
-            if (!property.ContainsKey("value") || property["value"] is null)
+            // 安全边界：禁止不可信壁纸包自带本机路径默认值（directory / file），必须由用户在宿主面板显式选取。
+            if (type is "directory" or "file")
+                property["value"] = JsonValue.Create(string.Empty);
+            else if (!property.ContainsKey("value") || property["value"] is null)
                 property["value"] = DefaultValue(type, definition);
             defaults[key] = property;
 
@@ -396,7 +437,8 @@ public static class WallpaperSource
 
         var extension = Path.GetExtension(path);
         if (extension.Equals(".html", StringComparison.OrdinalIgnoreCase) ||
-            extension.Equals(".htm", StringComparison.OrdinalIgnoreCase))
+            extension.Equals(".htm", StringComparison.OrdinalIgnoreCase) ||
+            extension.Equals(WebWallpaperPackager.FileExtension, StringComparison.OrdinalIgnoreCase))
             return SceneResourceType.Web;
         if (ImageExtensions.Contains(extension)) return SceneResourceType.Image;
         return SceneResourceType.Video;
@@ -445,6 +487,19 @@ public static class WallpaperSource
             return (SceneResourceType.Web, fullPath, ReadHtmlTitle(fullPath));
         }
 
+        if (DrVidPackager.IsDrVidFile(fullPath))
+        {
+            try
+            {
+                var info = DrVidPackager.Peek(fullPath);
+                return (SceneResourceType.Video, fullPath, info.Title);
+            }
+            catch
+            {
+                return (SceneResourceType.Video, fullPath, Path.GetFileNameWithoutExtension(fullPath));
+            }
+        }
+
         return (type, fullPath, string.Empty);
     }
 
@@ -456,6 +511,18 @@ public static class WallpaperSource
     {
         if (!string.IsNullOrWhiteSpace(path))
         {
+            if (DrVidPackager.IsDrVidFile(path))
+            {
+                try
+                {
+                    var info = DrVidPackager.Peek(path);
+                    if (!string.IsNullOrWhiteSpace(info.Title)) return info.Title;
+                }
+                catch
+                {
+                }
+            }
+
             var project = WeWebProject.TryLoad(path);
             if (project is not null && !string.IsNullOrWhiteSpace(project.Title)) return project.Title.Trim();
 
@@ -500,8 +567,8 @@ public static class WallpaperSource
     {
         SceneResourceType.Web => "网页 / 壁纸包|project.json;*.drweb;*.html;*.htm|所有文件|*.*",
         SceneResourceType.Image => "图片 / GIF|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif|所有文件|*.*",
-        SceneResourceType.Video => "视频|*.mp4;*.webm;*.mkv;*.mov;*.avi;*.wmv;*.flv|所有文件|*.*",
-        _ => "视频|*.mp4;*.webm;*.mkv;*.mov;*.avi;*.wmv;*.flv|图片 / GIF|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif|网页 / 壁纸包|project.json;*.drweb;*.html;*.htm|所有文件|*.*"
+        SceneResourceType.Video => "视频|*.mp4;*.webm;*.mkv;*.mov;*.avi;*.wmv;*.flv;*.drvid|所有文件|*.*",
+        _ => "视频|*.mp4;*.webm;*.mkv;*.mov;*.avi;*.wmv;*.flv;*.drvid|图片 / GIF|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif|网页 / 壁纸包|project.json;*.drweb;*.html;*.htm|所有文件|*.*"
     };
 
     private static string? ReadProjectType(string path) => ReadType(WeWebProject.ReadObject(path));

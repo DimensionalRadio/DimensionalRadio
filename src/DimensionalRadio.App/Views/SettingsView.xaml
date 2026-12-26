@@ -8,46 +8,6 @@
              mc:Ignorable="d">
 
     <UserControl.Resources>
-        <!-- 顶栏 Tab 共享样式：无外框轻胶囊 + 底部 2px 强调色指示条 -->
-        <Style x:Key="SettingsTabButton" TargetType="Button">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-            <Setter Property="Padding" Value="14,7" />
-            <Setter Property="FontSize" Value="{StaticResource Fs13}" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                CornerRadius="{StaticResource R8}" Padding="{TemplateBinding Padding}">
-                            <Grid>
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                <Border x:Name="Indicator" Height="2" Width="16" CornerRadius="1"
-                                        Background="{DynamicResource AccentBrush}"
-                                        HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                                        Margin="0,0,0,-5" Visibility="Collapsed" />
-                            </Grid>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#0EFFFFFF" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-                            </Trigger>
-                            <Trigger Property="Tag">
-                                <Trigger.Value>
-                                    <sys:Boolean>True</sys:Boolean>
-                                </Trigger.Value>
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                                <Setter Property="FontWeight" Value="SemiBold" />
-                                <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <!-- 设置项置灰联动容器 -->
         <Style x:Key="DependentRowStyle" TargetType="Grid">
             <Style.Triggers>
@@ -58,7 +18,7 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="34,4,30,0">
+    <Grid Margin="20,4,20,0">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -139,7 +99,7 @@
                                  CaretBrush="{DynamicResource AccentBrush}"
                                  FontSize="{StaticResource Fs12_5}" VerticalContentAlignment="Center" Padding="0" />
                     </Grid>
-                    <Border Grid.Column="2" Background="#12FFFFFF" BorderBrush="{DynamicResource BorderBrush}"
+                    <Border Grid.Column="2" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrush}"
                             BorderThickness="1" CornerRadius="{StaticResource R5}" Padding="6,2" Margin="4,0,2,0"
                             VerticalAlignment="Center" IsHitTestVisible="False">
                         <Border.Style>
@@ -543,6 +503,19 @@
 
                                     <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
 
+                                    <Grid Margin="0,12" IsEnabled="{Binding TaskbarControllerShowLyrics}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="歌词副行" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                        <ComboBox Grid.Column="1" Style="{StaticResource Dropdown}" MinWidth="148"
+                                                  ItemsSource="{Binding LyricSubLineModes}"
+                                                  SelectedItem="{Binding SelectedTaskbarControllerSubLineMode}" />
+                                    </Grid>
+
+                                    <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
                                     <Grid Margin="0,12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -703,24 +676,6 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="壁纸显示器" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
-                                    <ItemsControl Grid.Column="1" ItemsSource="{Binding WallpaperMonitorOptions}" VerticalAlignment="Center">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <CheckBox Style="{StaticResource Check}" Content="{Binding Label}"
-                                                          IsChecked="{Binding IsSelected}" Margin="12,2" />
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </Grid>
-
-                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
-
-                                <Grid Margin="0,12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
                                     <TextBlock Text="填充方式" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Content="填充" Command="{Binding SelectWallpaperScaleModeCommand}"
@@ -775,32 +730,6 @@
                                                 Padding="10,5" />
                                     </StackPanel>
                                 </Grid>
-
-                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
-
-                                <Grid Margin="0,12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="桌面默认场景" FontSize="{StaticResource Fs13}" />
-                                        <TextBlock Text="{Binding DefaultSceneText}" Style="{StaticResource Caption}"
-                                                   Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
-                                                   ToolTip="{Binding DefaultScenePath}" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button Content="{Binding DefaultSceneActionText}" Style="{StaticResource GhostButton}"
-                                                Command="{Binding BrowseDefaultSceneCommand}" />
-                                        <Button Content="清除" Style="{StaticResource GhostButton}" Margin="6,0,0,0"
-                                                Visibility="{Binding HasDefaultScene, Converter={StaticResource BoolToVisibility}}"
-                                                Command="{Binding ClearDefaultSceneCommand}" />
-                                    </StackPanel>
-                                </Grid>
-
-                                <TextBlock Text="{Binding DefaultSceneNotice}" Style="{StaticResource Caption}"
-                                           Margin="2,0,2,10" TextWrapping="Wrap"
-                                           Visibility="{Binding HasDefaultSceneNotice, Converter={StaticResource BoolToVisibility}}" />
 
                                 <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
 
@@ -918,6 +847,22 @@
                                                 Style="{StaticResource SettingsTabButton}" Tag="{Binding IsWallpaperPauseActionStop}"
                                                 Padding="10,5" />
                                     </StackPanel>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="仅在歌曲播放时启动演出" FontSize="{StaticResource Fs13}" />
+                                        <TextBlock Text="未检测到媒体源时释放桌面演出，检测到播放源后自动重新加载"
+                                                   Style="{StaticResource Caption}" Margin="0,3,0,0" />
+                                    </StackPanel>
+                                    <CheckBox Grid.Column="1" Style="{StaticResource Check}" VerticalAlignment="Center"
+                                              IsChecked="{Binding ShowOnlyWhenMediaActive}" />
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -2016,6 +1961,18 @@
                                             </StackPanel>
                                         </Grid>
 
+                                        <Grid Margin="0,0,0,12"
+                                              Visibility="{Binding IsTrackToastDisplayPersistent, Converter={StaticResource BoolToVisibility}}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="常驻歌词副行" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                            <ComboBox Grid.Column="1" Style="{StaticResource Dropdown}" MinWidth="148"
+                                                      ItemsSource="{Binding LyricSubLineModes}"
+                                                      SelectedItem="{Binding SelectedTrackToastSubLineMode}" />
+                                        </Grid>
+
                                         <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
 
                                         <Grid Margin="0,12">
@@ -2989,6 +2946,8 @@
                             <Button Content="许可证" Style="{StaticResource AboutTextLink}" Command="{Binding OpenLicenseCommand}" />
                             <TextBlock Text="·" Margin="10,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" Opacity="0.55" />
                             <Button Content="隐私政策" Style="{StaticResource AboutTextLink}" Command="{Binding OpenPrivacyCommand}" />
+                            <TextBlock Text="·" Margin="10,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" Opacity="0.55" />
+                            <Button Content="报告问题" Style="{StaticResource AboutTextLink}" Command="{Binding OpenIssueReportCommand}" />
                         </StackPanel>
 
                         <!-- 底部版权（连点 5 次进开发者选项） -->

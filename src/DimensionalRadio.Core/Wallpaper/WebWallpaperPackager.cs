@@ -28,8 +28,78 @@ public static class WebWallpaperPackager
     public const string FileExtension = ".drweb";
 
     private static readonly byte[] WebMagic = "DRWB"u8.ToArray();
+    private static readonly byte[] ZipMagic = [0x50, 0x4B, 0x03, 0x04];
     private const byte WebContainerVersion = 0x01;
-    private static readonly byte[] WebKey = SHA256.HashData("DimensionalRadio.DrWeb.v1::AES-256-GCM::2026"u8);
+    private const byte WebExclusiveVersion = 0x02;
+
+    internal static bool IsDrWebFile(string? path) =>
+        !string.IsNullOrWhiteSpace(path) &&
+        path.EndsWith(FileExtension, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsAllowedAssetExtension(string ext) => AllowedExtensions.Contains(ext);
+
+    /// <summary>仅读文件头 5 字节，判断是否为 v2 独占加密 .drweb 包（使用独立密钥，播放时不落明文）。</summary>
+    public static bool IsExclusiveEncrypted(string? path)
+    {
+        if (!IsDrWebFile(path) || !File.Exists(path)) return false;
+        try
+        {
+            Span<byte> prefix = stackalloc byte[5];
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return stream.Read(prefix) == 5 &&
+                   prefix[..4].SequenceEqual(WebMagic) &&
+                   prefix[4] == WebExclusiveVersion;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 读取 .drweb 内部 ZIP 字节，自动识别三种形态：
+    /// - 普通非加密 ZIP（PK\x03\x04）
+    /// - v1 公开加密容器（DRWB + 0x01，使用公开兼容密钥）
+    /// - v2 独占加密容器（DRWB + 0x02，使用独立注入密钥）
+    /// </summary>
+    internal static byte[] ReadZipBytes(string drwebPath, out bool isExclusiveEncrypted)
+    {
+        isExclusiveEncrypted = false;
+        if (string.IsNullOrWhiteSpace(drwebPath) || !File.Exists(drwebPath))
+            throw new FileNotFoundException("找不到网页壁纸包", drwebPath);
+
+        var info = new FileInfo(drwebPath);
+        if (info.Length > MaxPackageFileBytes)
+            throw new InvalidOperationException(".drweb 文件超过 512 MB 上限");
+
+        Span<byte> prefix = stackalloc byte[5];
+        int readPrefix;
+        using (var stream = new FileStream(drwebPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            readPrefix = stream.Read(prefix);
+        }
+
+        if (readPrefix >= 4 && prefix[..4].SequenceEqual(ZipMagic))
+            return File.ReadAllBytes(drwebPath);
+
+        if (readPrefix == 5 && prefix[..4].SequenceEqual(WebMagic))
+        {
+            if (prefix[4] == WebExclusiveVersion)
+            {
+                isExclusiveEncrypted = true;
+                return DrPackageCrypto.ReadDecrypted(
+                    drwebPath, WebMagic, WebExclusiveVersion, MediaCryptoKeys.GetDrWebExclusiveKey(), MaxPackageFileBytes, FileExtension);
+            }
+
+            if (prefix[4] == WebContainerVersion)
+            {
+                return DrPackageCrypto.ReadDecrypted(
+                    drwebPath, WebMagic, WebContainerVersion, MediaCryptoKeys.GetDrWebPublicKey(), MaxPackageFileBytes, FileExtension);
+            }
+        }
+
+        throw new InvalidDataException("不支持的 .drweb 文件格式或版本");
+    }
 
     private const long MaxPackageFileBytes = 512L * 1024 * 1024;
     private const long MaxSingleFileBytes = 200L * 1024 * 1024;
@@ -144,10 +214,10 @@ public static class WebWallpaperPackager
             plainZip = zipBuffer.ToArray();
         }
 
-        if (plainZip.Length > MaxPackageFileBytes)
+        if (plainZip.Length + DrPackageCrypto.HeaderSize > MaxPackageFileBytes)
             throw new InvalidOperationException("打包后的 .drweb 文件超过 512 MB 上限");
 
-        DrPackageCrypto.WriteEncrypted(destinationPath, WebMagic, WebContainerVersion, WebKey, plainZip);
+        DrPackageCrypto.WriteEncrypted(destinationPath, WebMagic, WebContainerVersion, MediaCryptoKeys.GetDrWebPublicKey(), plainZip);
         return filesToPack.Count;
     }
 
@@ -208,17 +278,20 @@ public static class WebWallpaperPackager
     /// <summary>只读出包里的名称、作者和版本，不解开安装。</summary>
     public static WebWallpaperPackageInfo Peek(string drwebPath)
     {
-        var plainZip = DrPackageCrypto.ReadDecrypted(
-            drwebPath, WebMagic, WebContainerVersion, WebKey, MaxPackageFileBytes, FileExtension);
+        var plainZip = ReadZipBytes(drwebPath, out _);
 
         using var archive = new ZipArchive(new MemoryStream(plainZip, writable: false), ZipArchiveMode.Read, leaveOpen: false);
+        EnsureNoDuplicateEntries(archive);
+
         var projectEntry = archive.Entries.FirstOrDefault(entry =>
-            string.Equals(entry.FullName.Replace('\\', '/'), "project.json", StringComparison.OrdinalIgnoreCase));
+            !string.IsNullOrEmpty(entry.Name) &&
+            string.Equals(NormalizeSafeRelativePath(entry.FullName), "project.json", StringComparison.OrdinalIgnoreCase));
         if (projectEntry is null)
             throw new InvalidDataException("壁纸包缺少 project.json");
 
-        using var stream = projectEntry.Open();
-        using var document = JsonDocument.Parse(stream);
+        var projectBytes = ReadEntryBytesWithLimit(projectEntry, MaxProjectJsonBytes)
+            ?? throw new InvalidDataException("壁纸包里的 project.json 体积超过上限");
+        using var document = JsonDocument.Parse(projectBytes);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("壁纸包里的 project.json 无效");
@@ -244,6 +317,7 @@ public static class WebWallpaperPackager
 
     private static readonly string[] PreviewFallbackNames = ["preview.jpg", "preview.png", "preview.gif", "preview.webp"];
     private const long MaxPreviewBytes = 20L * 1024 * 1024;
+    private const long MaxProjectJsonBytes = 4L * 1024 * 1024;
 
     private static byte[]? ReadPreviewBytes(ZipArchive archive, string declared)
     {
@@ -262,10 +336,38 @@ public static class WebWallpaperPackager
         var ext = Path.GetExtension(entry.FullName);
         if (!ImageHeaderExtensions.Contains(ext)) return null;
 
+        var bytes = ReadEntryBytesWithLimit(entry, MaxPreviewBytes);
+        if (bytes is null || bytes.Length == 0) return null;
+        return DrPackageCrypto.IsSafeImageHeader(bytes, ext) ? bytes : null;
+    }
+
+    private static byte[]? ReadEntryBytesWithLimit(ZipArchiveEntry entry, long maxBytes)
+    {
         using var stream = entry.Open();
         using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
+        var chunk = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            total += read;
+            if (total > maxBytes) return null;
+            buffer.Write(chunk, 0, read);
+        }
         return buffer.ToArray();
+    }
+
+    private static void EnsureNoDuplicateEntries(ZipArchive archive)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name)) continue;
+            var normalized = NormalizeSafeRelativePath(entry.FullName);
+            if (normalized is null) continue;
+            if (!seen.Add(normalized))
+                throw new InvalidDataException($"壁纸包内包含重复文件，拒绝导入：{normalized}");
+        }
     }
 
     private static ZipArchiveEntry? FindPreviewEntry(ZipArchive archive, string relativePath)
@@ -289,8 +391,7 @@ public static class WebWallpaperPackager
 
     public static WebWallpaperImportResult Import(string drwebPath)
     {
-        var plainZip = DrPackageCrypto.ReadDecrypted(
-            drwebPath, WebMagic, WebContainerVersion, WebKey, MaxPackageFileBytes, FileExtension);
+        var plainZip = ReadZipBytes(drwebPath, out _);
 
         var hash = Convert.ToHexString(SHA256.HashData(plainZip)).ToLowerInvariant()[..8];
         Directory.CreateDirectory(AppPaths.WebWallpapersDirectory);
@@ -303,6 +404,7 @@ public static class WebWallpaperPackager
             var stagingPrefix = Path.GetFullPath(stagingFull + Path.DirectorySeparatorChar);
             using var archive = new ZipArchive(new MemoryStream(plainZip, writable: false), ZipArchiveMode.Read, leaveOpen: false);
 
+            var seenEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var fileCount = 0;
             long totalExtracted = 0;
             foreach (var entry in archive.Entries)
@@ -312,6 +414,9 @@ public static class WebWallpaperPackager
                 var normalized = NormalizeSafeRelativePath(entry.FullName);
                 if (normalized is null)
                     throw new InvalidDataException($"壁纸包内包含非法路径：{entry.FullName}");
+
+                if (!seenEntries.Add(normalized))
+                    throw new InvalidDataException($"壁纸包内包含重复文件，拒绝导入：{normalized}");
 
                 var ext = Path.GetExtension(normalized);
                 if (!AllowedExtensions.Contains(ext))
@@ -360,9 +465,25 @@ public static class WebWallpaperPackager
                 throw new InvalidDataException("目标目录校验失败");
 
             if (Directory.Exists(finalDir))
-                Directory.Delete(finalDir, recursive: true);
+            {
+                var backupDir = Path.Combine(AppPaths.WebWallpapersDirectory, $".bak-{Guid.NewGuid():N}");
+                Directory.Move(finalDir, backupDir);
+                try
+                {
+                    Directory.Move(stagingFull, finalDir);
+                }
+                catch
+                {
+                    try { Directory.Move(backupDir, finalDir); } catch { }
+                    throw;
+                }
 
-            Directory.Move(stagingFull, finalDir);
+                try { Directory.Delete(backupDir, recursive: true); } catch { }
+            }
+            else
+            {
+                Directory.Move(stagingFull, finalDir);
+            }
             return new WebWallpaperImportResult(
                 Path.Combine(finalDir, "project.json"),
                 project.Title,
@@ -409,7 +530,7 @@ public static class WebWallpaperPackager
         }
     }
 
-    private static string? NormalizeSafeRelativePath(string rawEntryName)
+    internal static string? NormalizeSafeRelativePath(string rawEntryName)
     {
         if (string.IsNullOrWhiteSpace(rawEntryName)) return null;
         var unified = rawEntryName.Replace('\\', '/');

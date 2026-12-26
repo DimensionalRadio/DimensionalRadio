@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>DimensionalRadio.Plugins.Hitokoto</RootNamespace>
+    <Authors>Dimensional Radio</Authors>
+    <Version>1.0.0</Version>
+    <PluginLicense>Apache-2.0</PluginLicense>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 复用桌面挂件共用的反色、穿透、贴桌面、位置记忆与像素拖拽 -->
+    <Compile Include="..\DimensionalRadio.Plugins.Shared\AdaptiveLyrics.cs" Link="AdaptiveLyrics.cs" />
+    <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelClickThrough.cs" Link="PanelClickThrough.cs" />
+    <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelDesktopPin.cs" Link="PanelDesktopPin.cs" />
+    <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelPlacement.cs" Link="PanelPlacement.cs" />
+    <Compile Include="..\DimensionalRadio.Plugins.Shared\PanelWindowDrag.cs" Link="PanelWindowDrag.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DimensionalRadio.Plugin.Abstractions\DimensionalRadio.Plugin.Abstractions.csproj" Private="false" />
+  </ItemGroup>
+
+</Project>

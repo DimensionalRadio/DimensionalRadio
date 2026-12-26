@@ -73,6 +73,14 @@ public sealed partial class WallpaperDetailVm : ObservableObject, IDisposable
     public IReadOnlyList<string> Tags => _online?.Tags ?? [];
     public bool HasTags => Tags.Count > 0;
 
+    public bool IsExclusive =>
+        _online?.IsExclusive == true ||
+        _local?.IsExclusive == true;
+
+    public bool IsAiGenerated =>
+        _online?.IsAiGenerated == true ||
+        _local?.IsAiGenerated == true;
+
     public bool IsDesktop => _online?.IsDesktop ?? _local?.IsDesktop ?? false;
     public bool ShowDownloadedBadge => _online?.HasLocalFile == true;
     public string DesktopText => _online?.DesktopText ?? _local?.DesktopText ?? "设为桌面";
@@ -119,11 +127,14 @@ public sealed partial class WallpaperDetailVm : ObservableObject, IDisposable
             rows.Add(new("类型", item.KindText));
             if (item.Bytes > 0) rows.Add(new("大小", item.SizeText));
             if (!string.IsNullOrWhiteSpace(item.Resolution)) rows.Add(new("分辨率", item.Resolution));
+            if (!string.IsNullOrWhiteSpace(item.DrVidFpsText)) rows.Add(new("帧率", item.DrVidFpsText));
+            if (!string.IsNullOrWhiteSpace(item.Duration)) rows.Add(new("时长", item.Duration));
             if (item.ModifiedLocal > DateTime.MinValue)
                 rows.Add(new("修改时间", item.ModifiedLocal.ToString("yyyy-MM-dd HH:mm")));
             rows.Add(new("绑定场景", item.IsBound ? string.Join("、", item.BoundScenes) : "未绑定"));
             if (!string.IsNullOrWhiteSpace(item.WebAuthor)) rows.Add(new("作者", item.WebAuthor));
             if (!string.IsNullOrWhiteSpace(item.WebVersion)) rows.Add(new("版本", item.WebVersion));
+            if (item.IsAiGenerated) rows.Add(new("生成方式", "AI 辅助生成 · 人工精修"));
             if (!string.IsNullOrWhiteSpace(item.WebWorkshopId)) rows.Add(new("工坊编号", item.WebWorkshopId));
 
             var location = item.IsWeb

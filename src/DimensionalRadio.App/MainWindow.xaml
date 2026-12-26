@@ -17,9 +17,9 @@
         UseLayoutRounding="True"
         FontFamily="{StaticResource UiFont}">
 
-    <!-- 自己画标题栏：顶部 96px 都可拖动、双击最大化，右上角放三个按钮 -->
+    <!-- 自己画标题栏：顶部 44px 都可拖动、双击最大化，右上角放三个按钮 -->
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="96" ResizeBorderThickness="6" GlassFrameThickness="0"
+        <shell:WindowChrome CaptionHeight="44" ResizeBorderThickness="6" GlassFrameThickness="0"
                             CornerRadius="0" UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
 
@@ -46,7 +46,7 @@
         <DataTemplate DataType="{x:Type vm:NavEntry}">
             <StackPanel Orientation="Horizontal">
                 <Grid x:Name="IconHost" Width="18" Height="18" Margin="0,0,11,0" VerticalAlignment="Center"
-                      RenderTransformOrigin="0.5,0.5">
+                      HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
                     <Grid.RenderTransform>
                         <TransformGroup>
                             <ScaleTransform ScaleX="1" ScaleY="1" />
@@ -56,15 +56,36 @@
                     </Grid.RenderTransform>
                     <TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs15}"
                                HorizontalAlignment="Center" VerticalAlignment="Center"
-                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
-                               Visibility="{Binding ShowGlyph, Converter={StaticResource BoolToVisibility}}" />
+                               Visibility="{Binding ShowGlyph, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                     <Image Source="{Binding CustomIcon}" Width="16" Height="16" Stretch="Uniform"
                            HorizontalAlignment="Center" VerticalAlignment="Center"
                            RenderOptions.BitmapScalingMode="HighQuality"
                            Visibility="{Binding HasCustomIcon, Converter={StaticResource BoolToVisibility}}" />
                 </Grid>
                 <TextBlock Text="{Binding Label}" FontSize="{StaticResource Fs13_5}" VerticalAlignment="Center"
-                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
+                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="FontWeight" Value="Normal" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </StackPanel>
             <DataTemplate.Triggers>
                 <!-- 首页：Q 弹轻跳 -->
@@ -383,6 +404,134 @@
         </Rectangle>
         <Rectangle x:Name="BackdropScrim" Fill="{DynamicResource BgBrush}" Opacity="0.62" Visibility="Collapsed" />
 
+        <!-- 全局呼吸环境微光层：无模糊开销，随主题/封面强调色柔和呼吸 -->
+        <Grid x:Name="AmbientAuraLayer" IsHitTestVisible="False" ClipToBounds="True">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ShowCoverBackdrop}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <Ellipse Width="640" Height="640" HorizontalAlignment="Right" VerticalAlignment="Top"
+                     Margin="0,-240,-180,0" Opacity="0.13" Fill="{DynamicResource AccentBrush}"
+                     RenderTransformOrigin="0.5,0.5">
+                <Ellipse.OpacityMask>
+                    <RadialGradientBrush>
+                        <GradientStop Color="#FFFFFFFF" Offset="0" />
+                        <GradientStop Color="#00FFFFFF" Offset="1" />
+                    </RadialGradientBrush>
+                </Ellipse.OpacityMask>
+                <Ellipse.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform ScaleX="1" ScaleY="1" />
+                        <TranslateTransform X="0" Y="0" />
+                    </TransformGroup>
+                </Ellipse.RenderTransform>
+                <Ellipse.Style>
+                    <Style TargetType="Ellipse">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="AuraTopSb">
+                                        <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)"
+                                                             From="1" To="1.12" Duration="0:0:6.5">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <SineEase EasingMode="EaseInOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)"
+                                                             From="1" To="1.12" Duration="0:0:6.5">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <SineEase EasingMode="EaseInOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.X)"
+                                                             From="0" To="-24" Duration="0:0:6.5">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <SineEase EasingMode="EaseInOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)"
+                                                             From="0" To="18" Duration="0:0:6.5">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <SineEase EasingMode="EaseInOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="AuraTopSb" />
+                                </DataTrigger.ExitActions>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Ellipse.Style>
+            </Ellipse>
+            <Ellipse Width="560" Height="560" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                     Margin="-180,0,0,-210" Opacity="0.1" Fill="{DynamicResource AccentBrush}"
+                     RenderTransformOrigin="0.5,0.5">
+                <Ellipse.OpacityMask>
+                    <RadialGradientBrush>
+                        <GradientStop Color="#FFFFFFFF" Offset="0" />
+                        <GradientStop Color="#00FFFFFF" Offset="1" />
+                    </RadialGradientBrush>
+                </Ellipse.OpacityMask>
+                <Ellipse.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform ScaleX="1" ScaleY="1" />
+                        <TranslateTransform X="0" Y="0" />
+                    </TransformGroup>
+                </Ellipse.RenderTransform>
+                <Ellipse.Style>
+                    <Style TargetType="Ellipse">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="AuraBottomSb">
+                                        <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)"
+                                                             From="1" To="1.10" Duration="0:0:8">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <SineEase EasingMode="EaseInOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)"
+                                                             From="1" To="1.10" Duration="0:0:8">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <SineEase EasingMode="EaseInOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.X)"
+                                                             From="0" To="22" Duration="0:0:8">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <SineEase EasingMode="EaseInOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)"
+                                                             From="0" To="-16" Duration="0:0:8">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <SineEase EasingMode="EaseInOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="AuraBottomSb" />
+                                </DataTrigger.ExitActions>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Ellipse.Style>
+            </Ellipse>
+        </Grid>
+
         <!-- 正在播放页整窗封面高斯模糊氛围底（贯通侧边栏、内容区与底栏，彻底消除左右割裂） -->
         <Grid IsHitTestVisible="False" ClipToBounds="True"
               Visibility="{Binding ShowCoverBackdrop, Converter={StaticResource BoolToVisibility}}">
@@ -408,17 +557,17 @@
 
         <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="240" />
+            <ColumnDefinition Width="236" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
-            <RowDefinition Height="68" />
+            <RowDefinition Height="84" />
         </Grid.RowDefinitions>
 
-        <!-- 左栏：品牌 + 导航 + 后端状态 -->
-        <Grid Grid.Row="0" Grid.Column="0">
-            <Border Background="{DynamicResource PanelBrush}" BorderThickness="0" />
+        <!-- 左栏：悬浮胶囊导航岛 -->
+        <Border Grid.Row="0" Grid.Column="0" Margin="12,12,0,8" CornerRadius="{StaticResource R20}"
+                Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -426,111 +575,125 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="26,28,0,28">
-                    <!-- 品牌声波徽标：与关于页视觉统一，播放时音浪柱轻柔律动 -->
-                    <Border Width="36" Height="36" CornerRadius="{StaticResource R10}" BorderBrush="#38FFFFFF" BorderThickness="1">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#5AB8FF" Offset="0" />
-                                <GradientStop Color="#6E78FF" Offset="0.52" />
-                                <GradientStop Color="#9B63FF" Offset="1" />
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Border Width="3" Height="10" CornerRadius="{StaticResource R1_5}" Background="#D8FFFFFF"
-                                    VerticalAlignment="Center" Margin="1.5,0" RenderTransformOrigin="0.5,0.5">
-                                <Border.RenderTransform>
-                                    <ScaleTransform ScaleY="1" />
-                                </Border.RenderTransform>
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard x:Name="LogoBar1Sb">
-                                                        <Storyboard RepeatBehavior="Forever">
-                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                                                             From="0.55" To="1.25" Duration="0:0:0.62" AutoReverse="True">
-                                                                <DoubleAnimation.EasingFunction>
-                                                                    <SineEase EasingMode="EaseInOut" />
-                                                                </DoubleAnimation.EasingFunction>
-                                                            </DoubleAnimation>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <StopStoryboard BeginStoryboardName="LogoBar1Sb" />
-                                                </DataTrigger.ExitActions>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                            </Border>
-                            <Border Width="3" Height="18" CornerRadius="{StaticResource R1_5}" Background="#FFFFFF"
-                                    VerticalAlignment="Center" Margin="1.5,0" RenderTransformOrigin="0.5,0.5">
-                                <Border.RenderTransform>
-                                    <ScaleTransform ScaleY="1" />
-                                </Border.RenderTransform>
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard x:Name="LogoBar2Sb">
-                                                        <Storyboard RepeatBehavior="Forever">
-                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                                                             From="1.0" To="0.48" Duration="0:0:0.48" AutoReverse="True">
-                                                                <DoubleAnimation.EasingFunction>
-                                                                    <SineEase EasingMode="EaseInOut" />
-                                                                </DoubleAnimation.EasingFunction>
-                                                            </DoubleAnimation>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <StopStoryboard BeginStoryboardName="LogoBar2Sb" />
-                                                </DataTrigger.ExitActions>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                            </Border>
-                            <Border Width="3" Height="13" CornerRadius="{StaticResource R1_5}" Background="#D8FFFFFF"
-                                    VerticalAlignment="Center" Margin="1.5,0" RenderTransformOrigin="0.5,0.5">
-                                <Border.RenderTransform>
-                                    <ScaleTransform ScaleY="1" />
-                                </Border.RenderTransform>
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard x:Name="LogoBar3Sb">
-                                                        <Storyboard RepeatBehavior="Forever">
-                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                                                             From="0.6" To="1.2" Duration="0:0:0.56" AutoReverse="True">
-                                                                <DoubleAnimation.EasingFunction>
-                                                                    <SineEase EasingMode="EaseInOut" />
-                                                                </DoubleAnimation.EasingFunction>
-                                                            </DoubleAnimation>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <StopStoryboard BeginStoryboardName="LogoBar3Sb" />
-                                                </DataTrigger.ExitActions>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                            </Border>
+                <StackPanel Grid.Row="0">
+                    <StackPanel Orientation="Horizontal" Margin="18,22,16,18">
+                        <!-- 品牌声波徽标：与关于页视觉统一，播放时音浪柱轻柔律动 -->
+                        <Border Width="38" Height="38" CornerRadius="{StaticResource R12}" BorderBrush="#38FFFFFF" BorderThickness="1">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.32" Color="#6E78FF" />
+                            </Border.Effect>
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#5AB8FF" Offset="0" />
+                                    <GradientStop Color="#6E78FF" Offset="0.52" />
+                                    <GradientStop Color="#9B63FF" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Border Width="3" Height="10" CornerRadius="{StaticResource R1_5}" Background="#D8FFFFFF"
+                                        VerticalAlignment="Center" Margin="1.5,0" RenderTransformOrigin="0.5,0.5">
+                                    <Border.RenderTransform>
+                                        <ScaleTransform ScaleY="1" />
+                                    </Border.RenderTransform>
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                    <DataTrigger.EnterActions>
+                                                        <BeginStoryboard x:Name="LogoBar1Sb">
+                                                            <Storyboard RepeatBehavior="Forever">
+                                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                 From="0.55" To="1.25" Duration="0:0:0.62" AutoReverse="True">
+                                                                    <DoubleAnimation.EasingFunction>
+                                                                        <SineEase EasingMode="EaseInOut" />
+                                                                    </DoubleAnimation.EasingFunction>
+                                                                </DoubleAnimation>
+                                                            </Storyboard>
+                                                        </BeginStoryboard>
+                                                    </DataTrigger.EnterActions>
+                                                    <DataTrigger.ExitActions>
+                                                        <StopStoryboard BeginStoryboardName="LogoBar1Sb" />
+                                                    </DataTrigger.ExitActions>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                </Border>
+                                <Border Width="3" Height="18" CornerRadius="{StaticResource R1_5}" Background="#FFFFFF"
+                                        VerticalAlignment="Center" Margin="1.5,0" RenderTransformOrigin="0.5,0.5">
+                                    <Border.RenderTransform>
+                                        <ScaleTransform ScaleY="1" />
+                                    </Border.RenderTransform>
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                    <DataTrigger.EnterActions>
+                                                        <BeginStoryboard x:Name="LogoBar2Sb">
+                                                            <Storyboard RepeatBehavior="Forever">
+                                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                 From="1.0" To="0.48" Duration="0:0:0.48" AutoReverse="True">
+                                                                    <DoubleAnimation.EasingFunction>
+                                                                        <SineEase EasingMode="EaseInOut" />
+                                                                    </DoubleAnimation.EasingFunction>
+                                                                </DoubleAnimation>
+                                                            </Storyboard>
+                                                        </BeginStoryboard>
+                                                    </DataTrigger.EnterActions>
+                                                    <DataTrigger.ExitActions>
+                                                        <StopStoryboard BeginStoryboardName="LogoBar2Sb" />
+                                                    </DataTrigger.ExitActions>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                </Border>
+                                <Border Width="3" Height="13" CornerRadius="{StaticResource R1_5}" Background="#D8FFFFFF"
+                                        VerticalAlignment="Center" Margin="1.5,0" RenderTransformOrigin="0.5,0.5">
+                                    <Border.RenderTransform>
+                                        <ScaleTransform ScaleY="1" />
+                                    </Border.RenderTransform>
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                    <DataTrigger.EnterActions>
+                                                        <BeginStoryboard x:Name="LogoBar3Sb">
+                                                            <Storyboard RepeatBehavior="Forever">
+                                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                 From="0.6" To="1.2" Duration="0:0:0.56" AutoReverse="True">
+                                                                    <DoubleAnimation.EasingFunction>
+                                                                        <SineEase EasingMode="EaseInOut" />
+                                                                    </DoubleAnimation.EasingFunction>
+                                                                </DoubleAnimation>
+                                                            </Storyboard>
+                                                        </BeginStoryboard>
+                                                    </DataTrigger.EnterActions>
+                                                    <DataTrigger.ExitActions>
+                                                        <StopStoryboard BeginStoryboardName="LogoBar3Sb" />
+                                                    </DataTrigger.ExitActions>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                        <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="次元电台" FontSize="{StaticResource Fs15}" FontWeight="Bold" />
+                            <TextBlock Text="STUDIO · DESKTOP STAGE" FontSize="8" Foreground="{DynamicResource MutedBrush}"
+                                       Margin="0,2,0,0" Opacity="0.82" />
                         </StackPanel>
-                    </Border>
-                    <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="次元电台" FontSize="{StaticResource Fs14_5}" FontWeight="SemiBold" />
-                        <TextBlock Text="DIMENSIONAL RADIO" FontSize="8.5" Foreground="{DynamicResource MutedBrush}"
-                                   Margin="0,2,0,0" />
                     </StackPanel>
+                    <Rectangle Height="1" Margin="18,0,18,12" Opacity="0.65">
+                        <Rectangle.Fill>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#00FFFFFF" Offset="0" />
+                                <GradientStop Color="#2CFFFFFF" Offset="0.5" />
+                                <GradientStop Color="#00FFFFFF" Offset="1" />
+                            </LinearGradientBrush>
+                        </Rectangle.Fill>
+                    </Rectangle>
                 </StackPanel>
 
                 <ListBox Grid.Row="1" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource NavItemStyle}"
@@ -540,7 +703,7 @@
                          ScrollViewer.VerticalScrollBarVisibility="Disabled"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
 
-                <Border Grid.Row="2" Margin="18,0,18,18" Padding="12,9" CornerRadius="{StaticResource R10}"
+                <Border Grid.Row="2" Margin="12,0,12,12" Padding="12,9" CornerRadius="{StaticResource R12}"
                         Background="{DynamicResource PanelAltBrush}"
                         BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
                     <Grid>
@@ -548,15 +711,17 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Ellipse Grid.Column="0" Width="7" Height="7" Fill="{DynamicResource OkBrush}"
-                                 VerticalAlignment="Center" Margin="0,0,9,0" />
+                        <Grid Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center" Margin="0,0,8,0">
+                            <Ellipse Width="12" Height="12" Fill="{DynamicResource OkBrush}" Opacity="0.24" />
+                            <Ellipse Width="6.5" Height="6.5" Fill="{DynamicResource OkBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
                         <TextBlock Grid.Column="1" Text="{Binding BackendText}" FontSize="{StaticResource Fs11_5}"
                                    Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
                     </Grid>
                 </Border>
             </Grid>
-        </Grid>
+        </Border>
 
         <!-- 内容区 -->
         <Grid Grid.Row="0" Grid.Column="1">
@@ -565,17 +730,259 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="0" Margin="36,32,20,10">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{Binding PageTitle}" Style="{StaticResource PageTitle}" />
-                </StackPanel>
+            <!-- 紧凑现代舞台顶栏：右侧留空避开窗口控制三键 -->
+            <Grid Grid.Row="0" Margin="26,18,144,8">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="4" Height="20" CornerRadius="2" Background="{DynamicResource AccentBrush}"
+                            VerticalAlignment="Center" Margin="0,0,11,0" />
+                    <TextBlock x:Name="PageTitleText" Text="{Binding PageTitle}" FontSize="{StaticResource Fs22}"
+                               FontWeight="Bold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center">
+                        <TextBlock.RenderTransform>
+                            <TranslateTransform x:Name="PageTitleSlide" X="0" />
+                        </TextBlock.RenderTransform>
+                    </TextBlock>
+                    <Button x:Name="TopStagePill" Margin="14,0,0,0" Cursor="Hand" VerticalAlignment="Center"
+                            Click="TopStagePillClicked"
+                            MouseEnter="TopStagePillMouseEnter"
+                            MouseLeave="TopStagePillMouseLeave"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                            Visibility="{Binding ShowTopStagePill, Converter={StaticResource BoolToVisibility}}">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Chip" CornerRadius="12" Padding="10,4"
+                                        Background="{DynamicResource AccentSoftBrush}"
+                                        BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Ellipse Width="5.5" Height="5.5" Fill="{DynamicResource AccentBrush}"
+                                                 VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBlock Text="{Binding TopStagePillPrefix}" FontSize="{StaticResource Fs11}" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text=" · " FontSize="{StaticResource Fs11}"
+                                                   Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding TopStagePillText}" FontSize="{StaticResource Fs11}"
+                                                   Foreground="{DynamicResource TextBrush}" MaxWidth="220"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        <TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs10}"
+                                                   Foreground="{DynamicResource MutedBrush}" Margin="6,1,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Chip" Property="Opacity" Value="0.86" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
 
+                    <!-- 全局舞台与壁纸快捷小控制台浮卡 -->
+                    <Popup x:Name="QuickStagePopup"
+                           PlacementTarget="{Binding ElementName=TopStagePill}"
+                           Placement="Bottom" VerticalOffset="6"
+                           AllowsTransparency="True" StaysOpen="True" PopupAnimation="None">
+                        <Border x:Name="QuickStageCard" Width="300" Margin="14,4,14,18"
+                                CornerRadius="16" Padding="16,14"
+                                Background="{DynamicResource PanelBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                MouseEnter="QuickStagePopupMouseEnter"
+                                MouseLeave="QuickStagePopupMouseLeave">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="QuickStageSlide" Y="0" />
+                            </Border.RenderTransform>
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.34" />
+                            </Border.Effect>
+                            <StackPanel>
+                                <!-- 顶部速览：当前桌面壁纸 + 展开正在播放 -->
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,10,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Dashboard.SceneName}" FontSize="{StaticResource Fs13_5}"
+                                                   FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding BackendText}" FontSize="{StaticResource Fs11}"
+                                                   Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" VerticalAlignment="Center" Cursor="Hand"
+                                            Style="{StaticResource GhostButton}" Padding="9,4" FontSize="{StaticResource Fs11}"
+                                            Content="正在播放 ›" Click="QuickStageOpenNowPlayingClicked" />
+                                </Grid>
+
+                                <!-- 2×2 高频快捷开关磁贴 -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="8" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <!-- 桌面演出 -->
+                                    <Button Grid.Row="0" Grid.Column="0" Cursor="Hand" Command="{Binding ToggleQuickShowCommand}">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="Tile" CornerRadius="12" Padding="11,9"
+                                                        Background="{DynamicResource PanelAltBrush}"
+                                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                                                    <StackPanel>
+                                                        <TextBlock Text="桌面演出" FontSize="{StaticResource Fs12}" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextBrush}" />
+                                                        <TextBlock x:Name="State" Text="已关闭" FontSize="{StaticResource Fs10_5}"
+                                                                   Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding Dashboard.ShowEnabled}" Value="True">
+                                                        <Setter TargetName="Tile" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                                        <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter TargetName="State" Property="Text" Value="已开启" />
+                                                        <Setter TargetName="State" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                    </DataTrigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Tile" Property="Opacity" Value="0.88" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+
+                                    <!-- 桌面歌词 -->
+                                    <Button Grid.Row="0" Grid.Column="2" Cursor="Hand" Command="{Binding ToggleQuickLyricsCommand}">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="Tile" CornerRadius="12" Padding="11,9"
+                                                        Background="{DynamicResource PanelAltBrush}"
+                                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                                                    <StackPanel>
+                                                        <TextBlock Text="桌面歌词" FontSize="{StaticResource Fs12}" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextBrush}" />
+                                                        <TextBlock x:Name="State" Text="已关闭" FontSize="{StaticResource Fs10_5}"
+                                                                   Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding Dashboard.DesktopLyricsEnabled}" Value="True">
+                                                        <Setter TargetName="Tile" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                                        <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter TargetName="State" Property="Text" Value="已开启" />
+                                                        <Setter TargetName="State" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                    </DataTrigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Tile" Property="Opacity" Value="0.88" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+
+                                    <!-- 壁纸声音 -->
+                                    <Button Grid.Row="2" Grid.Column="0" Cursor="Hand" Command="{Binding ToggleQuickWallpaperAudioCommand}">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="Tile" CornerRadius="12" Padding="11,9"
+                                                        Background="{DynamicResource PanelAltBrush}"
+                                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                                                    <StackPanel>
+                                                        <TextBlock Text="壁纸声音" FontSize="{StaticResource Fs12}" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextBrush}" />
+                                                        <TextBlock x:Name="State" Text="已静音" FontSize="{StaticResource Fs10_5}"
+                                                                   Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding Dashboard.WallpaperAudioEnabled}" Value="True">
+                                                        <Setter TargetName="Tile" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                                        <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter TargetName="State" Property="Text" Value="已开启" />
+                                                        <Setter TargetName="State" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                    </DataTrigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Tile" Property="Opacity" Value="0.88" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+
+                                    <!-- 壁纸播放 -->
+                                    <Button Grid.Row="2" Grid.Column="2" Cursor="Hand"
+                                            IsEnabled="{Binding HasActiveWallpaper}"
+                                            Command="{Binding ToggleWallpaperPauseCommand}">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="Tile" CornerRadius="12" Padding="11,9"
+                                                        Background="{DynamicResource PanelAltBrush}"
+                                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                                                    <StackPanel>
+                                                        <TextBlock Text="壁纸播放" FontSize="{StaticResource Fs12}" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextBrush}" />
+                                                        <TextBlock x:Name="State" Text="{Binding WallpaperPauseText}" FontSize="{StaticResource Fs10_5}"
+                                                                   Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding IsWallpaperRunningAndPlaying}" Value="True">
+                                                        <Setter TargetName="Tile" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                                        <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter TargetName="State" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                    </DataTrigger>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter TargetName="Tile" Property="Opacity" Value="0.45" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Tile" Property="Opacity" Value="0.88" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                </Grid>
+
+                                <!-- 壁纸音量滑条（仅开启壁纸声音时显示） -->
+                                <Grid Margin="0,12,0,0"
+                                      Visibility="{Binding Dashboard.WallpaperAudioEnabled, Converter={StaticResource BoolToVisibility}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="38" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="&#xE767;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs12}"
+                                               Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="2,0,8,0" />
+                                    <Slider Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                                            VerticalAlignment="Center"
+                                            Value="{Binding QuickWallpaperVolume, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding QuickWallpaperVolumeText}" FontSize="{StaticResource Fs11}"
+                                               Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+
+                                <!-- 退出桌面壁纸（仅运行时显示） -->
+                                <Button Margin="0,12,0,0" Cursor="Hand" Style="{StaticResource GhostButton}"
+                                        Padding="0,7" HorizontalContentAlignment="Center"
+                                        Content="退出桌面壁纸"
+                                        Click="QuickStageExitWallpaperClicked"
+                                        Visibility="{Binding HasActiveWallpaper, Converter={StaticResource BoolToVisibility}}" />
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+                </StackPanel>
             </Grid>
 
             <ContentControl x:Name="PageHost" Grid.Row="1" Content="{Binding CurrentPage}"
-                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                            RenderTransformOrigin="0.5,0.25">
                 <ContentControl.RenderTransform>
-                    <TranslateTransform x:Name="PageSlide" Y="0" />
+                    <TransformGroup>
+                        <ScaleTransform x:Name="PageScale" ScaleX="1" ScaleY="1" />
+                        <TranslateTransform x:Name="PageSlide" Y="0" />
+                    </TransformGroup>
                 </ContentControl.RenderTransform>
             </ContentControl>
         </Grid>
@@ -641,22 +1048,38 @@
             </Button>
         </Grid>
 
-        <!-- 底部播放信息条（正在播放页有封面时同步玻璃化） -->
-        <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2">
-            <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0">
+        <!-- 底部悬浮灵动播控坞（正在播放页有封面时同步玻璃化） -->
+        <Grid x:Name="BottomPlaybackBar" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="12,0,12,12">
+            <Border CornerRadius="{StaticResource R20}" Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.28" />
+                </Border.Effect>
                 <Border.Style>
                     <Style TargetType="Border">
                         <Setter Property="Opacity" Value="1" />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding ShowCoverBackdrop}" Value="True">
-                                <Setter Property="Opacity" Value="0.56" />
+                                <Setter Property="Opacity" Value="0.62" />
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
                 </Border.Style>
             </Border>
+            <!-- 有封面时在悬浮岛底铺一层极低透明封面流光，原生几何圆角裁切，零白边 -->
+            <Grid Margin="1" views:UiMotion.ClipCornerRadius="19" ClipToBounds="True" IsHitTestVisible="False"
+                  Visibility="{Binding HasCover, Converter={StaticResource BoolToVisibility}}">
+                <Rectangle x:Name="DockBlurCover" Margin="-16" Opacity="0.09">
+                    <Rectangle.Fill>
+                        <ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" />
+                    </Rectangle.Fill>
+                    <Rectangle.Effect>
+                        <BlurEffect Radius="28" KernelType="Gaussian" RenderingBias="Performance" />
+                    </Rectangle.Effect>
+                </Rectangle>
+            </Grid>
             <Grid>
-            <Grid Margin="26,0">
+            <Grid Margin="14,0,16,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -666,18 +1089,22 @@
 
                 <Button Grid.Column="0" Style="{StaticResource CoverEntryButton}" Command="{Binding ToggleNowPlayingCommand}"
                         ToolTip="{Binding CoverToggleHint}" VerticalAlignment="Center">
-                    <Grid Width="44" Height="44">
-                        <Border CornerRadius="{StaticResource R8}" Background="{DynamicResource PanelAltBrush}">
-                            <TextBlock Text="♪" FontSize="{StaticResource Fs17}" Foreground="{DynamicResource MutedBrush}"
+                    <Grid Width="48" Height="48">
+                        <Border CornerRadius="{StaticResource R12}" Background="{DynamicResource PanelAltBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                            <TextBlock Text="♪" FontSize="{StaticResource Fs18}" Foreground="{DynamicResource MutedBrush}"
                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
-                        <Rectangle RadiusX="8" RadiusY="8" Visibility="{Binding HasCover, Converter={StaticResource BoolToVisibility}}">
+                        <Rectangle x:Name="DockCoverRect" RadiusX="12" RadiusY="12" Visibility="{Binding HasCover, Converter={StaticResource BoolToVisibility}}">
+                            <Rectangle.Effect>
+                                <DropShadowEffect BlurRadius="12" ShadowDepth="3" Opacity="0.32" />
+                            </Rectangle.Effect>
                             <Rectangle.Fill>
                                 <ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" />
                             </Rectangle.Fill>
                         </Rectangle>
                         <!-- 悬停提示叠层：轻压暗并显示向上展开 / 向下收起箭头 -->
-                        <Border CornerRadius="{StaticResource R8}" Background="#88101420" IsHitTestVisible="False">
+                        <Border CornerRadius="{StaticResource R12}" Background="#88101420" IsHitTestVisible="False">
                             <Border.Style>
                                 <Style TargetType="Border">
                                     <Setter Property="Opacity" Value="0" />
@@ -705,10 +1132,14 @@
                     </Grid>
                 </Button>
 
-                <StackPanel Grid.Column="1" Margin="16,0,16,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding NowTitle}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                <StackPanel x:Name="BottomTrackInfo" Grid.Column="1" Margin="14,0,16,0" VerticalAlignment="Center">
+                    <StackPanel.RenderTransform>
+                        <TranslateTransform x:Name="BottomTrackSlide" Y="0" />
+                    </StackPanel.RenderTransform>
+                    <TextBlock Text="{Binding NowTitle}" FontSize="{StaticResource Fs14}" FontWeight="SemiBold"
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding NowTitle}" />
                     <TextBlock Text="{Binding NowSubtitle}" Style="{StaticResource Caption}" Margin="0,3,0,0"
-                               TextTrimming="CharacterEllipsis" />
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding NowSubtitle}" />
                 </StackPanel>
 
                 <!-- 底栏居中极简播控：仅浏览其他页时显示，展开「正在播放」页时自动让位避免重复 -->
@@ -727,24 +1158,87 @@
                             </Style.Triggers>
                         </Style>
                     </StackPanel.Style>
-                    <Button Style="{StaticResource IconButton}" Width="32" Height="32" ToolTip="上一曲"
+                    <Button Style="{StaticResource IconButton}" Width="34" Height="34" ToolTip="上一曲"
                             Command="{Binding NowPlaying.PreviousTrackCommand}">
                         <Path Data="{StaticResource IconPreviousGeometry}" Width="12" Height="12" Stretch="Uniform"
                               Fill="{DynamicResource TextBrush}" />
                     </Button>
-                    <Button Width="36" Height="36" Margin="10,0" Cursor="Hand" ToolTip="播放 / 暂停"
+                    <Button Width="40" Height="40" Margin="10,0" Cursor="Hand" ToolTip="播放 / 暂停"
                             Command="{Binding NowPlaying.PlayPauseCommand}">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="Bg" CornerRadius="18" Background="{DynamicResource AccentBrush}">
+                                <Border x:Name="Bg" CornerRadius="20" Background="{DynamicResource AccentBrush}"
+                                        BorderBrush="#36FFFFFF" BorderThickness="1"
+                                        RenderTransformOrigin="0.5,0.5">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.34" />
+                                    </Border.Effect>
+                                    <Border.RenderTransform>
+                                        <ScaleTransform x:Name="PlayBtnScale" ScaleX="1" ScaleY="1" />
+                                    </Border.RenderTransform>
                                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Border>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="Bg" Property="Opacity" Value="0.88" />
+                                        <Setter TargetName="Bg" Property="Opacity" Value="0.9" />
+                                        <Trigger.EnterActions>
+                                            <BeginStoryboard>
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetName="PlayBtnScale" Storyboard.TargetProperty="ScaleX"
+                                                                     To="1.07" Duration="{StaticResource Dur140}">
+                                                        <DoubleAnimation.EasingFunction>
+                                                            <CubicEase EasingMode="EaseOut" />
+                                                        </DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                    <DoubleAnimation Storyboard.TargetName="PlayBtnScale" Storyboard.TargetProperty="ScaleY"
+                                                                     To="1.07" Duration="{StaticResource Dur140}">
+                                                        <DoubleAnimation.EasingFunction>
+                                                            <CubicEase EasingMode="EaseOut" />
+                                                        </DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </Trigger.EnterActions>
+                                        <Trigger.ExitActions>
+                                            <BeginStoryboard>
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetName="PlayBtnScale" Storyboard.TargetProperty="ScaleX"
+                                                                     To="1" Duration="{StaticResource Dur140}" />
+                                                    <DoubleAnimation Storyboard.TargetName="PlayBtnScale" Storyboard.TargetProperty="ScaleY"
+                                                                     To="1" Duration="{StaticResource Dur140}" />
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </Trigger.ExitActions>
                                     </Trigger>
                                     <Trigger Property="IsPressed" Value="True">
-                                        <Setter TargetName="Bg" Property="Opacity" Value="0.72" />
+                                        <Trigger.EnterActions>
+                                            <BeginStoryboard>
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetName="PlayBtnScale" Storyboard.TargetProperty="ScaleX"
+                                                                     To="0.91" Duration="{StaticResource Dur80}" />
+                                                    <DoubleAnimation Storyboard.TargetName="PlayBtnScale" Storyboard.TargetProperty="ScaleY"
+                                                                     To="0.91" Duration="{StaticResource Dur80}" />
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </Trigger.EnterActions>
+                                        <Trigger.ExitActions>
+                                            <BeginStoryboard>
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetName="PlayBtnScale" Storyboard.TargetProperty="ScaleX"
+                                                                     To="1" Duration="{StaticResource Dur140}">
+                                                        <DoubleAnimation.EasingFunction>
+                                                            <CubicEase EasingMode="EaseOut" />
+                                                        </DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                    <DoubleAnimation Storyboard.TargetName="PlayBtnScale" Storyboard.TargetProperty="ScaleY"
+                                                                     To="1" Duration="{StaticResource Dur140}">
+                                                        <DoubleAnimation.EasingFunction>
+                                                            <CubicEase EasingMode="EaseOut" />
+                                                        </DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </Trigger.ExitActions>
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
@@ -770,138 +1264,232 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
-                                Visibility="{Binding Progress.IsVisible, Converter={StaticResource BoolToVisibility}}">
-                        <TextBlock Text="{Binding Progress.PositionText}" FontSize="{StaticResource Fs12}" Foreground="{DynamicResource MutedBrush}" />
-                        <TextBlock Text=" / " FontSize="{StaticResource Fs12}" Foreground="{DynamicResource BorderBrush}" />
-                        <TextBlock Text="{Binding Progress.DurationText}" FontSize="{StaticResource Fs12}" Foreground="{DynamicResource MutedBrush}" />
-                    </StackPanel>
-                    <Rectangle Width="1" Height="12" Fill="{DynamicResource BorderBrush}" Margin="14,0"
-                               VerticalAlignment="Center"
-                               Visibility="{Binding Progress.IsVisible, Converter={StaticResource BoolToVisibility}}" />
-                    <!-- 播放状态：播放中显示 3 柱迷你律动音浪，空闲/暂停显示静态小圆点 -->
-                    <Grid Width="13" Height="12" VerticalAlignment="Center">
-                        <Ellipse Width="7" Height="7" Fill="{Binding PlaybackBrush}" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Ellipse.Style>
-                                <Style TargetType="Ellipse">
-                                    <Setter Property="Visibility" Value="Visible" />
+                    <!-- 独立播放器来源胶囊：点击直接唤起对应播放器 -->
+                    <Button Cursor="Hand" Margin="0,0,8,0" VerticalAlignment="Center"
+                            ToolTip="唤起播放器"
+                            Command="{Binding OpenCurrentPlayerCommand}"
+                            Visibility="{Binding HasNowSource, Converter={StaticResource BoolToVisibility}}">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="SourceChip" CornerRadius="{StaticResource R10}"
+                                        Background="{DynamicResource TrackBrush}"
+                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                        Padding="9,4">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Image Source="{Binding NowPlayerLogo}" Width="14" Height="14"
+                                               Margin="0,0,6,0" VerticalAlignment="Center"
+                                               RenderOptions.BitmapScalingMode="HighQuality"
+                                               Visibility="{Binding HasNowPlayerLogo, Converter={StaticResource BoolToVisibility}}" />
+                                        <TextBlock Text="{Binding NowSourceName}" FontSize="{StaticResource Fs11_5}"
+                                                   Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="SourceChip" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                        <Setter TargetName="SourceChip" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                    <Border CornerRadius="{StaticResource R10}" Background="{DynamicResource TrackBrush}" Padding="10,4"
+                            VerticalAlignment="Center"
+                            Visibility="{Binding Progress.IsVisible, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Progress.PositionText}" FontSize="{StaticResource Fs11_5}" Foreground="{DynamicResource TextBrush}" />
+                            <TextBlock Text=" / " FontSize="{StaticResource Fs11_5}" Foreground="{DynamicResource MutedBrush}" />
+                            <TextBlock Text="{Binding Progress.DurationText}" FontSize="{StaticResource Fs11_5}" Foreground="{DynamicResource MutedBrush}" />
+                        </StackPanel>
+                    </Border>
+                    <Border CornerRadius="{StaticResource R10}" Padding="9,4" Margin="8,0,0,0" VerticalAlignment="Center">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource TrackBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <!-- 播放状态：播放中显示 3 柱迷你律动音浪，空闲/暂停显示静态小圆点 -->
+                            <Grid Width="13" Height="12" VerticalAlignment="Center">
+                                <Ellipse Width="7" Height="7" Fill="{Binding PlaybackBrush}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Height="11"
+                                            Visibility="{Binding IsPlaying, Converter={StaticResource BoolToVisibility}}">
+                                    <Border Width="2.5" Height="11" CornerRadius="1.2" Background="{DynamicResource OkBrush}"
+                                            Margin="0,0,2,0" RenderTransformOrigin="0.5,1">
+                                        <Border.RenderTransform>
+                                            <ScaleTransform ScaleY="0.5" />
+                                        </Border.RenderTransform>
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                        <DataTrigger.EnterActions>
+                                                            <BeginStoryboard x:Name="EqBar1Sb">
+                                                                <Storyboard RepeatBehavior="Forever">
+                                                                    <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                     From="0.32" To="1" Duration="0:0:0.46" AutoReverse="True">
+                                                                        <DoubleAnimation.EasingFunction>
+                                                                            <SineEase EasingMode="EaseInOut" />
+                                                                        </DoubleAnimation.EasingFunction>
+                                                                    </DoubleAnimation>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </DataTrigger.EnterActions>
+                                                        <DataTrigger.ExitActions>
+                                                            <StopStoryboard BeginStoryboardName="EqBar1Sb" />
+                                                        </DataTrigger.ExitActions>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                    </Border>
+                                    <Border Width="2.5" Height="11" CornerRadius="1.2" Background="{DynamicResource OkBrush}"
+                                            Margin="0,0,2,0" RenderTransformOrigin="0.5,1">
+                                        <Border.RenderTransform>
+                                            <ScaleTransform ScaleY="0.9" />
+                                        </Border.RenderTransform>
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                        <DataTrigger.EnterActions>
+                                                            <BeginStoryboard x:Name="EqBar2Sb">
+                                                                <Storyboard RepeatBehavior="Forever">
+                                                                    <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                     From="1" To="0.28" Duration="0:0:0.38" AutoReverse="True">
+                                                                        <DoubleAnimation.EasingFunction>
+                                                                            <SineEase EasingMode="EaseInOut" />
+                                                                        </DoubleAnimation.EasingFunction>
+                                                                    </DoubleAnimation>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </DataTrigger.EnterActions>
+                                                        <DataTrigger.ExitActions>
+                                                            <StopStoryboard BeginStoryboardName="EqBar2Sb" />
+                                                        </DataTrigger.ExitActions>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                    </Border>
+                                    <Border Width="2.5" Height="11" CornerRadius="1.2" Background="{DynamicResource OkBrush}"
+                                            RenderTransformOrigin="0.5,1">
+                                        <Border.RenderTransform>
+                                            <ScaleTransform ScaleY="0.6" />
+                                        </Border.RenderTransform>
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                        <DataTrigger.EnterActions>
+                                                            <BeginStoryboard x:Name="EqBar3Sb">
+                                                                <Storyboard RepeatBehavior="Forever">
+                                                                    <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                                     From="0.45" To="0.95" Duration="0:0:0.54" AutoReverse="True">
+                                                                        <DoubleAnimation.EasingFunction>
+                                                                            <SineEase EasingMode="EaseInOut" />
+                                                                        </DoubleAnimation.EasingFunction>
+                                                                    </DoubleAnimation>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </DataTrigger.EnterActions>
+                                                        <DataTrigger.ExitActions>
+                                                            <StopStoryboard BeginStoryboardName="EqBar3Sb" />
+                                                        </DataTrigger.ExitActions>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="{Binding PlaybackText}" FontSize="{StaticResource Fs11_5}" FontWeight="Medium"
+                                       Foreground="{DynamicResource TextBrush}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                    <Button Style="{StaticResource IconButton}" Width="34" Height="34" Margin="8,0,0,0"
+                            Command="{Binding ToggleNowPlayingCommand}" ToolTip="{Binding CoverToggleHint}">
+                        <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs13}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="&#xE70E;" />
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        <DataTrigger Binding="{Binding IsNowPlayingOpen}" Value="True">
+                                            <Setter Property="Text" Value="&#xE70D;" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
-                            </Ellipse.Style>
-                        </Ellipse>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Height="11"
-                                    Visibility="{Binding IsPlaying, Converter={StaticResource BoolToVisibility}}">
-                            <Border Width="2.5" Height="11" CornerRadius="1.2" Background="{DynamicResource OkBrush}"
-                                    Margin="0,0,2,0" RenderTransformOrigin="0.5,1">
-                                <Border.RenderTransform>
-                                    <ScaleTransform ScaleY="0.5" />
-                                </Border.RenderTransform>
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard x:Name="EqBar1Sb">
-                                                        <Storyboard RepeatBehavior="Forever">
-                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                                                             From="0.32" To="1" Duration="0:0:0.46" AutoReverse="True">
-                                                                <DoubleAnimation.EasingFunction>
-                                                                    <SineEase EasingMode="EaseInOut" />
-                                                                </DoubleAnimation.EasingFunction>
-                                                            </DoubleAnimation>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <StopStoryboard BeginStoryboardName="EqBar1Sb" />
-                                                </DataTrigger.ExitActions>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                            </Border>
-                            <Border Width="2.5" Height="11" CornerRadius="1.2" Background="{DynamicResource OkBrush}"
-                                    Margin="0,0,2,0" RenderTransformOrigin="0.5,1">
-                                <Border.RenderTransform>
-                                    <ScaleTransform ScaleY="0.9" />
-                                </Border.RenderTransform>
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard x:Name="EqBar2Sb">
-                                                        <Storyboard RepeatBehavior="Forever">
-                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                                                             From="1" To="0.28" Duration="0:0:0.38" AutoReverse="True">
-                                                                <DoubleAnimation.EasingFunction>
-                                                                    <SineEase EasingMode="EaseInOut" />
-                                                                </DoubleAnimation.EasingFunction>
-                                                            </DoubleAnimation>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <StopStoryboard BeginStoryboardName="EqBar2Sb" />
-                                                </DataTrigger.ExitActions>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                            </Border>
-                            <Border Width="2.5" Height="11" CornerRadius="1.2" Background="{DynamicResource OkBrush}"
-                                    RenderTransformOrigin="0.5,1">
-                                <Border.RenderTransform>
-                                    <ScaleTransform ScaleY="0.6" />
-                                </Border.RenderTransform>
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard x:Name="EqBar3Sb">
-                                                        <Storyboard RepeatBehavior="Forever">
-                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                                                             From="0.45" To="0.95" Duration="0:0:0.54" AutoReverse="True">
-                                                                <DoubleAnimation.EasingFunction>
-                                                                    <SineEase EasingMode="EaseInOut" />
-                                                                </DoubleAnimation.EasingFunction>
-                                                            </DoubleAnimation>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <StopStoryboard BeginStoryboardName="EqBar3Sb" />
-                                                </DataTrigger.ExitActions>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                            </Border>
-                        </StackPanel>
-                    </Grid>
-                    <TextBlock Text="{Binding PlaybackText}" FontSize="{StaticResource Fs12}" Foreground="{DynamicResource MutedBrush}"
-                               Margin="8,0,18,0" VerticalAlignment="Center" />
-                    <TextBlock Text="系统媒体" FontSize="{StaticResource Fs11}" Foreground="{DynamicResource MutedBrush}"
-                               VerticalAlignment="Center" />
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Button>
                 </StackPanel>
             </Grid>
 
-                <!-- 进度线贴着窗口底边，不抢内容 -->
-                <ProgressBar Style="{StaticResource ThinProgress}" Height="2" VerticalAlignment="Bottom"
+                <!-- 进度线内嵌在悬浮岛底边，悬停播控岛时无布局抖动地微微加粗 -->
+                <ProgressBar x:Name="BottomThinProgress" Height="2" VerticalAlignment="Bottom"
+                             Margin="20,0,20,0"
+                             RenderTransformOrigin="0.5,1"
                              Value="{Binding Progress.Fraction}"
-                             Visibility="{Binding Progress.IsVisible, Converter={StaticResource BoolToVisibility}}" />
+                             Visibility="{Binding Progress.IsVisible, Converter={StaticResource BoolToVisibility}}">
+                    <ProgressBar.RenderTransform>
+                        <ScaleTransform ScaleY="1" />
+                    </ProgressBar.RenderTransform>
+                    <ProgressBar.Style>
+                        <Style TargetType="ProgressBar" BasedOn="{StaticResource ThinProgress}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=BottomPlaybackBar}" Value="True">
+                                    <DataTrigger.EnterActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                 To="1.8" Duration="{StaticResource Dur150}">
+                                                    <DoubleAnimation.EasingFunction>
+                                                        <CubicEase EasingMode="EaseOut" />
+                                                    </DoubleAnimation.EasingFunction>
+                                                </DoubleAnimation>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </DataTrigger.EnterActions>
+                                    <DataTrigger.ExitActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                 To="1" Duration="{StaticResource Dur150}">
+                                                    <DoubleAnimation.EasingFunction>
+                                                        <CubicEase EasingMode="EaseOut" />
+                                                    </DoubleAnimation.EasingFunction>
+                                                </DoubleAnimation>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </DataTrigger.ExitActions>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ProgressBar.Style>
+                </ProgressBar>
             </Grid>
         </Grid>
         </Grid>
 
         <!-- 下载浮窗：贴在底栏播放信息上方，切到哪一页都看得见 -->
         <ItemsControl ItemsSource="{Binding Downloads.Tasks}" Width="336"
-                      HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,26,84"
+                      HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,96"
                       Visibility="{Binding Downloads.HasTasks, Converter={StaticResource BoolToVisibility}}">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
@@ -966,7 +1554,7 @@
         </ItemsControl>
 
         <!-- 首次进入引导气泡：指向左下角封面中心，点封面或点关闭后永久收起 -->
-        <StackPanel HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="18,0,0,66"
+        <StackPanel HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="18,0,0,88"
                     Visibility="{Binding ShowCoverHint, Converter={StaticResource BoolToVisibility}}">
             <StackPanel.RenderTransform>
                 <TranslateTransform x:Name="CoverHintSlide" Y="0" />
@@ -1027,9 +1615,13 @@
 
         <!-- 拖拽配壁纸半透明浮层 -->
         <Grid x:Name="DropOverlay" Background="#B010121A" Visibility="Collapsed" IsHitTestVisible="False">
-            <Border HorizontalAlignment="Center" VerticalAlignment="Center" Padding="46,34"
+            <Border x:Name="DropCard" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="46,34"
                     CornerRadius="20" Background="{DynamicResource PanelBrush}"
-                    BorderBrush="{DynamicResource AccentBrush}" BorderThickness="2">
+                    BorderBrush="{DynamicResource AccentBrush}" BorderThickness="2"
+                    RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="DropCardScale" ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="32" ShadowDepth="8" Opacity="0.4" />
                 </Border.Effect>
@@ -1047,7 +1639,7 @@
 
         <!-- 右下角轻反馈浮窗气泡（拖拽配壁纸、版本检查结果等共用） -->
         <Border x:Name="DropToast" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                Margin="0,0,26,86" Padding="16,10" CornerRadius="{StaticResource R12}"
+                Margin="0,0,24,96" Padding="16,10" CornerRadius="{StaticResource R12}"
                 Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
                 Visibility="Collapsed" IsHitTestVisible="False">
             <Border.RenderTransform>

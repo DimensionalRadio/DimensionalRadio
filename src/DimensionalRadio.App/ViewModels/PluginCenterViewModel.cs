@@ -466,7 +466,11 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
         window.ShowDialog();
     }
 
-    [ObservableProperty] private string _searchText = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSearchText))]
+    private string _searchText = string.Empty;
+    public bool HasSearchText => !string.IsNullOrWhiteSpace(SearchText);
+    [RelayCommand] private void ClearSearch() => SearchText = string.Empty;
     [ObservableProperty] private string _kindFilter = "全部";
 
     public IReadOnlyList<string> Kinds { get; } = ["全部", "已安装", "壁纸源", "作品源", "歌词源", "扩展功能"];
@@ -668,7 +672,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
         {
             RadioLog.Warn($"导入内置作品源失败：{item.Name}", exception);
             _downloads.Finish(task, "失败", failed: true);
-            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{item.Name}」导入失败", exception.Message);
+            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{item.Name}」导入失败", FriendlyError.Format(exception));
         }
         finally
         {
@@ -701,7 +705,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
         catch (Exception exception)
         {
             RadioLog.Warn($"卸载内置作品源失败：{item.Name}", exception);
-            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{item.Name}」卸载失败", exception.Message);
+            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{item.Name}」卸载失败", FriendlyError.Format(exception));
         }
         finally
         {
@@ -859,7 +863,7 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
         {
             RadioLog.Warn($"插件安装失败：{name} — {exception.Message}");
             _downloads.Finish(task, "失败", failed: true);
-            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{name}」没有装成", exception.Message);
+            ConfirmWindow.Alert(Application.Current.MainWindow, $"「{name}」没有装成", FriendlyError.Format(exception));
         }
         catch (UnauthorizedAccessException)
         {
@@ -956,11 +960,12 @@ public partial class PluginCenterViewModel : ObservableObject, IRefreshable
             Plugins = [];
             SyncRejected(_host.Rejected);
             ApplyFilter();
-            OfflineBannerText = $"扩展仓库暂不可用（{exception.Message}），已展示本地已装扩展";
+            var friendly = FriendlyError.Format(exception, "网络或仓库暂不可用");
+            OfflineBannerText = $"扩展仓库暂不可用（{friendly}），已展示本地已装扩展";
             if (!HasPlugins)
             {
                 HasError = true;
-                StatusText = exception.Message;
+                StatusText = friendly;
             }
             RadioLog.Warn($"读取扩展仓库失败：{exception.Message}");
         }

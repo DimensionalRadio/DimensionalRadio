@@ -53,6 +53,7 @@ public sealed class HidLampArrayBackend : IDisposable
     private const uint GenericReadWrite = 0xC0000000;
 
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
     private readonly List<HidLampDevice> _devices = [];
@@ -82,6 +83,7 @@ public sealed class HidLampArrayBackend : IDisposable
         {
             if (_disposed || _enabled == enabled) return;
             _enabled = enabled;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!enabled)
             {
                 _latestFrame = null;
@@ -100,6 +102,7 @@ public sealed class HidLampArrayBackend : IDisposable
         {
             if (_disposed || _active == active) return;
             _active = active;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!active)
             {
                 _latestFrame = null;
@@ -128,7 +131,6 @@ public sealed class HidLampArrayBackend : IDisposable
         {
             while (!token.IsCancellationRequested)
             {
-                await Task.Delay(50, token);
 
                 bool shouldRun;
                 long nextScanAt;
@@ -140,9 +142,11 @@ public sealed class HidLampArrayBackend : IDisposable
                 if (!shouldRun)
                 {
                     ReleaseDevices();
-                    await Task.Delay(1000, token);
+                    await _wake.WaitAsync(token);
                     continue;
                 }
+
+                await Task.Delay(50, token);
 
                 var now = Environment.TickCount64;
                 if (now >= nextScanAt) RefreshDevices(now);

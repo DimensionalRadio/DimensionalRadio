@@ -70,7 +70,7 @@ public partial class QrLoginWindow : Window
         catch (Exception exception)
         {
             RadioLog.Warn("扫码登录出错", exception);
-            StatusText.Text = $"出错：{exception.Message}";
+            StatusText.Text = $"出错：{FriendlyError.Format(exception)}";
         }
     }
 

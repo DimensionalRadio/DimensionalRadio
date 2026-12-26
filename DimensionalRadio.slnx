@@ -5,6 +5,7 @@
     <Project Path="src/DimensionalRadio.Plugin.Abstractions/DimensionalRadio.Plugin.Abstractions.csproj" />
     <Project Path="src/DimensionalRadio.Plugins.Bilibili/DimensionalRadio.Plugins.Bilibili.csproj" />
     <Project Path="src/DimensionalRadio.Plugins.DynamicWeather/DimensionalRadio.Plugins.DynamicWeather.csproj" />
+    <Project Path="src/DimensionalRadio.Plugins.Hitokoto/DimensionalRadio.Plugins.Hitokoto.csproj" />
     <Project Path="src/DimensionalRadio.Plugins.Lyrics/DimensionalRadio.Plugins.Lyrics.csproj" />
     <Project Path="src/DimensionalRadio.Plugins.LyricsOffset/DimensionalRadio.Plugins.LyricsOffset.csproj" />
     <Project Path="src/DimensionalRadio.Plugins.LocalLyrics/DimensionalRadio.Plugins.LocalLyrics.csproj" />
@@ -14,6 +15,7 @@
     <Project Path="src/DimensionalRadio.Plugins.RemoteControl/DimensionalRadio.Plugins.RemoteControl.csproj" />
     <Project Path="src/DimensionalRadio.Plugins.Spectrum/DimensionalRadio.Plugins.Spectrum.csproj" />
     <Project Path="src/DimensionalRadio.Plugins.SystemMonitor/DimensionalRadio.Plugins.SystemMonitor.csproj" />
+    <Project Path="src/DimensionalRadio.ShellThumbnail/DimensionalRadio.ShellThumbnail.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/DimensionalRadio.App.Tests/DimensionalRadio.App.Tests.csproj" />

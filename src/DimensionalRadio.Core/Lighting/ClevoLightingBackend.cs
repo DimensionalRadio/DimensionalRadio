@@ -70,6 +70,7 @@ public sealed class ClevoLightingBackend : IDisposable
     private delegate int WriteAppSettingsDelegate(int page, int command, int length, [In] byte[] buffer);
 
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
 
@@ -116,6 +117,7 @@ public sealed class ClevoLightingBackend : IDisposable
         {
             if (_disposed || _enabled == enabled) return;
             _enabled = enabled;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!enabled)
             {
                 _latestFrame = null;
@@ -134,6 +136,7 @@ public sealed class ClevoLightingBackend : IDisposable
         {
             if (_disposed || _active == active) return;
             _active = active;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!active)
             {
                 _latestFrame = null;
@@ -176,7 +179,7 @@ public sealed class ClevoLightingBackend : IDisposable
                 if (!enabled || !active)
                 {
                     Disconnect();
-                    await Task.Delay(120, token);
+                    await _wake.WaitAsync(token);
                     continue;
                 }
 

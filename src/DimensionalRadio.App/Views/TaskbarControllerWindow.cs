@@ -178,7 +178,13 @@ internal sealed class TaskbarControllerWindow : Window
     private byte[]? _artworkBytes;
     private readonly StackPanel _textStack;
     private readonly Canvas _primaryClip;
+    private static readonly IEasingFunction LineEase = new CubicEase { EasingMode = EasingMode.EaseOut };
     private readonly TranslateTransform _marqueeTransform = new();
+    private readonly TranslateTransform _primaryEnterOffset = new();
+    private readonly ScaleTransform _primaryEnterScale = new(1, 1);
+    private readonly TranslateTransform _secondaryEnterOffset = new();
+    private readonly ScaleTransform _secondaryEnterScale = new(1, 1);
+    private int _lastLineEffect = -1;
     private readonly TextBlock _primaryText;
     private readonly TextBlock _secondaryText;
     private readonly DispatcherTimer _marqueeTimer;
@@ -192,6 +198,9 @@ internal sealed class TaskbarControllerWindow : Window
     private readonly Path _playPauseIcon;
     private readonly Path _nextIcon;
     private readonly Button[] _controlButtons;
+    private readonly StackPanel _controlsPanel;
+    private readonly DropShadowEffect? _textShadow;
+    private readonly DropShadowEffect? _controlsShadow;
     private Window? _activeMenu;
     private Window? _activeSubMenu;
     private DispatcherTimer? _subMenuCloseTimer;
@@ -203,6 +212,7 @@ internal sealed class TaskbarControllerWindow : Window
     private Brush _btnHoverBg = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
 
     private string _coverSig = string.Empty;
+    private bool _coverFadedForTrack;
     private bool _hasSession;
     private bool _isPlaying;
     private bool _hasArtwork;
@@ -220,6 +230,9 @@ internal sealed class TaskbarControllerWindow : Window
     private string _title = string.Empty;
     private string _artist = string.Empty;
     private string _lyricText = string.Empty;
+    private string _lyricTranslation = string.Empty;
+    private string _lyricRomanization = string.Empty;
+    private LyricSubLineMode _subLineMode = LyricSubLineMode.TrackInfo;
     private double _lyricDuration;
     private double _lyricElapsed;
     private bool _showLyrics = true;
@@ -392,12 +405,18 @@ internal sealed class TaskbarControllerWindow : Window
             Child = _previewCard
         };
 
+        var primaryTransform = new TransformGroup();
+        primaryTransform.Children.Add(_marqueeTransform);
+        primaryTransform.Children.Add(_primaryEnterOffset);
+        primaryTransform.Children.Add(_primaryEnterScale);
+
         _primaryText = new TextBlock
         {
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
-            RenderTransform = _marqueeTransform
+            RenderTransformOrigin = new Point(0, 0.5),
+            RenderTransform = primaryTransform
         };
         Canvas.SetLeft(_primaryText, 0);
         Canvas.SetTop(_primaryText, 0);
@@ -410,12 +429,19 @@ internal sealed class TaskbarControllerWindow : Window
         _primaryClip.Children.Add(_primaryText);
         _primaryClip.SizeChanged += (_, _) => ResetMarquee();
 
+        var secondaryTransform = new TransformGroup();
+        secondaryTransform.Children.Add(_secondaryEnterOffset);
+        secondaryTransform.Children.Add(_secondaryEnterScale);
+
         _secondaryText = new TextBlock
         {
             FontSize = 10.5,
+            FontWeight = FontWeights.Medium,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, -1, 0, 0)
+            Margin = new Thickness(0, -1, 0, 0),
+            RenderTransformOrigin = new Point(0, 0.5),
+            RenderTransform = secondaryTransform
         };
 
         _textStack = new StackPanel
@@ -425,6 +451,17 @@ internal sealed class TaskbarControllerWindow : Window
             Cursor = Cursors.SizeWE,
             RenderTransform = _pushText
         };
+        if (CanUseDecorativeEffects)
+        {
+            _textShadow = new DropShadowEffect
+            {
+                ShadowDepth = 0,
+                BlurRadius = 5,
+                Opacity = 0.55,
+                RenderingBias = RenderingBias.Performance
+            };
+            _textStack.Effect = _textShadow;
+        }
         _textStack.Children.Add(_primaryClip);
         _textStack.Children.Add(_secondaryText);
 
@@ -445,16 +482,27 @@ internal sealed class TaskbarControllerWindow : Window
         var nextBtn = CreateIconButton(NextGeom, "下一首", _onNext, out _nextIcon, isStroke: true);
         _controlButtons = [prevBtn, playBtn, nextBtn];
 
-        var controlsPanel = new StackPanel
+        _controlsPanel = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 0, 0),
             RenderTransform = _pushControls
         };
-        controlsPanel.Children.Add(prevBtn);
-        controlsPanel.Children.Add(playBtn);
-        controlsPanel.Children.Add(nextBtn);
+        if (CanUseDecorativeEffects)
+        {
+            _controlsShadow = new DropShadowEffect
+            {
+                ShadowDepth = 0,
+                BlurRadius = 4,
+                Opacity = 0.42,
+                RenderingBias = RenderingBias.Performance
+            };
+            _controlsPanel.Effect = _controlsShadow;
+        }
+        _controlsPanel.Children.Add(prevBtn);
+        _controlsPanel.Children.Add(playBtn);
+        _controlsPanel.Children.Add(nextBtn);
 
         var rootGrid = new Grid();
         rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -463,10 +511,10 @@ internal sealed class TaskbarControllerWindow : Window
 
         Grid.SetColumn(_coverBox, 0);
         Grid.SetColumn(_textStack, 1);
-        Grid.SetColumn(controlsPanel, 2);
+        Grid.SetColumn(_controlsPanel, 2);
         rootGrid.Children.Add(_coverBox);
         rootGrid.Children.Add(_textStack);
-        rootGrid.Children.Add(controlsPanel);
+        rootGrid.Children.Add(_controlsPanel);
 
         _shell = new Border
         {
@@ -541,6 +589,7 @@ internal sealed class TaskbarControllerWindow : Window
     public void UpdatePlayback(
         PlaybackSnapshot playback,
         bool showLyrics,
+        LyricSubLineMode subLineMode,
         TaskbarCoverProgressStyle coverProgress,
         TaskbarCoverHoverMode coverHover,
         TrackToastClickAction coverClickAction,
@@ -561,6 +610,7 @@ internal sealed class TaskbarControllerWindow : Window
         _durationSeconds = playback.DurationSeconds;
         _timelineUpdatedAt = playback.TimelineUpdatedAt;
         _showLyrics = showLyrics;
+        _subLineMode = subLineMode;
         _position = position;
         _offsetX = offsetX;
         _locked = locked;
@@ -569,7 +619,10 @@ internal sealed class TaskbarControllerWindow : Window
         _coverBox.ToolTip = coverClickAction == TrackToastClickAction.OpenPlayer ? "打开播放器" : "打开正在播放";
         if (trackChanged)
         {
+            _coverFadedForTrack = false;
             _lyricText = string.Empty;
+            _lyricTranslation = string.Empty;
+            _lyricRomanization = string.Empty;
             _lyricDuration = 0;
             _lyricElapsed = 0;
         }
@@ -902,10 +955,17 @@ internal sealed class TaskbarControllerWindow : Window
     private void OnLyricUpdated(LyricFrame frame)
     {
         var next = frame.Playing ? frame.Text.Trim() : string.Empty;
+        var nextTranslation = frame.Playing ? (frame.Translation?.Trim() ?? string.Empty) : string.Empty;
+        var nextRomanization = frame.Playing ? (frame.Romanization?.Trim() ?? string.Empty) : string.Empty;
         _lyricDuration = frame.Playing ? frame.Duration : 0;
         _lyricElapsed = frame.Playing ? frame.Elapsed : 0;
-        if (string.Equals(_lyricText, next, StringComparison.Ordinal)) return;
+        if (string.Equals(_lyricText, next, StringComparison.Ordinal) &&
+            string.Equals(_lyricTranslation, nextTranslation, StringComparison.Ordinal) &&
+            string.Equals(_lyricRomanization, nextRomanization, StringComparison.Ordinal))
+            return;
         _lyricText = next;
+        _lyricTranslation = nextTranslation;
+        _lyricRomanization = nextRomanization;
         UpdateTexts();
     }
 
@@ -922,7 +982,15 @@ internal sealed class TaskbarControllerWindow : Window
         else if (_showLyrics && !IsPlaceholderLyric(_lyricText))
         {
             nextPrimary = _lyricText;
-            nextSecondary = string.IsNullOrWhiteSpace(_artist) ? _title : $"{_title} · {_artist}";
+            nextSecondary = _subLineMode switch
+            {
+                LyricSubLineMode.TranslationOrRomanization => !string.IsNullOrEmpty(_lyricTranslation) ? _lyricTranslation : _lyricRomanization,
+                LyricSubLineMode.TranslationOnly => _lyricTranslation,
+                LyricSubLineMode.RomanizationOnly => _lyricRomanization,
+                LyricSubLineMode.ArtistOnly => string.IsNullOrWhiteSpace(_artist) ? _title : _artist,
+                LyricSubLineMode.Off => string.Empty,
+                _ => string.IsNullOrWhiteSpace(_artist) ? _title : $"{_title} · {_artist}"
+            };
         }
         else
         {
@@ -930,11 +998,34 @@ internal sealed class TaskbarControllerWindow : Window
             nextSecondary = string.IsNullOrWhiteSpace(_artist) ? "未知歌手" : _artist;
         }
 
-        _secondaryText.Text = nextSecondary;
-        if (!string.Equals(_primaryText.Text, nextPrimary, StringComparison.Ordinal))
+        var primaryChanged = !string.Equals(_primaryText.Text, nextPrimary, StringComparison.Ordinal);
+        var secondaryChanged = !string.Equals(_secondaryText.Text, nextSecondary, StringComparison.Ordinal);
+        var hadPrimary = !string.IsNullOrEmpty(_primaryText.Text);
+
+        if (secondaryChanged)
+        {
+            _secondaryText.Text = nextSecondary;
+            _secondaryText.Visibility = string.IsNullOrWhiteSpace(nextSecondary) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        if (primaryChanged)
         {
             _primaryText.Text = nextPrimary;
             ResetMarquee();
+        }
+
+        if (IsVisible)
+        {
+            var animatePrimary = primaryChanged && hadPrimary && !string.IsNullOrWhiteSpace(nextPrimary);
+            var animateSecondary = secondaryChanged && !string.IsNullOrWhiteSpace(nextSecondary);
+            if (animatePrimary || animateSecondary)
+            {
+                var fx = LyricLineMotion.PickNext(ref _lastLineEffect);
+                if (animatePrimary)
+                    LyricLineMotion.Play(fx, _primaryText, _primaryEnterOffset, _primaryEnterScale);
+                if (animateSecondary)
+                    LyricLineMotion.Play(fx, _secondaryText, _secondaryEnterOffset, _secondaryEnterScale);
+            }
         }
     }
 
@@ -1077,6 +1168,11 @@ internal sealed class TaskbarControllerWindow : Window
             _coverBrush.ImageSource = bmp;
             _coverBox.Background = _coverBrush;
             _coverFallbackIcon.Visibility = Visibility.Collapsed;
+            if (!_coverFadedForTrack)
+            {
+                _coverFadedForTrack = true;
+                if (IsVisible) LyricLineMotion.FadeInCover(_coverBox);
+            }
         }
         catch
         {
@@ -1086,6 +1182,7 @@ internal sealed class TaskbarControllerWindow : Window
 
     private void ClearCover()
     {
+        _coverFadedForTrack = false;
         _hasArtwork = false;
         _coverBrush.ImageSource = null;
         _coverBox.Background = _coverBoxTintBrush;
@@ -1102,8 +1199,8 @@ internal sealed class TaskbarControllerWindow : Window
 
         if (!usesLightText)
         {
-            _primaryText.Foreground = FreezeBrush(Color.FromRgb(0x1A, 0x1D, 0x24));
-            _secondaryText.Foreground = FreezeBrush(Color.FromRgb(0x5A, 0x62, 0x70));
+            _primaryText.Foreground = FreezeBrush(Color.FromRgb(0x11, 0x13, 0x18));
+            _secondaryText.Foreground = FreezeBrush(Color.FromArgb(0xE6, 0x24, 0x29, 0x33));
             _coverBoxTintBrush = FreezeBrush(Color.FromArgb(0x16, 0x00, 0x00, 0x00));
             _coverFallbackIcon.Fill = FreezeBrush(Color.FromRgb(0x3B, 0x42, 0x52));
             _hoverBg = FreezeBrush(Color.FromArgb(0x18, 0x00, 0x00, 0x00));
@@ -1114,15 +1211,28 @@ internal sealed class TaskbarControllerWindow : Window
             _previewBorderBrush.Color = Color.FromArgb(0x1A, 0x00, 0x00, 0x00);
             _coverPauseScrimBrush.Color = Colors.White;
 
-            var iconBrush = FreezeBrush(Color.FromRgb(0x1F, 0x24, 0x30));
+            var iconBrush = FreezeBrush(Color.FromRgb(0x16, 0x1A, 0x22));
             _prevIcon.Stroke = iconBrush;
             _nextIcon.Stroke = iconBrush;
             _playPauseIcon.Fill = iconBrush;
+
+            if (_textShadow is not null)
+            {
+                _textShadow.Color = Colors.White;
+                _textShadow.BlurRadius = 5;
+                _textShadow.Opacity = 0.55;
+            }
+            if (_controlsShadow is not null)
+            {
+                _controlsShadow.Color = Colors.White;
+                _controlsShadow.BlurRadius = 4;
+                _controlsShadow.Opacity = 0.42;
+            }
         }
         else
         {
-            _primaryText.Foreground = FreezeBrush(Color.FromRgb(0xF5, 0xF7, 0xFA));
-            _secondaryText.Foreground = FreezeBrush(Color.FromRgb(0xA8, 0xB2, 0xC4));
+            _primaryText.Foreground = FreezeBrush(Color.FromRgb(0xFA, 0xFC, 0xFF));
+            _secondaryText.Foreground = FreezeBrush(Color.FromArgb(0xEA, 0xE2, 0xE8, 0xF0));
             _coverBoxTintBrush = FreezeBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
             _coverFallbackIcon.Fill = FreezeBrush(Color.FromRgb(0xD8, 0xDF, 0xEA));
             _hoverBg = FreezeBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
@@ -1133,10 +1243,23 @@ internal sealed class TaskbarControllerWindow : Window
             _previewBorderBrush.Color = Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF);
             _coverPauseScrimBrush.Color = Color.FromRgb(0x1A, 0x1D, 0x24);
 
-            var iconBrush = FreezeBrush(Color.FromRgb(0xF5, 0xF7, 0xFA));
+            var iconBrush = FreezeBrush(Color.FromRgb(0xFA, 0xFC, 0xFF));
             _prevIcon.Stroke = iconBrush;
             _nextIcon.Stroke = iconBrush;
             _playPauseIcon.Fill = iconBrush;
+
+            if (_textShadow is not null)
+            {
+                _textShadow.Color = Colors.Black;
+                _textShadow.BlurRadius = 5;
+                _textShadow.Opacity = 0.65;
+            }
+            if (_controlsShadow is not null)
+            {
+                _controlsShadow.Color = Colors.Black;
+                _controlsShadow.BlurRadius = 4;
+                _controlsShadow.Opacity = 0.52;
+            }
         }
 
         // 有封面时封面盒背景是图片笔刷，没封面才用底色；这里只补上没封面时的底色切换。
@@ -1201,12 +1324,15 @@ internal sealed class TaskbarControllerWindow : Window
             iconPath.StrokeLineJoin = PenLineJoin.Round;
         }
 
+        var iconScale = new ScaleTransform(1.0, 1.0);
         var bd = new Border
         {
             Width = 26,
             Height = 26,
             CornerRadius = new CornerRadius(13),
             Background = Brushes.Transparent,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = iconScale,
             Child = iconPath
         };
 
@@ -1223,6 +1349,18 @@ internal sealed class TaskbarControllerWindow : Window
             Focusable = false,
             Template = CreateCircleButtonTemplate()
         };
+        void AnimateScale(double to, int ms)
+        {
+            var anim = new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms))
+            {
+                EasingFunction = LineEase
+            };
+            iconScale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+            iconScale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+        }
+        btn.PreviewMouseLeftButtonDown += (_, _) => AnimateScale(0.86, 70);
+        btn.PreviewMouseLeftButtonUp += (_, _) => AnimateScale(1.0, 140);
+        btn.MouseLeave += (_, _) => AnimateScale(1.0, 140);
         btn.Click += (_, _) => onClick();
         return btn;
     }

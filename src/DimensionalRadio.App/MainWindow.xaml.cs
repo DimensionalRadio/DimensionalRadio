@@ -25,6 +25,7 @@ public partial class MainWindow : Window
 {
     private static readonly IEasingFunction EaseOut = new CubicEase { EasingMode = EasingMode.EaseOut };
     private static readonly IEasingFunction EaseIn = new CubicEase { EasingMode = EasingMode.EaseIn };
+    private static readonly IEasingFunction SpringOut = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.2 };
     private static string? _lastHandledShareCode;
     private bool _allowClose;
     private bool _isPromptingShareCode;
@@ -32,6 +33,10 @@ public partial class MainWindow : Window
     private int _pageAnimVersion;
     private int _overlayAnimVersion;
     private int _editorAnimVersion;
+    private CancellationTokenSource? _trayTrimCts;
+    private string? _lastDockCoverTrackKey;
+    private readonly DispatcherTimer _stagePopupOpenTimer;
+    private readonly DispatcherTimer _stagePopupCloseTimer;
 
     /// <summary>记录程序自己刚复制出去的 DR1 口令，切回主窗口时不重复弹出导入窗。</summary>
     public static void MarkSelfCopiedShareCode(string code)
@@ -42,7 +47,18 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _stagePopupOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
+        _stagePopupOpenTimer.Tick += (_, _) =>
+        {
+            _stagePopupOpenTimer.Stop();
+            OpenQuickStagePopup();
+        };
+        _stagePopupCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _stagePopupCloseTimer.Tick += (_, _) => CloseQuickStagePopup();
         DataContextChanged += OnDataContextChanged;
+        Deactivated += (_, _) => CloseQuickStagePopup();
+        LocationChanged += (_, _) => CloseQuickStagePopup();
+        SizeChanged += (_, _) => CloseQuickStagePopup();
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -129,15 +145,54 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (e.PropertyName == nameof(MainViewModel.Cover))
+        {
+            if (IsVisible && _boundVm?.Cover is not null)
+            {
+                // 同曲异步补齐高清封面时不重播淡入，避免底部封面与流光闪动。
+                var trackKey = $"{_boundVm.NowTitle}\u0001{_boundVm.NowSubtitle}";
+                if (!string.Equals(trackKey, _lastDockCoverTrackKey, StringComparison.Ordinal))
+                {
+                    _lastDockCoverTrackKey = trackKey;
+                    DockCoverRect.BeginAnimation(OpacityProperty,
+                        new DoubleAnimation(0.30, 1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = EaseOut, FillBehavior = FillBehavior.Stop });
+                    DockBlurCover.BeginAnimation(OpacityProperty,
+                        new DoubleAnimation(0.02, 0.09, TimeSpan.FromMilliseconds(380)) { EasingFunction = EaseOut, FillBehavior = FillBehavior.Stop });
+                }
+            }
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.NowTitle))
+        {
+            BottomTrackInfo.BeginAnimation(OpacityProperty, null);
+            BottomTrackSlide.BeginAnimation(TranslateTransform.YProperty, null);
+            BottomTrackInfo.BeginAnimation(OpacityProperty,
+                new DoubleAnimation(0.15, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = EaseOut });
+            BottomTrackSlide.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(6, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = EaseOut });
+            return;
+        }
+
         if (e.PropertyName != nameof(MainViewModel.CurrentPage)) return;
 
-        // 先把新页压到起始态，等 DataTemplate 构建、Refresh 与首轮布局完成后再起跑动画，
-        // 避免场景库、扩展中心、设置等较重页面在布局耗时里把动画时钟吃掉。
+        // 标题与内容区双轨动画：标题立刻横向轻滑，内容等布局完成后立体舒展进场。
+        PageTitleText.BeginAnimation(OpacityProperty, null);
+        PageTitleSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        PageTitleText.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(0.15, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = EaseOut });
+        PageTitleSlide.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(-10, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = EaseOut });
+
         var version = ++_pageAnimVersion;
         PageHost.BeginAnimation(OpacityProperty, null);
         PageSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        PageScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        PageScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         PageHost.Opacity = 0;
-        PageSlide.Y = 14;
+        PageSlide.Y = 12;
+        PageScale.ScaleX = 0.992;
+        PageScale.ScaleY = 0.992;
 
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
@@ -145,13 +200,15 @@ public partial class MainWindow : Window
 
             var duration = TimeSpan.FromMilliseconds(260);
             PageHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = EaseOut });
-            PageSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, duration) { EasingFunction = EaseOut });
+            PageSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, duration) { EasingFunction = EaseOut });
+            PageScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.992, 1, duration) { EasingFunction = EaseOut });
+            PageScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.992, 1, duration) { EasingFunction = EaseOut });
         });
     }
 
     private void AnimateNowPlayingOverlay(bool open)
     {
-        var travel = Math.Max(ActualHeight - 68, 480);
+        var travel = Math.Max(ActualHeight - 84, 480);
 
         if (open)
         {
@@ -195,6 +252,13 @@ public partial class MainWindow : Window
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && QuickStagePopup.IsOpen)
+        {
+            CloseQuickStagePopup();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape && _boundVm?.ShowEditor.IsOpen == true)
         {
             var editor = _boundVm.ShowEditor;
@@ -376,6 +440,9 @@ public partial class MainWindow : Window
     /// <summary>窗口真要关了，先把界面和运行时的连接断掉，免得往已经关掉的窗口上推状态。</summary>
     private void DetachViewModel()
     {
+        CloseQuickStagePopup();
+        CancelTrayTrim();
+        _lastDockCoverTrackKey = null;
         _dragLeaveTimer?.Stop();
         _toastCts?.Cancel();
         _toastCts?.Dispose();
@@ -392,16 +459,50 @@ public partial class MainWindow : Window
 
     public void HideToTray()
     {
+        CloseQuickStagePopup();
         Hide();
         WindowState = WindowState.Minimized;
         App.Tray?.NotifyHidden();
+
+        _boundVm?.ReleaseIdleCaches();
+        ScheduleTrayWorkingSetTrim();
     }
 
     public void ShowFromTray()
     {
+        CancelTrayTrim();
         Show();
         WindowState = WindowState.Normal;
         Activate();
+    }
+
+    private void CancelTrayTrim()
+    {
+        _trayTrimCts?.Cancel();
+        _trayTrimCts?.Dispose();
+        _trayTrimCts = null;
+    }
+
+    private void ScheduleTrayWorkingSetTrim()
+    {
+        CancelTrayTrim();
+        var cts = new CancellationTokenSource();
+        _trayTrimCts = cts;
+        var token = cts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(800, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested) return;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
+                SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }, token);
     }
 
     /// <summary>真的退出。托盘菜单也走这里，不弹二次确认。</summary>
@@ -409,6 +510,64 @@ public partial class MainWindow : Window
     {
         _allowClose = true;
         Close();
+    }
+
+    private void TopStagePillClicked(object sender, RoutedEventArgs e)
+    {
+        _stagePopupOpenTimer.Stop();
+        _stagePopupCloseTimer.Stop();
+        if (QuickStagePopup.IsOpen) CloseQuickStagePopup();
+        else OpenQuickStagePopup();
+    }
+
+    private void TopStagePillMouseEnter(object sender, MouseEventArgs e)
+    {
+        _stagePopupCloseTimer.Stop();
+        if (!QuickStagePopup.IsOpen) _stagePopupOpenTimer.Start();
+    }
+
+    private void TopStagePillMouseLeave(object sender, MouseEventArgs e)
+    {
+        _stagePopupOpenTimer.Stop();
+        if (QuickStagePopup.IsOpen) _stagePopupCloseTimer.Start();
+    }
+
+    private void QuickStagePopupMouseEnter(object sender, MouseEventArgs e) => _stagePopupCloseTimer.Stop();
+
+    private void QuickStagePopupMouseLeave(object sender, MouseEventArgs e)
+    {
+        _stagePopupOpenTimer.Stop();
+        if (QuickStagePopup.IsOpen) _stagePopupCloseTimer.Start();
+    }
+
+    private void QuickStageOpenNowPlayingClicked(object sender, RoutedEventArgs e)
+    {
+        CloseQuickStagePopup();
+        _boundVm?.ToggleNowPlayingCommand.Execute(null);
+    }
+
+    private void QuickStageExitWallpaperClicked(object sender, RoutedEventArgs e)
+    {
+        CloseQuickStagePopup();
+        _boundVm?.ExitWallpaperCommand.Execute(null);
+    }
+
+    private void OpenQuickStagePopup()
+    {
+        if (QuickStagePopup.IsOpen || !IsVisible) return;
+        QuickStagePopup.IsOpen = true;
+        var duration = TimeSpan.FromMilliseconds(160);
+        QuickStageCard.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(0, 1, duration) { EasingFunction = EaseOut, FillBehavior = FillBehavior.Stop });
+        QuickStageSlide.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(-6, 0, duration) { EasingFunction = EaseOut, FillBehavior = FillBehavior.Stop });
+    }
+
+    private void CloseQuickStagePopup()
+    {
+        _stagePopupOpenTimer.Stop();
+        _stagePopupCloseTimer.Stop();
+        if (QuickStagePopup.IsOpen) QuickStagePopup.IsOpen = false;
     }
 
     private void MinimizeClicked(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -431,12 +590,14 @@ public partial class MainWindow : Window
             Backdrop.Visibility = Visibility.Collapsed;
             BackdropScrim.Visibility = Visibility.Collapsed;
             BackdropBrush.ImageSource = null;
+            AmbientAuraLayer.Visibility = Visibility.Visible;
             return;
         }
 
         BackdropBrush.ImageSource = backdrop;
         Backdrop.Visibility = Visibility.Visible;
         BackdropScrim.Visibility = Visibility.Visible;
+        AmbientAuraLayer.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>换主题时把标题栏也刷过来，不然窗口顶上一块黑。</summary>
@@ -477,7 +638,7 @@ public partial class MainWindow : Window
         e.Handled = true;
         DropTitleText.Text = title;
         DropFileText.Text = Path.GetFileName(file);
-        DropOverlay.Visibility = Visibility.Visible;
+        ShowDropOverlay();
     }
 
     private void OnWindowDragOver(object sender, DragEventArgs e)
@@ -494,9 +655,21 @@ public partial class MainWindow : Window
 
         DropTitleText.Text = title;
         DropFileText.Text = Path.GetFileName(file);
-        DropOverlay.Visibility = Visibility.Visible;
+        ShowDropOverlay();
         e.Effects = DragDropEffects.Copy;
         e.Handled = true;
+    }
+
+    private void ShowDropOverlay()
+    {
+        if (DropOverlay.Visibility == Visibility.Visible) return;
+        DropOverlay.Visibility = Visibility.Visible;
+        DropOverlay.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { EasingFunction = EaseOut });
+        DropCardScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = SpringOut });
+        DropCardScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+            new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = SpringOut });
     }
 
     private void OnWindowDragLeave(object sender, DragEventArgs e)
@@ -539,18 +712,42 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 2. 拖入 .drweb：先确认包信息，再按当前页面配壁纸。
+        // 2. 拖入 .drweb：先让 OLE 拖拽状态结束，再异步确认包信息与解包导入，避免卡死 Explorer。
         if (PackageImportConfirm.IsWebPack(file))
+        {
+            var webPackPath = file;
+            _ = Dispatcher.BeginInvoke(async () =>
+            {
+                try
+                {
+                    var imported = await PackageImportConfirm.PrepareUserWebPackAsync(this, webPackPath);
+                    if (imported is null) return;
+                    await ApplyDroppedMediaAsync(imported);
+                }
+                catch (Exception ex)
+                {
+                    ShowDropToast($"导入 .drweb 失败：{ex.Message}");
+                }
+            });
+            return;
+        }
+
+        _ = ApplyDroppedMediaAsync(file);
+    }
+
+    private async Task ApplyDroppedMediaAsync(string file)
+    {
+        if (DrVidPackager.IsDrVidFile(file))
         {
             try
             {
-                var imported = PackageImportConfirm.PrepareUserWebPack(this, file);
-                if (imported is null) return;
-                file = imported;
+                var (managedPath, info) = await PackageImportConfirm.PrepareUserDrVidAsync(this, file);
+                if (managedPath is null || info is null) return;
+                file = managedPath;
             }
             catch (Exception ex)
             {
-                ShowDropToast($"导入 .drweb 失败：{ex.Message}");
+                ConfirmWindow.Alert(this, "读取 .drvid 失败", FriendlyError.Format(ex));
                 return;
             }
         }
@@ -560,11 +757,45 @@ public partial class MainWindow : Window
             ? Path.GetFileName(resolvedPath)
             : projectTitle;
         if (DataContext is MainViewModel vm &&
-            vm.CurrentPage is LibraryViewModel &&
-            vm.Library.SelectedWork is not null)
+            vm.CurrentPage is LibraryViewModel)
         {
-            vm.Library.AssignDroppedMedia(resolvedPath, type);
-            return;
+            if (vm.Library.ShowDefaultScenePanel)
+            {
+                if (App.Runtime is null)
+                {
+                    ShowDropToast("壁纸后端还没准备好");
+                    return;
+                }
+                var deskName = !string.IsNullOrWhiteSpace(projectTitle)
+                    ? projectTitle
+                    : WallpaperSource.ResolveDisplayTitle(resolvedPath);
+                if (vm.Library.SelectedDefaultMonitorIndex is { } targetMon)
+                {
+                    var error = await App.Runtime.SetMonitorDefaultSceneAsync(targetMon, resolvedPath, type, deskName);
+                    if (error is not null)
+                    {
+                        ShowDropToast(error);
+                        return;
+                    }
+                    vm.Library.SyncDefaultScene($"已为显示器 {targetMon + 1} 设置「{deskName}」");
+                    ShowDropToast($"已将「{displayName}」设为显示器 {targetMon + 1} 独立壁纸");
+                    return;
+                }
+                var addError = await App.Runtime.AddDefaultSceneAsync(resolvedPath, type, deskName, applyNow: true);
+                if (addError is not null)
+                {
+                    ShowDropToast(addError);
+                    return;
+                }
+                vm.Library.SyncDefaultScene($"已添加并设为「{deskName}」");
+                ShowDropToast($"已将「{displayName}」加入默认场景列表");
+                return;
+            }
+            if (vm.Library.SelectedWork is not null)
+            {
+                vm.Library.AssignDroppedMedia(resolvedPath, type);
+                return;
+            }
         }
 
         var runtime = App.Runtime;
@@ -597,13 +828,9 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                if (pageVm.CurrentPage is SettingsViewModel settings)
-                {
-                    settings.DefaultScenePath = resolvedPath;
-                    settings.DefaultSceneTitle = deskTitle;
-                    settings.DefaultSceneNotice = $"已设为「{deskTitle}」";
-                }
-                else if (pageVm.WallpaperCenter.RefreshLocalCommand.CanExecute(null))
+                pageVm.Library.SyncDefaultScene($"已设为「{deskTitle}」");
+                if (pageVm.CurrentPage is WallpaperCenterViewModel &&
+                    pageVm.WallpaperCenter.RefreshLocalCommand.CanExecute(null))
                 {
                     await pageVm.WallpaperCenter.RefreshLocalCommand.ExecuteAsync(null);
                 }
@@ -616,6 +843,8 @@ public partial class MainWindow : Window
             if (runtime.State.TrackId is null)
             {
                 var error = await runtime.SetDefaultSceneAsync(resolvedPath, type, deskTitle);
+                if (error is null && DataContext is MainViewModel rootVm)
+                    rootVm.Library.SyncDefaultScene($"已设为「{deskTitle}」");
                 ShowDropToast(error ?? $"已将「{displayName}」设为桌面默认场景");
                 return;
             }
@@ -638,6 +867,10 @@ public partial class MainWindow : Window
         var page = vm.CurrentPage;
         if (page is LibraryViewModel)
         {
+            if (vm.Library.ShowDefaultScenePanel)
+                return vm.Library.SelectedDefaultMonitorIndex is { } targetMon
+                    ? $"松手设为显示器 {targetMon + 1} 独立壁纸"
+                    : "松手添加到默认场景列表";
             if (vm.Library.SelectedWork is not { } workItem) return null;
             return vm.Library.SelectedScene is { } scene
                 ? $"松手设为场景「{scene.Name}」的素材"
@@ -678,7 +911,7 @@ public partial class MainWindow : Window
         var ext = Path.GetExtension(first).ToLowerInvariant();
         if (ext is ".drpack" or ".json" or ".drshow") return (DropKind.Pack, first);
 
-        if (ext is ".mp4" or ".webm" or ".mkv" or ".mov" or ".avi" or ".wmv"
+        if (ext is ".mp4" or ".webm" or ".mkv" or ".mov" or ".avi" or ".wmv" or ".drvid"
             or ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif"
             or ".html" or ".htm" or ".drweb")
             return (DropKind.Media, first);
@@ -716,6 +949,13 @@ public partial class MainWindow : Window
         {
         }
     }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr minimumWorkingSetSize, IntPtr maximumWorkingSetSize);
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);

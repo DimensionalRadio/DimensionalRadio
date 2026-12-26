@@ -12,7 +12,7 @@ namespace DimensionalRadio.App.Views;
 /// </summary>
 internal static class VideoDirectoryScanner
 {
-    private static readonly string[] VideoExtensions = [".mp4", ".flv", ".mkv", ".webm", ".mov"];
+    private static readonly string[] VideoExtensions = [".mp4", ".flv", ".mkv", ".webm", ".mov", ".drvid"];
 
     public static List<VideoItemVm> Scan(RadioRuntime runtime, IReadOnlyList<IVideoPanelPlugin>? providers = null, bool includeWeb = false)
     {
@@ -20,8 +20,8 @@ internal static class VideoDirectoryScanner
         var works = runtime.Library.GetWorks().ToDictionary(w => w.Id, w => w.Name);
         var scenes = runtime.Library.GetScenes();
         var importedCopies = includeWeb
-            ? WallpaperEngineLibrary.LoadImportIndex().Values.ToArray()
-            : [];
+            ? BuildImportedCopySet(WallpaperEngineLibrary.LoadImportIndex().Values)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var sceneMap = new Dictionary<string, (List<string> Names, int? FirstSceneId)>(StringComparer.OrdinalIgnoreCase);
         var webCandidates = new Dictionary<string, (string Path, WeWebProject? Project)>(StringComparer.OrdinalIgnoreCase);
@@ -94,8 +94,8 @@ internal static class VideoDirectoryScanner
                 ? WallpaperSource.ResolveDisplayTitle(fullPath)
                 : string.IsNullOrWhiteSpace(project.Title) ? null : project.Title;
             var copyRoot = project?.RootDirectory ?? fullPath;
-            var inVideoDirectory = IsUnder(copyRoot, dir);
-            var canDelete = inVideoDirectory || IsUnder(copyRoot, AppPaths.WebWallpapersDirectory);
+            var inVideoDirectory = AppPaths.IsInside(dir, copyRoot);
+            var canDelete = inVideoDirectory || AppPaths.IsInside(AppPaths.WebWallpapersDirectory, copyRoot);
             var bytes = project is not null ? GetDirectorySize(project.RootDirectory) : FileSize(fullPath);
             result.Add(new VideoItemVm(fullPath, bytes, modified,
                 bound.Names ?? [], bound.FirstSceneId, false,
@@ -119,8 +119,24 @@ internal static class VideoDirectoryScanner
                     var full = Path.GetFullPath(file);
                     sceneMap.TryGetValue(full, out var bound);
                     var canRedownload = providers?.Any(p => p.CanRedownload(full)) ?? false;
+                    string? displayName = null;
+                    DrVidPackageInfo? drVidInfo = null;
+                    if (DrVidPackager.IsDrVidFile(full))
+                    {
+                        try
+                        {
+                            drVidInfo = DrVidPackager.Peek(full);
+                            if (!string.IsNullOrWhiteSpace(drVidInfo.Title))
+                                displayName = drVidInfo.Title;
+                        }
+                        catch
+                        {
+                        }
+                    }
                     result.Add(new VideoItemVm(full, info.Length, info.LastWriteTime,
-                        bound.Names ?? [], bound.FirstSceneId, canRedownload));
+                        bound.Names ?? [], bound.FirstSceneId, canRedownload,
+                        displayName: displayName,
+                        drVidInfo: drVidInfo));
                 }
                 catch
                 {
@@ -205,50 +221,48 @@ internal static class VideoDirectoryScanner
     }
 
     /// <summary>只有导入登记里的那份才是 Wallpaper Engine 本地副本。</summary>
-    private static bool IsWallpaperEngineCopy(string fullPath, string root, IReadOnlyList<string> importedCopies)
+    private static bool IsWallpaperEngineCopy(string fullPath, string root, HashSet<string> importedCopies)
     {
-        foreach (var imported in importedCopies)
-        {
-            try
-            {
-                var importedFull = Path.GetFullPath(imported);
-                if (string.Equals(importedFull, fullPath, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(importedFull, root, StringComparison.OrdinalIgnoreCase))
-                    return true;
-
-                var importedRoot = Directory.Exists(importedFull)
-                    ? importedFull
-                    : Path.GetDirectoryName(importedFull);
-                if (!string.IsNullOrEmpty(importedRoot) &&
-                    string.Equals(Path.GetFullPath(importedRoot), Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase))
-                    return true;
-            }
-            catch
-            {
-                // 坏路径不算导入副本。
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>WE 网页项目按项目根目录归并：选 html 还是 project.json 都算同一个壁纸。</summary>
-    private static string SceneKey(string fullPath) =>
-        WeWebProject.TryLoad(fullPath)?.RootDirectory ?? fullPath;
-
-    private static bool IsUnder(string path, string directory)
-    {
+        if (importedCopies.Count == 0) return false;
+        if (importedCopies.Contains(fullPath)) return true;
         try
         {
-            var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            var full = Path.GetFullPath(path);
-            return full.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+            var normalizedRoot = Path.GetFullPath(root);
+            return importedCopies.Contains(normalizedRoot);
         }
         catch
         {
             return false;
         }
     }
+
+    private static HashSet<string> BuildImportedCopySet(IEnumerable<string> importedPaths)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var imported in importedPaths)
+        {
+            if (string.IsNullOrWhiteSpace(imported)) continue;
+            try
+            {
+                var importedFull = Path.GetFullPath(imported);
+                set.Add(importedFull);
+                var importedRoot = Directory.Exists(importedFull)
+                    ? importedFull
+                    : Path.GetDirectoryName(importedFull);
+                if (!string.IsNullOrEmpty(importedRoot))
+                    set.Add(Path.GetFullPath(importedRoot));
+            }
+            catch
+            {
+                // 坏路径不算导入副本。
+            }
+        }
+        return set;
+    }
+
+    /// <summary>WE 网页项目按项目根目录归并：选 html 还是 project.json 都算同一个壁纸。</summary>
+    private static string SceneKey(string fullPath) =>
+        WeWebProject.TryLoad(fullPath)?.RootDirectory ?? fullPath;
 
     private static long GetDirectorySize(string directory)
     {

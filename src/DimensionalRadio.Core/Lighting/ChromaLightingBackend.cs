@@ -15,6 +15,7 @@ public sealed class ChromaLightingBackend : IDisposable
     private const string Endpoint = "http://localhost:54235/razer/chromasdk";
 
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly HttpClient _http = new()
     {
         Timeout = TimeSpan.FromMilliseconds(900)
@@ -45,6 +46,7 @@ public sealed class ChromaLightingBackend : IDisposable
         {
             if (_disposed || _enabled == enabled) return;
             _enabled = enabled;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!enabled)
             {
                 _latestFrame = null;
@@ -59,6 +61,7 @@ public sealed class ChromaLightingBackend : IDisposable
         {
             if (_disposed || _active == active) return;
             _active = active;
+            if (_wake.CurrentCount == 0) try { _wake.Release(); } catch { }
             if (!active)
             {
                 _latestFrame = null;
@@ -87,7 +90,6 @@ public sealed class ChromaLightingBackend : IDisposable
         {
             while (!token.IsCancellationRequested)
             {
-                await Task.Delay(120, token);
 
                 bool shouldRun;
                 lock (_gate) shouldRun = _enabled && _active && !_disposed;
@@ -95,9 +97,11 @@ public sealed class ChromaLightingBackend : IDisposable
                 if (!shouldRun)
                 {
                     if (_sessionUri is not null) await ReleaseSessionAsync();
-                    await Task.Delay(1000, token);
+                    await _wake.WaitAsync(token);
                     continue;
                 }
+
+                await Task.Delay(120, token);
 
                 long nextAttemptAt;
                 lock (_gate) nextAttemptAt = _nextSessionAttemptAt;

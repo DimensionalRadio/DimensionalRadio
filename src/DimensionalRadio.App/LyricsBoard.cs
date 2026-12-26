@@ -32,6 +32,9 @@ internal sealed class LyricsBoard
     // 逐字扫描要跟着帧走，200 毫秒一跳看着像卡带，按 60 帧来。
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(16);
 
+    // 必须严格小于 LyricMatch 的 5 秒硬杀线，封死切歌首帧残留旧时长落在 [5s, 15s) 区间时不触发重搜的盲区。
+    private const double DurationRetryThresholdSeconds = 3;
+
     private readonly RadioRuntime _runtime;
     private readonly PluginHost _host;
     private readonly DispatcherTimer _timer;
@@ -333,7 +336,7 @@ internal sealed class LyricsBoard
         }
         else if (!_durationRetried && playback.DurationSeconds > 0 &&
                  (_broadcastDuration <= 0 ||
-                  Math.Abs(playback.DurationSeconds - _broadcastDuration) >= 15))
+                  Math.Abs(playback.DurationSeconds - _broadcastDuration) >= DurationRetryThresholdSeconds))
         {
             // 切歌首帧时长可能是 0（网易云内存补充还没来得及读、QQ 切歌瞬间先报新歌名），
             // 也可能错拿了上一首歌的时长；等真实时长回来补搜一次，时长不对的版本靠它筛掉（每首最多一次）。

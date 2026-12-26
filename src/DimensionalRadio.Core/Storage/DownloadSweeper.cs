@@ -13,16 +13,27 @@ public static class DownloadSweeper
     public static bool IsBilibiliDownload(string path)
     {
         var name = Path.GetFileNameWithoutExtension(path);
-        if (string.IsNullOrWhiteSpace(name) || !name.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(name) || !name.StartsWith("BV1", StringComparison.OrdinalIgnoreCase))
             return false;
 
         var dash = name.IndexOf('-');
-        if (dash < 0) return name.Length >= 10;
+        if (dash < 0)
+            return name.Length is >= 7 and <= 15 && IsAsciiAlphaNumeric(name);
 
         var bvid = name[..dash];
-        return bvid.Length >= 10 &&
+        return bvid.Length is >= 7 and <= 15 &&
+               IsAsciiAlphaNumeric(bvid) &&
                long.TryParse(name[(dash + 1)..], System.Globalization.NumberStyles.Integer,
                    System.Globalization.CultureInfo.InvariantCulture, out _);
+    }
+
+    private static bool IsAsciiAlphaNumeric(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (!char.IsAsciiLetterOrDigit(ch)) return false;
+        }
+        return true;
     }
 
     /// <returns>删掉的文件完整路径，调用方拿它同步清理壁纸记忆。</returns>
@@ -32,10 +43,13 @@ public static class DownloadSweeper
     {
         if (!Directory.Exists(directory)) return [];
 
-        var keep = boundPaths
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Select(Path.GetFullPath)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in boundPaths)
+        {
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            try { keep.Add(Path.GetFullPath(path)); }
+            catch { /* 脏路径直接忽略，别让整个清理任务中断 */ }
+        }
 
         // 桌面默认场景不挂在任何作品上，不单独保下来的话会被当成吃灰视频清掉。
         if (!string.IsNullOrWhiteSpace(extraKeepPath))
