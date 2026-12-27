@@ -279,7 +279,7 @@ internal static class PackageImportConfirm
             if (!File.Exists(indexPath)) return false;
 
             using var document = JsonDocument.Parse(File.ReadAllText(indexPath));
-            string? fileMd5 = null;
+            string? fileSha256 = null;
             foreach (var item in document.RootElement.EnumerateObject())
             {
                 if (item.Value.ValueKind != JsonValueKind.Object) continue;
@@ -292,10 +292,10 @@ internal static class PackageImportConfirm
                         return true;
                 }
 
-                if (!item.Value.TryGetProperty("md5", out var md5Node) || md5Node.ValueKind != JsonValueKind.String)
+                if (!item.Value.TryGetProperty("sha256", out var shaNode) || shaNode.ValueKind != JsonValueKind.String)
                     continue;
-                fileMd5 ??= Md5Of(full);
-                if (string.Equals(md5Node.GetString(), fileMd5, StringComparison.OrdinalIgnoreCase))
+                fileSha256 ??= Sha256Of(full);
+                if (string.Equals(shaNode.GetString(), fileSha256, StringComparison.OrdinalIgnoreCase))
                     return true;
             }
         }
@@ -307,9 +307,9 @@ internal static class PackageImportConfirm
         return false;
     }
 
-    private static string Md5Of(string path)
+    private static string Sha256Of(string path)
     {
         using var stream = File.OpenRead(path);
-        return Convert.ToHexString(MD5.HashData(stream)).ToLowerInvariant();
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 }

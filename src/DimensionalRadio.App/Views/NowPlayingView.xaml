@@ -666,10 +666,17 @@
                                             </DataTemplate>
                                         </ComboBox.ItemTemplate>
                                     </ComboBox>
-                                    <Button Grid.Row="2" Grid.Column="2" Content="切换场景" Style="{StaticResource GhostButton}"
-                                            Margin="10,0,0,0" HorizontalAlignment="Stretch"
-                                            IsEnabled="{Binding HasWorkScenes}"
-                                            Command="{Binding ApplySelectedSceneCommand}" />
+                                    <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal" Margin="10,0,0,0">
+                                        <Button Content="绑定" Style="{StaticResource PrimaryButton}"
+                                                IsEnabled="{Binding CanBindSelectedScene}"
+                                                ToolTip="将当前歌曲绑定到所选场景并立即切换"
+                                                Command="{Binding BindSelectedSceneCommand}" />
+                                        <Button Content="切换" Style="{StaticResource GhostButton}"
+                                                Margin="8,0,0,0"
+                                                IsEnabled="{Binding HasWorkScenes}"
+                                                ToolTip="仅本次临时切换到所选场景"
+                                                Command="{Binding ApplySelectedSceneCommand}" />
+                                    </StackPanel>
                                 </Grid>
                             </StackPanel>
                         </Grid>
@@ -699,6 +706,22 @@
                                     </LinearGradientBrush>
                                 </Border.OpacityMask>
                             </Border>
+
+                            <StackPanel x:Name="FullLyricsEmpty" Grid.Row="0" MinHeight="280"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Visibility="{Binding ShowFullLyricsEmpty, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="32"
+                                           Foreground="{DynamicResource MutedBrush}" Opacity="0.45"
+                                           HorizontalAlignment="Center" />
+                                <TextBlock Text="{Binding FullLyricsEmptyText}" FontSize="{StaticResource Fs15}"
+                                           FontWeight="Medium" Foreground="{DynamicResource MutedBrush}"
+                                           Margin="0,12,0,0" HorizontalAlignment="Center"
+                                           TextWrapping="NoWrap" />
+                                <Button Content="前往扩展中心" Style="{StaticResource PrimaryButton}"
+                                        Margin="0,14,0,0" HorizontalAlignment="Center" Padding="16,8"
+                                        Command="{Binding AutoMatchLyricsCommand}"
+                                        Visibility="{Binding ShowInstallLyricsSourceAction, Converter={StaticResource BoolToVisibility}}" />
+                            </StackPanel>
 
                             <views:NoteCard Grid.Row="1" Margin="0,10,0,0" VerticalAlignment="Top" HorizontalAlignment="Stretch"
                                             ItemsSource="{Binding NoteItems}"

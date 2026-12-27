@@ -103,6 +103,7 @@ public sealed partial class ShowPresetCard : ObservableObject
                 ShowElementKind.HoloRing => (0xB9, 0xAE, 0xFF, 0x9C),
                 ShowElementKind.Glow => (0x7F, 0xB6, 0xFF, 0x42),
                 ShowElementKind.WarningTape => (0xF5, 0xC8, 0x00, 0xC8),
+                ShowElementKind.BrandLogo => (0x6E, 0x78, 0xFF, 0xE6),
                 _ => (0xFF, 0xFF, 0xFF, 0x60)
             };
             blocks.Add(new ShowThumbBlock

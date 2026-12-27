@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using DimensionalRadio.Core.Models;
+using DimensionalRadio.Core.Wallpaper;
 
 namespace DimensionalRadio.Core.Storage;
 
@@ -139,6 +140,29 @@ public static partial class WorkPackService
         return $"【次元电台】{manifest.Name}（作品合集）{Environment.NewLine}{EncodeShareCode(manifest)}";
     }
 
+    /// <summary>判断单个场景是否支持轻量分享口令（无素材、B 站 BV 号或壁纸中心 wp: 来源均支持）。</summary>
+    public static bool IsSceneShareCodeSupported(LibraryStore store, int sceneId)
+    {
+        var scene = store.GetScene(sceneId);
+        if (scene is null || string.IsNullOrWhiteSpace(scene.ResourcePath)) return true;
+        return !string.IsNullOrWhiteSpace(ResolveSceneSourceRef(scene.ResourcePath));
+    }
+
+    /// <summary>返回作品中带有本地素材、但既非 B 站也非壁纸中心来源的场景名列表。</summary>
+    public static IReadOnlyList<string> FindNonOnlineScenesForWork(LibraryStore store, int workId)
+    {
+        var wallpaperIndex = LoadWallpaperDownloadPaths();
+        var unsupported = new List<string>();
+        foreach (var scene in store.GetScenes(workId))
+        {
+            if (string.IsNullOrWhiteSpace(scene.ResourcePath)) continue;
+            if (string.IsNullOrWhiteSpace(ResolveSceneSourceRef(scene.ResourcePath, wallpaperIndex)))
+                unsupported.Add(scene.Name);
+        }
+
+        return unsupported;
+    }
+
     /// <summary>导出单场景离线完整包（.drpack）：只打当前这一条场景及其本地素材。</summary>
     public static int ExportSceneFullPack(LibraryStore store, int sceneId, string destinationPath, string? author = null, string? version = null, string? nameOverride = null)
     {
@@ -200,7 +224,8 @@ public static partial class WorkPackService
             if (string.IsNullOrWhiteSpace(fileName) || !IsSafeMediaAsset(entry, fileName)) return null;
 
             Directory.CreateDirectory(tempDirectory);
-            var target = Path.Combine(tempDirectory, fileName);
+            var target = Path.GetFullPath(Path.Combine(tempDirectory, fileName));
+            if (!AppPaths.IsInside(Path.GetFullPath(tempDirectory), target)) return null;
             if (!File.Exists(target))
                 ExtractEntryWithLimit(entry, target, overwrite: true, MaxPackAssetBytes);
             return target;
@@ -246,6 +271,11 @@ public static partial class WorkPackService
             }
             else
             {
+                if (new FileInfo(filePath).Length > MaxManifestBytes)
+                {
+                    error = "该 JSON 文件体积超过上限，拒绝读取";
+                    return false;
+                }
                 json = File.ReadAllText(filePath, Encoding.UTF8);
             }
 
@@ -558,8 +588,7 @@ public static partial class WorkPackService
         if (!string.IsNullOrWhiteSpace(scene.ResourcePath))
         {
             var offsetKey = WallpaperOffsetKeys.For(scene.ResourcePath);
-            if (offsetKey.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
-                sourceRef = offsetKey;
+            sourceRef = ResolveSceneSourceRef(scene.ResourcePath);
 
             if (store.GetWallpaperOffset(offsetKey) is { } offset)
                 offsetSeconds = offset.OffsetSeconds;
@@ -605,6 +634,8 @@ public static partial class WorkPackService
         var ext = Path.GetExtension(packagePath);
         if (string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase))
         {
+            if (new FileInfo(packagePath).Length > MaxManifestBytes)
+                throw new InvalidDataException("作品包 JSON 体积超过上限，拒绝读取");
             var manifest = JsonSerializer.Deserialize<WorkPackManifest>(File.ReadAllText(packagePath), JsonOptions)
                 ?? throw new InvalidDataException("作品包 JSON 格式无效");
             return MergeManifest(store, manifest, assetResolver: null, overwriteConflicts);
@@ -634,7 +665,9 @@ public static partial class WorkPackService
                 var fileName = Path.GetFileName(normalized);
                 if (string.IsNullOrWhiteSpace(fileName) || !IsSafeMediaAsset(entry, fileName)) return null;
 
-                var targetPath = Path.Combine(videoDirectory, fileName);
+                var videoDirFull = Path.GetFullPath(videoDirectory);
+                var targetPath = Path.GetFullPath(Path.Combine(videoDirFull, fileName));
+                if (!AppPaths.IsInside(videoDirFull, targetPath)) return null;
                 if (!File.Exists(targetPath))
                 {
                     ExtractEntryWithLimit(entry, targetPath, overwrite: false, MaxPackAssetBytes);
@@ -694,6 +727,7 @@ public static partial class WorkPackService
         };
 
         var usedEntryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var wallpaperIndex = LoadWallpaperDownloadPaths();
 
         foreach (var scene in scenes)
         {
@@ -704,8 +738,7 @@ public static partial class WorkPackService
             if (!string.IsNullOrWhiteSpace(scene.ResourcePath))
             {
                 var offsetKey = WallpaperOffsetKeys.For(scene.ResourcePath);
-                if (offsetKey.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
-                    sourceRef = offsetKey;
+                sourceRef = ResolveSceneSourceRef(scene.ResourcePath, wallpaperIndex);
 
                 if (store.GetWallpaperOffset(offsetKey) is { } offset)
                     offsetSeconds = offset.OffsetSeconds;
@@ -908,7 +941,9 @@ public static partial class WorkPackService
                     if (string.IsNullOrEmpty(bvId)) bvId = packScene.SourceRef ?? string.Empty;
                     store.SaveWallpaperOffset(new WallpaperOffset(key, bvId, resourcePath, offsetSec, DateTimeOffset.Now));
                 }
-                else if (packScene.OffsetSeconds is { } lightOffset && !string.IsNullOrWhiteSpace(packScene.SourceRef))
+                else if (packScene.OffsetSeconds is { } lightOffset
+                         && !string.IsNullOrWhiteSpace(packScene.SourceRef)
+                         && !packScene.SourceRef.StartsWith(WallpaperCenterRefPrefix, StringComparison.OrdinalIgnoreCase))
                 {
                     // 轻量包带了 BV 号和偏移：提前写进偏移表，之后用户下载同 BV 号视频直接生效。
                     store.SaveWallpaperOffset(new WallpaperOffset(
@@ -918,6 +953,88 @@ public static partial class WorkPackService
         }
 
         return new WorkPackImportResult(worksAdded, worksMerged, tracksAdded, scenesAdded, 0, addedWorkIds, pendingDownloads, scenesOverwritten);
+    }
+
+    public const string WallpaperCenterRefPrefix = "wp:";
+    private const string OfficialSampleWallpaperId = "official-album-stage";
+
+    /// <summary>
+    /// 解析场景素材的可移植引用：
+    /// 1. B 站视频沿用 BV 号；
+    /// 2. 壁纸中心内置官方网页壁纸返回 wp:official-album-stage；
+    /// 3. 壁纸中心已下载资源（Web/视频/特供 .drvid）返回 wp:&lt;wallpaperId&gt;。
+    /// </summary>
+    private static string? ResolveSceneSourceRef(
+        string resourcePath,
+        IReadOnlyDictionary<string, string>? wallpaperIndex = null)
+    {
+        var offsetKey = WallpaperOffsetKeys.For(resourcePath);
+        if (offsetKey.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
+            return offsetKey;
+
+        var normalizedPath = NormalizePathOrWebRoot(resourcePath);
+        if (string.IsNullOrEmpty(normalizedPath)) return null;
+
+        var officialDir = Path.Combine(AppContext.BaseDirectory, "Assets", "samples", "album-stage");
+        if (string.Equals(normalizedPath, NormalizePathOrWebRoot(officialDir), StringComparison.OrdinalIgnoreCase))
+            return WallpaperCenterRefPrefix + OfficialSampleWallpaperId;
+
+        wallpaperIndex ??= LoadWallpaperDownloadPaths();
+        foreach (var (id, indexedPath) in wallpaperIndex)
+        {
+            if (string.Equals(normalizedPath, indexedPath, StringComparison.OrdinalIgnoreCase))
+                return WallpaperCenterRefPrefix + id;
+        }
+
+        return null;
+    }
+
+    private static Dictionary<string, string> LoadWallpaperDownloadPaths()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var indexPath = Path.Combine(AppPaths.Root, "wallpaper-downloads.json");
+        if (!File.Exists(indexPath)) return map;
+
+        try
+        {
+            var json = File.ReadAllText(indexPath);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return map;
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+                if (!prop.Value.TryGetProperty("path", out var pathProp) || pathProp.ValueKind != JsonValueKind.String)
+                    continue;
+                var rawPath = pathProp.GetString();
+                if (string.IsNullOrWhiteSpace(rawPath)) continue;
+
+                var normalized = NormalizePathOrWebRoot(rawPath);
+                if (!string.IsNullOrEmpty(normalized))
+                    map[prop.Name] = normalized;
+            }
+        }
+        catch (Exception ex)
+        {
+            RadioLog.Warn("读取壁纸下载索引失败，跳过 wp: 引用解析", ex);
+        }
+
+        return map;
+    }
+
+    private static string NormalizePathOrWebRoot(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        try
+        {
+            var web = WeWebProject.TryLoad(path);
+            var target = web is not null ? web.RootDirectory : path;
+            return Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
     }
 
     private static string InstalledPackRecordPath(string packId) =>

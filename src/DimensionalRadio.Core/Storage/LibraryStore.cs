@@ -894,10 +894,25 @@ public sealed class LibraryStore
     public void UnlinkTrack(int trackId)
     {
         using var connection = Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM track_work_relations WHERE track_id = @id;";
-        command.Parameters.AddWithValue("@id", trackId);
-        command.ExecuteNonQuery();
+        using var transaction = connection.BeginTransaction();
+
+        using (var delWork = connection.CreateCommand())
+        {
+            delWork.Transaction = transaction;
+            delWork.CommandText = "DELETE FROM track_work_relations WHERE track_id = @id;";
+            delWork.Parameters.AddWithValue("@id", trackId);
+            delWork.ExecuteNonQuery();
+        }
+
+        using (var delScene = connection.CreateCommand())
+        {
+            delScene.Transaction = transaction;
+            delScene.CommandText = "DELETE FROM scene_track_relations WHERE track_id = @id;";
+            delScene.Parameters.AddWithValue("@id", trackId);
+            delScene.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
     }
 
     // ---------------------------------------------------------------- 场景
@@ -1134,6 +1149,102 @@ public sealed class LibraryStore
         }
 
         transaction.Commit();
+    }
+
+    /// <summary>
+    /// 把单首歌曲绑定到指定场景：先清掉这首歌原有场景绑定（避免旧场景因 ID 更小抢占），
+    /// 再写入新绑定；不影响目标场景上已经绑定的其他歌曲。
+    /// </summary>
+    public void BindTrackToScene(int trackId, int sceneId)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+
+        using (var delete = connection.CreateCommand())
+        {
+            delete.Transaction = transaction;
+            delete.CommandText = "DELETE FROM scene_track_relations WHERE track_id = @track;";
+            delete.Parameters.AddWithValue("@track", trackId);
+            delete.ExecuteNonQuery();
+        }
+
+        using (var insert = connection.CreateCommand())
+        {
+            insert.Transaction = transaction;
+            insert.CommandText = "INSERT OR IGNORE INTO scene_track_relations (track_id, scene_id, priority) VALUES (@track, @scene, 0);";
+            insert.Parameters.AddWithValue("@track", trackId);
+            insert.Parameters.AddWithValue("@scene", sceneId);
+            insert.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+    }
+
+    /// <summary>
+    /// 添加歌曲到作品后，尝试按清晰规则自动关联同作品下的同名场景：
+    /// 1. 仅限同一作品内，且该歌曲尚未在该作品下绑定专属场景；
+    /// 2. 优先精确同名（忽略首尾空白与大小写），唯一命中即关联；
+    /// 3. 其次走 <see cref="SongTitleNormalizer.Key"/> 规范化比对（去全角/标点空格/繁简/非版本译名括号，保留 Live、Remix 等版本词），
+    ///    要求规范化键长度 &gt;= 2 且唯一命中；
+    /// 4. 采用追加写入（不覆盖该场景原有绑定的其他歌曲）。
+    /// </summary>
+    public Scene? TryAutoBindTrackToMatchingScene(int workId, LibraryTrack track)
+    {
+        var trimmedTitle = track.Title.Trim();
+        if (trimmedTitle.Length == 0) return null;
+
+        using var connection = Open();
+        using (var exists = connection.CreateCommand())
+        {
+            exists.CommandText = """
+                SELECT 1
+                FROM scene_track_relations r
+                JOIN scenes s ON s.id = r.scene_id
+                WHERE r.track_id = @track AND s.work_id = @work
+                LIMIT 1;
+                """;
+            exists.Parameters.AddWithValue("@track", track.Id);
+            exists.Parameters.AddWithValue("@work", workId);
+            if (exists.ExecuteScalar() is not null) return null;
+        }
+
+        var scenes = GetScenes(workId);
+        if (scenes.Count == 0) return null;
+
+        Scene? matched = null;
+
+        var exact = scenes
+            .Where(s => string.Equals(s.Name.Trim(), trimmedTitle, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (exact.Count == 1)
+        {
+            matched = exact[0];
+        }
+        else if (exact.Count == 0)
+        {
+            var titleKey = SongTitleNormalizer.Key(trimmedTitle);
+            if (titleKey.Length >= 2)
+            {
+                var normalized = scenes
+                    .Where(s =>
+                    {
+                        var sceneKey = SongTitleNormalizer.Key(s.Name);
+                        return sceneKey.Length >= 2 && string.Equals(sceneKey, titleKey, StringComparison.Ordinal);
+                    })
+                    .ToList();
+                if (normalized.Count == 1) matched = normalized[0];
+            }
+        }
+
+        if (matched is null) return null;
+
+        using var insert = connection.CreateCommand();
+        insert.CommandText = "INSERT OR IGNORE INTO scene_track_relations (track_id, scene_id, priority) VALUES (@track, @scene, 0);";
+        insert.Parameters.AddWithValue("@track", track.Id);
+        insert.Parameters.AddWithValue("@scene", matched.Id);
+        insert.ExecuteNonQuery();
+
+        return matched;
     }
 
     private static void ClearDefaultScene(SqliteConnection connection, SqliteTransaction transaction, int workId)

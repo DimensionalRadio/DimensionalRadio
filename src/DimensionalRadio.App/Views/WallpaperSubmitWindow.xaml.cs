@@ -12,7 +12,7 @@ using Microsoft.Win32;
 
 namespace DimensionalRadio.App.Views;
 
-/// <summary>壁纸中心在线壁纸投稿窗：支持本地校验链接、计算文件 MD5 并预填 GitHub Issue 或一键复制。</summary>
+/// <summary>壁纸中心在线壁纸投稿窗：支持本地校验链接、计算文件 SHA-256 并预填 GitHub Issue 或一键复制。</summary>
 public partial class WallpaperSubmitWindow : Window
 {
     private const string IssueBaseUrl = "https://github.com/DimensionalRadio/Dimensional-Radio-wallpaper/issues/new";
@@ -76,29 +76,29 @@ public partial class WallpaperSubmitWindow : Window
     {
         var dlg = new OpenFileDialog
         {
-            Title = "选择壁纸文件计算 MD5 与大小",
+            Title = "选择壁纸文件计算 SHA-256 与大小",
             Filter = "媒体文件|*.mp4;*.webm;*.mkv;*.mov;*.jpg;*.jpeg;*.png;*.webp|所有文件|*.*"
         };
         if (dlg.ShowDialog() != true) return;
 
         PickFileHashBtn.IsEnabled = false;
-        SetStatus("正在计算文件 MD5…", isError: false);
+        SetStatus("正在计算文件 SHA-256…", isError: false);
         try
         {
             var path = dlg.FileName;
-            var (md5, size) = await Task.Run(() =>
+            var (sha256, size) = await Task.Run(() =>
             {
                 using var fs = File.OpenRead(path);
-                var hash = Convert.ToHexStringLower(MD5.HashData(fs));
+                var hash = Convert.ToHexStringLower(SHA256.HashData(fs));
                 return (hash, fs.Length);
             });
 
-            Md5Input.Text = md5;
+            Sha256Input.Text = sha256;
             SizeInput.Text = size.ToString();
             if (string.IsNullOrWhiteSpace(TitleInput.Text))
                 TitleInput.Text = Path.GetFileNameWithoutExtension(path);
 
-            SetStatus($"已计算：{size / 1048576.0:0.#} MB · MD5 已回填", isError: false, isOk: true);
+            SetStatus($"已计算：{size / 1048576.0:0.#} MB · SHA-256 已回填", isError: false, isOk: true);
         }
         catch (Exception ex)
         {
@@ -126,7 +126,7 @@ public partial class WallpaperSubmitWindow : Window
             ["description"] = NullIfEmpty(DescriptionInput.Text),
             ["download"] = download,
             ["cover"] = NullIfEmpty(CoverInput.Text),
-            ["md5"] = NullIfEmpty(Md5Input.Text),
+            ["sha256"] = NullIfEmpty(Sha256Input.Text),
             ["size"] = NullIfEmpty(SizeInput.Text)
         };
 
@@ -158,7 +158,7 @@ public partial class WallpaperSubmitWindow : Window
             download,
             resolution = ResolutionInput.Text.Trim(),
             size = sizeBytes,
-            md5 = Md5Input.Text.Trim().ToLowerInvariant(),
+            sha256 = Sha256Input.Text.Trim().ToLowerInvariant(),
             kind = SelectedKind,
             tags
         };
@@ -172,7 +172,7 @@ public partial class WallpaperSubmitWindow : Window
         if (!string.IsNullOrWhiteSpace(DescriptionInput.Text)) sb.AppendLine($"简介：{DescriptionInput.Text.Trim()}");
         sb.AppendLine($"下载：{download}");
         if (!string.IsNullOrWhiteSpace(CoverInput.Text)) sb.AppendLine($"封面：{CoverInput.Text.Trim()}");
-        if (!string.IsNullOrWhiteSpace(Md5Input.Text)) sb.AppendLine($"MD5：{Md5Input.Text.Trim().ToLowerInvariant()}");
+        if (!string.IsNullOrWhiteSpace(Sha256Input.Text)) sb.AppendLine($"SHA-256：{Sha256Input.Text.Trim().ToLowerInvariant()}");
         if (sizeBytes > 0) sb.AppendLine($"大小：{sizeBytes} 字节");
         sb.AppendLine();
         sb.AppendLine("```json");

@@ -53,7 +53,9 @@ public sealed class ThemePackageStore
         if (archiveSize > MaxArchiveBytes)
             throw new ThemePackageException($"样式包体积超过 {MaxArchiveBytes / (1024 * 1024)} MB 上限");
 
-        var target = Path.Combine(Root, AppPaths.SanitizeName(packageId, "theme"));
+        var target = Path.GetFullPath(Path.Combine(Root, AppPaths.SanitizeName(packageId, "theme")));
+        if (!AppPaths.IsInside(Root, target))
+            throw new ThemePackageException("样式包目录越界");
         var staging = target + ".installing";
 
         if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
@@ -131,7 +133,8 @@ public sealed class ThemePackageStore
 
     public void Remove(string packageId)
     {
-        var target = Path.Combine(Root, AppPaths.SanitizeName(packageId, "theme"));
+        var target = Path.GetFullPath(Path.Combine(Root, AppPaths.SanitizeName(packageId, "theme")));
+        if (!AppPaths.IsInside(Root, target)) return;
         if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
     }
 

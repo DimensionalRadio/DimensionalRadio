@@ -114,6 +114,8 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         _downloads = downloads;
         _wallpaperCenter = wallpaperCenter;
         _runtime.StateChanged += OnRuntimeStateChanged;
+        OnlinePacks = new ScenePackPlazaViewModel(runtime, this, wallpaperCenter);
+        SyncPlayingTrack(_runtime.State.Playback);
 
         _nameSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _nameSaveTimer.Tick += (_, _) =>
@@ -291,6 +293,8 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private string _trackAliases = string.Empty;
     [ObservableProperty] private string _newTrackTitle = string.Empty;
     [ObservableProperty] private string _newTrackArtist = string.Empty;
+    [ObservableProperty] private bool _hasPlayingTrack;
+    [ObservableProperty] private string _importCurrentTrackToolTip = "当前没有正在播放的歌曲";
 
     // 场景列表与编辑
     [ObservableProperty] private ObservableCollection<Scene> _scenes = [];
@@ -391,6 +395,54 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     }
 
     [RelayCommand]
+    private void AddCurrentPlayingTrack()
+    {
+        if (SelectedWork is null)
+        {
+            ShowFeedback("先选一个作品");
+            return;
+        }
+
+        var playback = _runtime.State.Playback;
+        if (!playback.HasSession || string.IsNullOrWhiteSpace(playback.Title))
+        {
+            ShowFeedback("当前没有正在播放的歌曲");
+            return;
+        }
+
+        var workId = SelectedWork.Work.Id;
+        var workName = SelectedWork.Work.Name;
+        var sceneId = SelectedScene?.Id;
+        var track = _runtime.Library.AddTrack(playback.Title, playback.Artist ?? string.Empty, playback.Album ?? string.Empty);
+        _runtime.Library.LinkTrackToWork(track.Id, workId, 1.0, manual: true);
+        var autoScene = _runtime.Library.TryAutoBindTrackToMatchingScene(workId, track);
+
+        Refresh();
+        FocusWork(workId);
+        ReloadScenes(sceneId);
+        _ = _runtime.RefreshAsync();
+        ShowFeedback(autoScene is not null
+            ? $"已将「{track.Title}」关联到「{workName}」，并自动绑定同名场景「{autoScene.Name}」"
+            : $"已将「{track.Title}」关联到「{workName}」");
+    }
+
+    private void SyncPlayingTrack(PlaybackSnapshot playback)
+    {
+        var hasTrack = playback.HasSession && !string.IsNullOrWhiteSpace(playback.Title);
+        HasPlayingTrack = hasTrack;
+        if (!hasTrack)
+        {
+            ImportCurrentTrackToolTip = "当前没有正在播放的歌曲";
+            return;
+        }
+
+        var display = string.IsNullOrWhiteSpace(playback.Artist)
+            ? playback.Title
+            : $"{playback.Title} · {playback.Artist}";
+        ImportCurrentTrackToolTip = $"将「{display}」关联到当前作品";
+    }
+
+    [RelayCommand]
     private void AddTrack()
     {
         if (SelectedWork is null)
@@ -405,18 +457,22 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
             return;
         }
 
+        var workId = SelectedWork.Work.Id;
         var track = _runtime.Library.AddTrack(NewTrackTitle, NewTrackArtist, string.Empty);
-        _runtime.Library.LinkTrackToWork(track.Id, SelectedWork.Work.Id, 1.0, manual: true);
+        _runtime.Library.LinkTrackToWork(track.Id, workId, 1.0, manual: true);
+        var autoScene = _runtime.Library.TryAutoBindTrackToMatchingScene(workId, track);
 
         NewTrackTitle = string.Empty;
         NewTrackArtist = string.Empty;
 
-        var workId = SelectedWork.Work.Id;
         var sceneId = SelectedScene?.Id;
         Refresh();
         FocusWork(workId);
         ReloadScenes(sceneId);
-        ShowFeedback($"已添加「{track.Title}」");
+        if (autoScene is not null) _ = _runtime.RefreshAsync();
+        ShowFeedback(autoScene is not null
+            ? $"已添加「{track.Title}」，并自动绑定同名场景「{autoScene.Name}」"
+            : $"已添加「{track.Title}」");
     }
 
     [RelayCommand]
@@ -552,14 +608,13 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 
     private void OnRuntimeStateChanged(object? sender, RadioState state)
     {
-        if (PreviewingSceneId is int id && state.CurrentScene?.Id != id)
+        var playback = state.Playback;
+        Application.Current?.Dispatcher.InvokeAsync(() =>
         {
-            Application.Current?.Dispatcher.InvokeAsync(() =>
-            {
-                if (PreviewingSceneId == id && _runtime.State.CurrentScene?.Id != id)
-                    PreviewingSceneId = null;
-            });
-        }
+            SyncPlayingTrack(playback);
+            if (PreviewingSceneId is int id && _runtime.State.CurrentScene?.Id != id)
+                PreviewingSceneId = null;
+        });
     }
 
     [RelayCommand]
@@ -577,7 +632,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 
         if (!TrySaveCurrentScene(showSavedToast: false)) return;
 
-        var error = await _runtime.ApplySceneAsync(SelectedScene.Id);
+        var error = await _runtime.ApplySceneAsync(SelectedScene.Id, previewOnly: true);
         if (error is null)
         {
             PreviewingSceneId = SelectedScene.Id;
@@ -656,33 +711,23 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
         var path = EditScenePath.Trim();
         if (path.Length == 0) return;
 
-        if (EditSceneType == SceneResourceType.Video)
+        if (EditSceneType != SceneResourceType.Web &&
+            EditSceneType != SceneResourceType.Video &&
+            (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || path.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
         {
-            if (!File.Exists(path))
-            {
-                ShowFeedback("视频文件不存在，请检查路径");
-                return;
-            }
-            if (!MpvLibrary.IsAvailable())
-            {
-                ShowFeedback("视频引擎缺失，请重新安装次元电台");
-                return;
-            }
-
-            var preview = new VideoPreviewWindow(path, EditSceneName.Trim(), _runtime);
-            if (Application.Current.MainWindow is { } owner) preview.Owner = owner;
-            preview.ShowDialog();
+            Shell.OpenUrl(path);
             return;
         }
 
-        if (File.Exists(path) || path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            Shell.OpenUrl(path);
-        }
-        else
-        {
-            ShowFeedback("资源路径不存在");
-        }
+        PreviewLauncher.ShowLocal(
+            Application.Current.MainWindow,
+            _runtime,
+            path,
+            EditSceneType,
+            title: EditSceneName.Trim(),
+            qualityLabel: EditSceneName.Trim(),
+            modal: EditSceneType == SceneResourceType.Video,
+            onError: ShowFeedback);
     }
 
     private string NextAvailableSceneName()
@@ -745,7 +790,9 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
             return;
         }
 
-        var initialQuery = SelectedWork?.Work.Name ?? string.Empty;
+        var initialQuery = !string.IsNullOrWhiteSpace(SelectedScene?.Name)
+            ? SelectedScene.Name.Trim()
+            : SelectedWork?.Work.Name?.Trim() ?? string.Empty;
         var window = new BiliVideoPickerWindow(source, MpvLibrary.ResolvePath(), _runtime,
             initialQuery, _runtime.State.Playback.Title);
         if (owner is not null) window.Owner = owner;
@@ -1639,10 +1686,79 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     /// <summary>剪贴板自动识别到 DR1 口令时，直接弹出精简确认窗。</summary>
     public Task OpenDetectedShareCodeAsync(string shareCode) => RunImportDialogAsync(shareCode);
 
+    public ScenePackPlazaViewModel OnlinePacks { get; }
+
+    public IReadOnlyList<string> Sections { get; } = ["我的场景", "在线场景"];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsMyLibraryTab))]
+    [NotifyPropertyChangedFor(nameof(IsOnlinePacksTab))]
+    private string _selectedSection = "我的场景";
+
+    public bool IsMyLibraryTab => SelectedSection == "我的场景";
+    public bool IsOnlinePacksTab => SelectedSection == "在线场景";
+
+    partial void OnSelectedSectionChanged(string value)
+    {
+        if (value == "在线场景")
+        {
+            OnlinePacks.SyncInstalledStates();
+            OnlinePacks.EnsureLoaded();
+        }
+    }
+
+    public void SwitchToMyLibraryTab() => SelectedSection = "我的场景";
+
+    public Task<WorkPackImportResult?> ImportOnlinePackAsync(string path, string label, bool overwriteConflicts) =>
+        ImportPackFileAsync(path, label, overwriteConflicts);
+
+    /// <summary>切回「我的场景」并自动定位到目标作品。</summary>
+    public void FocusAndOpenWork(IReadOnlyList<int>? workIds, string? fallbackWorkName)
+    {
+        Refresh();
+        SwitchToMyLibraryTab();
+
+        int? targetId = null;
+        if (workIds is { Count: > 0 })
+        {
+            targetId = workIds.FirstOrDefault(id => _runtime.Library.GetWork(id) is not null);
+            if (targetId == 0) targetId = null;
+        }
+
+        if (targetId is null && !string.IsNullOrWhiteSpace(fallbackWorkName))
+        {
+            targetId = _runtime.Library.GetWorks()
+                .FirstOrDefault(w => string.Equals(w.Name.Trim(), fallbackWorkName.Trim(), StringComparison.OrdinalIgnoreCase))
+                ?.Id;
+        }
+
+        if (targetId is { } id)
+            FocusWork(id, openScenes: true);
+    }
+
+    /// <summary>按作品 ID 批量删除作品（用于卸载在线场景套装），不删硬盘壁纸文件。</summary>
+    public int DeleteWorksByIds(IReadOnlyList<int> workIds)
+    {
+        var deleted = 0;
+        foreach (var id in workIds.Distinct())
+        {
+            if (_runtime.Library.GetWork(id) is null) continue;
+            _runtime.Library.DeleteWork(id);
+            deleted++;
+        }
+
+        if (deleted > 0)
+        {
+            Refresh();
+            _ = _runtime.RefreshAsync();
+        }
+        return deleted;
+    }
+
     /// <summary>主窗口拖入 .drpack 或 .json 文件时，先弹出预览确认窗再决定是否导入。</summary>
     public async Task ImportDroppedPackFileAsync(string path)
     {
-        var window = new ImportWorkPackWindow(detectedPackFilePath: path);
+        var window = new ImportWorkPackWindow(detectedPackFilePath: path, wallpaperCenter: _wallpaperCenter);
         if (Application.Current.MainWindow is { } owner) window.Owner = owner;
 
         if (window.ShowDialog() != true || string.IsNullOrWhiteSpace(window.SelectedFilePath)) return;
@@ -1682,7 +1798,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 
     private async Task RunImportDialogAsync(string? detectedShareCode)
     {
-        var window = new ImportWorkPackWindow(detectedShareCode);
+        var window = new ImportWorkPackWindow(detectedShareCode, wallpaperCenter: _wallpaperCenter);
         if (Application.Current.MainWindow is { } owner) window.Owner = owner;
 
         if (window.ShowDialog() != true) return;
@@ -1712,7 +1828,7 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
             await ImportPackFileAsync(window.SelectedFilePath, Path.GetFileName(window.SelectedFilePath), window.OverwriteConflicts);
     }
 
-    private async Task ImportPackFileAsync(string path, string label, bool overwriteConflicts = false)
+    private async Task<WorkPackImportResult?> ImportPackFileAsync(string path, string label, bool overwriteConflicts = false)
     {
         try
         {
@@ -1745,116 +1861,178 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
 
             if (result.PendingDownloads is { Count: > 0 } pending)
                 _ = DownloadPendingScenesAsync(pending);
+            return result;
         }
         catch (Exception ex)
         {
             RadioLog.Warn($"导入作品包失败：{path}", ex);
             ShowFeedback($"导入失败：{FriendlyError.Format(ex)}");
+            return null;
         }
     }
 
-    /// <summary>口令或轻量包导入后，自动通过已安装的视频源插件下载对应视频并回填到场景。</summary>
+    /// <summary>口令或轻量包导入后，按 SourceRef 去重并以 3 路并发下载对应素材并回填到场景。</summary>
     private async Task DownloadPendingScenesAsync(IReadOnlyList<PendingSceneDownload> pending)
     {
-        var task = _downloads.Begin($"下载导入视频（{pending.Count} 个）");
+        var task = _downloads.Begin($"下载导入素材（{pending.Count} 个）");
         try
         {
             var plugins = _host.Loaded.OfType<IVideoPanelPlugin>().ToArray();
             var videoDir = _runtime.Settings.VideoDirectory;
             Directory.CreateDirectory(videoDir);
 
-            var downloadedCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var groups = pending
+                .GroupBy(p => p.SourceRef, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            var dispatcher = Application.Current?.Dispatcher;
+            using var gate = new SemaphoreSlim(3, 3);
+
+            var completedGroups = 0;
             var succeeded = 0;
             var failed = 0;
             var noPluginCount = 0;
 
-            for (var i = 0; i < pending.Count; i++)
+            var tasks = groups.Select(async group =>
             {
-                var item = pending[i];
+                var items = group.ToArray();
+                var sourceRef = items[0].SourceRef;
+                var displayName = items[0].SceneName;
+                var isWallpaperCenterRef = sourceRef.StartsWith(
+                    WorkPackService.WallpaperCenterRefPrefix, StringComparison.OrdinalIgnoreCase);
+
+                var acquired = false;
                 try
                 {
-                    // 1. 本轮已下载或本地视频目录已存在同视频源编号的文件，直接复用无需重下。
-                    if (!downloadedCache.TryGetValue(item.SourceRef, out var localPath))
-                    {
-                        localPath = FindExistingVideoByRef(videoDir, item.SourceRef);
-                    }
+                    await gate.WaitAsync(task.Token);
+                    acquired = true;
+                    if (task.Token.IsCancellationRequested) return;
 
-                    if (string.IsNullOrWhiteSpace(localPath))
+                    (string Path, SceneResourceType Type) resolved;
+                    if (isWallpaperCenterRef)
                     {
-                        if (plugins.Length == 0)
+                        var wallpaperId = sourceRef[WorkPackService.WallpaperCenterRefPrefix.Length..].Trim();
+                        if (dispatcher is not null)
+                            await dispatcher.InvokeAsync(() => ShowFeedback($"正在获取壁纸中心素材：{displayName}…"));
+                        var ensured = dispatcher is not null
+                            ? await await dispatcher.InvokeAsync(() => _wallpaperCenter.EnsureWallpaperByIdAsync(wallpaperId, task.Token))
+                            : await _wallpaperCenter.EnsureWallpaperByIdAsync(wallpaperId, task.Token);
+                        if (ensured is null)
                         {
-                            noPluginCount++;
-                            continue;
+                            Interlocked.Add(ref failed, items.Length);
+                            return;
                         }
 
-                        ShowFeedback($"正在下载视频（{i + 1}/{pending.Count}）：{item.SceneName}…");
-                        localPath = await TryDownloadByRefAsync(plugins, item.SourceRef, videoDir, task.Token);
+                        resolved = ensured.Value;
                     }
-
-                    if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath))
+                    else
                     {
-                        failed++;
-                        continue;
+                        // 本地视频目录已存在同视频源编号的文件，直接复用无需重下。
+                        var existingPath = FindExistingVideoByRef(videoDir, sourceRef);
+                        if (string.IsNullOrWhiteSpace(existingPath))
+                        {
+                            if (plugins.Length == 0)
+                            {
+                                Interlocked.Add(ref noPluginCount, items.Length);
+                                return;
+                            }
+
+                            if (dispatcher is not null)
+                                await dispatcher.InvokeAsync(() => ShowFeedback($"正在并发下载素材：{displayName}…"));
+                            existingPath = await TryDownloadByRefAsync(plugins, sourceRef, videoDir, task.Token);
+                        }
+
+                        if (string.IsNullOrWhiteSpace(existingPath) || !File.Exists(existingPath))
+                        {
+                            Interlocked.Add(ref failed, items.Length);
+                            return;
+                        }
+
+                        resolved = (existingPath, SceneResourceType.Video);
                     }
 
-                    downloadedCache[item.SourceRef] = localPath;
-
-                    var scene = _runtime.Library.GetScene(item.SceneId);
-                    if (scene is not null && string.IsNullOrWhiteSpace(scene.ResourcePath))
+                    if (string.IsNullOrWhiteSpace(resolved.Path) || !File.Exists(resolved.Path))
                     {
-                        _runtime.Library.UpdateScene(scene with { ResourcePath = localPath, ResourceType = SceneResourceType.Video });
+                        Interlocked.Add(ref failed, items.Length);
+                        return;
                     }
 
-                    if (item.OffsetSeconds is { } offsetSec)
+                    foreach (var item in items)
                     {
-                        _runtime.Library.SaveWallpaperOffset(new WallpaperOffset(
-                            item.SourceRef, item.SourceRef, localPath, offsetSec, DateTimeOffset.Now));
+                        var scene = _runtime.Library.GetScene(item.SceneId);
+                        if (scene is not null && string.IsNullOrWhiteSpace(scene.ResourcePath))
+                        {
+                            _runtime.Library.UpdateScene(scene with { ResourcePath = resolved.Path, ResourceType = resolved.Type });
+                        }
+
+                        if (item.OffsetSeconds is { } offsetSec)
+                        {
+                            var key = isWallpaperCenterRef ? WallpaperOffsetKeys.For(resolved.Path) : sourceRef;
+                            var bvId = isWallpaperCenterRef ? WallpaperOffsetKeys.BvIdOf(resolved.Path) : sourceRef;
+                            _runtime.Library.SaveWallpaperOffset(new WallpaperOffset(
+                                key, bvId, resolved.Path, offsetSec, DateTimeOffset.Now));
+                        }
                     }
 
-                    succeeded++;
-                    Refresh();
-                    _ = _runtime.RefreshAsync();
+                    Interlocked.Add(ref succeeded, items.Length);
+                    if (dispatcher is not null)
+                    {
+                        await dispatcher.InvokeAsync(() =>
+                        {
+                            Refresh();
+                            _ = _runtime.RefreshAsync();
+                        });
+                    }
                 }
                 catch (OperationCanceledException) when (task.Token.IsCancellationRequested)
                 {
-                    break;
                 }
                 catch (Exception ex)
                 {
-                    failed++;
-                    RadioLog.Warn($"[口令导入] 自动下载视频失败（{item.SourceRef} / {item.SceneName}）", ex);
+                    Interlocked.Add(ref failed, items.Length);
+                    RadioLog.Warn($"[口令导入] 自动下载素材失败（{sourceRef} / {displayName}）", ex);
                 }
                 finally
                 {
+                    if (acquired) gate.Release();
+                    var done = Interlocked.Increment(ref completedGroups);
                     if (!task.Token.IsCancellationRequested && !task.IsFinished)
-                        task.Progress = (double)(i + 1) / pending.Count;
+                    {
+                        var progress = (double)done / Math.Max(1, groups.Length);
+                        if (dispatcher is not null)
+                            await dispatcher.InvokeAsync(() => { if (!task.IsFinished) task.Progress = progress; });
+                        else
+                            task.Progress = progress;
+                    }
                 }
-            }
+            }).ToArray();
+
+            await Task.WhenAll(tasks);
 
             if (task.Token.IsCancellationRequested)
             {
-                ShowFeedback($"已取消视频下载：已完成 {succeeded} 个，其余视频可稍后重试");
+                ShowFeedback($"已取消素材下载：已完成 {succeeded} 个，其余素材可稍后重试");
                 _downloads.Finish(task, "已取消", cancelled: true);
                 return;
             }
 
             if (noPluginCount > 0 && succeeded == 0)
-                ShowFeedback($"已导入场景，安装视频源插件后可自动下载视频（待下载 {noPluginCount} 个）");
+                ShowFeedback($"已导入场景，安装视频源插件后可自动下载素材（待下载 {noPluginCount} 个）");
             else if (failed == 0 && succeeded > 0)
-                ShowFeedback($"场景视频已就绪（共 {succeeded} 个）");
+                ShowFeedback($"场景素材已就绪（共 {succeeded} 个）");
             else if (succeeded > 0 || failed > 0)
-                ShowFeedback($"视频下载完成：成功 {succeeded} 个，失败 {failed} 个");
+                ShowFeedback($"素材下载完成：成功 {succeeded} 个，失败 {failed} 个");
 
             _downloads.Finish(task, "完成");
         }
         catch (OperationCanceledException) when (task.Token.IsCancellationRequested)
         {
-            ShowFeedback("已取消视频下载，其余视频可稍后重试");
+            ShowFeedback("已取消素材下载，其余素材可稍后重试");
             _downloads.Finish(task, "已取消", cancelled: true);
         }
         catch (Exception exception)
         {
-            RadioLog.Warn("[口令导入] 自动下载视频任务异常", exception);
+            RadioLog.Warn("[口令导入] 自动下载素材任务异常", exception);
             _downloads.Finish(task, "失败", failed: true);
         }
     }
@@ -1936,6 +2114,18 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     private void CopySceneShareCode()
     {
         if (SelectedScene is null) return;
+
+        if (!WorkPackService.IsSceneShareCodeSupported(_runtime.Library, SelectedScene.Id))
+        {
+            var export = ConfirmWindow.Show(
+                Application.Current.MainWindow,
+                "仅支持离线包分享",
+                $"场景「{SelectedScene.Name}」使用的是本地素材，不是 B 站或壁纸中心来源，无法生成轻量分享口令。\n请改用离线完整包（.drpack）分享。",
+                "导出离线包",
+                "取消");
+            if (export) _ = ExportSceneFullPackAsync();
+            return;
+        }
 
         try
         {
@@ -2035,6 +2225,21 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
     private void CopyWorkShareCode()
     {
         if (SelectedWork is null) return;
+
+        var nonOnline = WorkPackService.FindNonOnlineScenesForWork(_runtime.Library, SelectedWork.Work.Id);
+        if (nonOnline.Count > 0)
+        {
+            var preview = string.Join("、", nonOnline.Take(5));
+            var suffix = nonOnline.Count > 5 ? $" 等 {nonOnline.Count} 个场景" : string.Empty;
+            var export = ConfirmWindow.Show(
+                Application.Current.MainWindow,
+                "仅支持离线包分享",
+                $"作品中包含非在线素材（{preview}{suffix}），不是 B 站或壁纸中心来源，无法生成轻量分享口令。\n请改用离线完整包（.drpack）分享。",
+                "导出离线包",
+                "取消");
+            if (export) _ = ExportFullPackAsync();
+            return;
+        }
 
         try
         {

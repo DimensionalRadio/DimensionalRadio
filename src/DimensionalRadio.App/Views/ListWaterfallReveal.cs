@@ -19,6 +19,8 @@ internal sealed class ListWaterfallReveal
     private readonly HashSet<object> _revealed = new(ReferenceEqualityComparer.Instance);
     private ScrollViewer? _scrollViewer;
     private bool _resetPending;
+    private bool _needsResetOnVisible;
+    private bool _renderRetryPending;
 
     public ListWaterfallReveal(ListBox list)
     {
@@ -30,13 +32,20 @@ internal sealed class ListWaterfallReveal
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         HookScrollViewer();
-        ((INotifyCollectionChanged)_list.Items).CollectionChanged += OnItemsChanged;
+        var items = (INotifyCollectionChanged)_list.Items;
+        items.CollectionChanged -= OnItemsChanged;
+        items.CollectionChanged += OnItemsChanged;
+        _list.IsVisibleChanged -= OnIsVisibleChanged;
+        _list.IsVisibleChanged += OnIsVisibleChanged;
         ScheduleReset();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         ((INotifyCollectionChanged)_list.Items).CollectionChanged -= OnItemsChanged;
+        _list.IsVisibleChanged -= OnIsVisibleChanged;
+        _needsResetOnVisible = false;
+        _renderRetryPending = false;
 
         if (_scrollViewer is not null)
         {
@@ -44,6 +53,20 @@ internal sealed class ListWaterfallReveal
             _scrollViewer.SizeChanged -= OnSizeChanged;
             _scrollViewer = null;
         }
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is not true || !_list.IsLoaded) return;
+
+        if (_needsResetOnVisible)
+        {
+            _needsResetOnVisible = false;
+            ScheduleReset();
+            return;
+        }
+
+        ScheduleRenderReveal();
     }
 
     private void HookScrollViewer()
@@ -59,9 +82,9 @@ internal sealed class ListWaterfallReveal
 
     private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleReset();
 
-    private void OnScrollChanged(object sender, ScrollChangedEventArgs e) => RevealVisibleItems();
+    private void OnScrollChanged(object sender, ScrollChangedEventArgs e) => _ = RevealVisibleItems();
 
-    private void OnSizeChanged(object sender, SizeChangedEventArgs e) => RevealVisibleItems();
+    private void OnSizeChanged(object sender, SizeChangedEventArgs e) => _ = RevealVisibleItems();
 
     private void ScheduleReset()
     {
@@ -71,11 +94,34 @@ internal sealed class ListWaterfallReveal
         _list.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             _resetPending = false;
+            if (!_list.IsLoaded) return;
+
             HookScrollViewer();
+            if (!_list.IsVisible || _scrollViewer is null || _scrollViewer.ActualHeight <= 0)
+            {
+                _needsResetOnVisible = true;
+                return;
+            }
+
+            _needsResetOnVisible = false;
             _revealed.Clear();
-            _scrollViewer?.ScrollToTop();
+            _scrollViewer.ScrollToTop();
             PrepareAllContainersHidden();
-            RevealVisibleItems();
+            if (!RevealVisibleItems())
+                ScheduleRenderReveal();
+        });
+    }
+
+    private void ScheduleRenderReveal()
+    {
+        if (_renderRetryPending) return;
+        _renderRetryPending = true;
+
+        _list.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        {
+            _renderRetryPending = false;
+            if (!_list.IsLoaded) return;
+            _ = RevealVisibleItems();
         });
     }
 
@@ -98,12 +144,17 @@ internal sealed class ListWaterfallReveal
         }
     }
 
-    private void RevealVisibleItems()
+    private bool RevealVisibleItems()
     {
-        if (_scrollViewer is null || _scrollViewer.ActualHeight <= 0) return;
+        if (!_list.IsVisible || _scrollViewer is null || _scrollViewer.ActualHeight <= 0)
+        {
+            if (_list.Items.Count > 0) _needsResetOnVisible = true;
+            return true;
+        }
 
         var viewportHeight = _scrollViewer.ActualHeight;
         var batchIndex = 0;
+        var hasUnmeasured = false;
 
         for (var i = 0; i < _list.Items.Count; i++)
         {
@@ -117,7 +168,11 @@ internal sealed class ListWaterfallReveal
                 continue;
             }
 
-            if (!container.IsVisible || container.ActualHeight <= 0) continue;
+            if (!container.IsVisible || container.ActualHeight <= 0)
+            {
+                hasUnmeasured = true;
+                continue;
+            }
 
             var top = container.TranslatePoint(new Point(0, 0), _scrollViewer).Y;
             var bottom = top + container.ActualHeight;
@@ -128,6 +183,8 @@ internal sealed class ListWaterfallReveal
             _revealed.Add(item);
             AnimateItemReveal(container, batchIndex++);
         }
+
+        return !hasUnmeasured;
     }
 
     private static void ShowImmediately(ListBoxItem container)

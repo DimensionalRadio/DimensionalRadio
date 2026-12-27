@@ -44,7 +44,7 @@
             </Grid.ColumnDefinitions>
 
             <TextBox x:Name="KeywordBox" Style="{StaticResource InputBox}" KeyDown="OnKeywordKeyDown"
-                     Tag="搜索 B 站视频…" />
+                     Tag="搜索 B 站视频、BV 号或链接…" />
 
             <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
                 <Button Content="搜索" Style="{StaticResource PrimaryButton}" Click="SearchClicked" />

@@ -24,25 +24,6 @@
     </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
-        <DataTemplate DataType="{x:Type vm:DashboardViewModel}">
-            <views:DashboardView />
-        </DataTemplate>
-        <DataTemplate DataType="{x:Type vm:LibraryViewModel}">
-            <views:LibraryView />
-        </DataTemplate>
-        <DataTemplate DataType="{x:Type vm:ShowViewModel}">
-            <views:ShowView />
-        </DataTemplate>
-        <DataTemplate DataType="{x:Type vm:WallpaperCenterViewModel}">
-            <views:WallpaperCenterView />
-        </DataTemplate>
-        <DataTemplate DataType="{x:Type vm:PluginCenterViewModel}">
-            <views:PluginCenterView />
-        </DataTemplate>
-        <DataTemplate DataType="{x:Type vm:SettingsViewModel}">
-            <views:SettingsView />
-        </DataTemplate>
-
         <DataTemplate DataType="{x:Type vm:NavEntry}">
             <StackPanel Orientation="Horizontal">
                 <Grid x:Name="IconHost" Width="18" Height="18" Margin="0,0,11,0" VerticalAlignment="Center"
@@ -577,18 +558,21 @@
 
                 <StackPanel Grid.Row="0">
                     <StackPanel Orientation="Horizontal" Margin="18,22,16,18">
-                        <!-- 品牌声波徽标：与关于页视觉统一，播放时音浪柱轻柔律动 -->
-                        <Border Width="38" Height="38" CornerRadius="{StaticResource R12}" BorderBrush="#38FFFFFF" BorderThickness="1">
-                            <Border.Effect>
-                                <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.32" Color="#6E78FF" />
-                            </Border.Effect>
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                    <GradientStop Color="#5AB8FF" Offset="0" />
-                                    <GradientStop Color="#6E78FF" Offset="0.52" />
-                                    <GradientStop Color="#9B63FF" Offset="1" />
-                                </LinearGradientBrush>
-                            </Border.Background>
+                        <!-- 品牌声波徽标：阴影与音浪柱分层解耦，静态底板走位图缓存避免切页/动画重算模糊 -->
+                        <Grid Width="38" Height="38">
+                            <Border CornerRadius="{StaticResource R12}" BorderBrush="#38FFFFFF" BorderThickness="1"
+                                    CacheMode="BitmapCache">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.32" Color="#6E78FF" />
+                                </Border.Effect>
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#5AB8FF" Offset="0" />
+                                        <GradientStop Color="#6E78FF" Offset="0.52" />
+                                        <GradientStop Color="#9B63FF" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <Border Width="3" Height="10" CornerRadius="{StaticResource R1_5}" Background="#D8FFFFFF"
                                         VerticalAlignment="Center" Margin="1.5,0" RenderTransformOrigin="0.5,0.5">
@@ -678,7 +662,7 @@
                                     </Border.Style>
                                 </Border>
                             </StackPanel>
-                        </Border>
+                        </Grid>
                         <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
                             <TextBlock Text="次元电台" FontSize="{StaticResource Fs15}" FontWeight="Bold" />
                             <TextBlock Text="STUDIO · DESKTOP STAGE" FontSize="8" Foreground="{DynamicResource MutedBrush}"
@@ -975,7 +959,7 @@
                 </StackPanel>
             </Grid>
 
-            <ContentControl x:Name="PageHost" Grid.Row="1" Content="{Binding CurrentPage}"
+            <ContentControl x:Name="PageHost" Grid.Row="1"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                             RenderTransformOrigin="0.5,0.25">
                 <ContentControl.RenderTransform>
@@ -1049,7 +1033,8 @@
         </Grid>
 
         <!-- 底部悬浮灵动播控坞（正在播放页有封面时同步玻璃化） -->
-        <Grid x:Name="BottomPlaybackBar" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="12,0,12,12">
+        <Grid x:Name="BottomPlaybackBar" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="12,0,12,12"
+              Cursor="Hand" MouseLeftButtonUp="BottomPlaybackBarClicked">
             <Border CornerRadius="{StaticResource R20}" Background="{DynamicResource PanelBrush}"
                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
                 <Border.Effect>

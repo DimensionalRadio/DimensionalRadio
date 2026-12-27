@@ -34,7 +34,15 @@ public partial class DashboardView : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
-        Loaded += (_, _) => SyncAuroraMotion();
+        Loaded += (_, _) =>
+        {
+            if (_boundVm is null && DataContext is DashboardViewModel vm)
+            {
+                _boundVm = vm;
+                _boundVm.PropertyChanged += OnVmPropertyChanged;
+            }
+            SyncAuroraMotion();
+        };
         Unloaded += (_, _) => Unhook();
     }
 

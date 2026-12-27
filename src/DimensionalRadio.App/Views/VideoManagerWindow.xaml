@@ -140,11 +140,11 @@
                                                 Visibility="{Binding CanPreview, Converter={StaticResource BoolToVisibility}}"
                                                 IsEnabled="{Binding CanOperate}"
                                                 Click="PreviewClicked" Tag="{Binding}" />
-                                        <Button Content="降清晰度" Style="{StaticResource GhostButton}"
+                                        <Button Content="切换清晰度" Style="{StaticResource GhostButton}"
                                                 Padding="10,5" FontSize="{StaticResource Fs12}" Margin="0,0,8,0"
                                                 Visibility="{Binding CanRedownload, Converter={StaticResource BoolToVisibility}}"
                                                 IsEnabled="{Binding CanOperate}"
-                                                Click="CompressClicked" Tag="{Binding}" />
+                                                Click="ChangeQualityClicked" Tag="{Binding}" />
                                         <Button Content="取消" Style="{StaticResource GhostButton}"
                                                 Padding="10,5" FontSize="{StaticResource Fs12}" Margin="0,0,8,0"
                                                 ToolTip="取消当前下载，保留原有视频"

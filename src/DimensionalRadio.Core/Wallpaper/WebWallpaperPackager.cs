@@ -243,15 +243,15 @@ public static class WebWallpaperPackager
     }
 
     /// <summary>
-    /// 下载目录里如果还留着已经装好的 .drweb，按 MD5 对上已安装记录后删掉。
+    /// 下载目录里如果还留着已经装好的 .drweb，按 SHA-256 对上已安装记录后删掉。
     /// </summary>
-    public static int DeleteInstalledPackages(string videoDirectory, IEnumerable<string> installedMd5s)
+    public static int DeleteInstalledPackages(string videoDirectory, IEnumerable<string> installedSha256s)
     {
         if (string.IsNullOrWhiteSpace(videoDirectory) || !Directory.Exists(videoDirectory)) return 0;
 
-        var wanted = installedMd5s
-            .Where(md5 => !string.IsNullOrWhiteSpace(md5))
-            .Select(md5 => md5.Trim().ToLowerInvariant())
+        var wanted = installedSha256s
+            .Where(hash => !string.IsNullOrWhiteSpace(hash))
+            .Select(hash => hash.Trim().ToLowerInvariant())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (wanted.Count == 0) return 0;
 
@@ -261,8 +261,8 @@ public static class WebWallpaperPackager
             try
             {
                 using var stream = File.OpenRead(file);
-                var md5 = Convert.ToHexString(MD5.HashData(stream)).ToLowerInvariant();
-                if (!wanted.Contains(md5)) continue;
+                var sha256 = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+                if (!wanted.Contains(sha256)) continue;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -400,63 +400,8 @@ public static class WebWallpaperPackager
 
         try
         {
+            var project = ExtractPlainZipToDirectory(plainZip, stagingDir);
             var stagingFull = Path.GetFullPath(stagingDir);
-            var stagingPrefix = Path.GetFullPath(stagingFull + Path.DirectorySeparatorChar);
-            using var archive = new ZipArchive(new MemoryStream(plainZip, writable: false), ZipArchiveMode.Read, leaveOpen: false);
-
-            var seenEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var fileCount = 0;
-            long totalExtracted = 0;
-            foreach (var entry in archive.Entries)
-            {
-                if (string.IsNullOrEmpty(entry.Name)) continue; // 跳过目录项
-
-                var normalized = NormalizeSafeRelativePath(entry.FullName);
-                if (normalized is null)
-                    throw new InvalidDataException($"壁纸包内包含非法路径：{entry.FullName}");
-
-                if (!seenEntries.Add(normalized))
-                    throw new InvalidDataException($"壁纸包内包含重复文件，拒绝导入：{normalized}");
-
-                var ext = Path.GetExtension(normalized);
-                if (!AllowedExtensions.Contains(ext))
-                {
-                    RadioLog.Warn($"[网页壁纸安全] 跳过不在白名单内的文件：{normalized}");
-                    continue;
-                }
-
-                fileCount++;
-                if (fileCount > MaxEntryCount)
-                    throw new InvalidOperationException($"壁纸包内文件数量超过 {MaxEntryCount} 个上限，拒绝导入");
-
-                if (entry.Length > MaxSingleFileBytes)
-                    throw new InvalidOperationException($"文件「{normalized}」超过 200 MB 上限，拒绝导入");
-
-                // 解开后的绝对路径必须落在安装目录里，包内的 .. 不能把文件写到目录外面。
-                var targetPath = Path.GetFullPath(Path.Combine(stagingFull, entry.FullName));
-                if (!targetPath.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase) ||
-                    !AppPaths.IsInside(stagingFull, targetPath))
-                    throw new InvalidDataException($"检测到越界路径，拒绝导入：{entry.FullName}");
-
-                ValidateMediaHeader(entry, ext, normalized);
-
-                var parent = Path.GetDirectoryName(targetPath);
-                if (!string.IsNullOrEmpty(parent))
-                {
-                    var parentFull = Path.GetFullPath(parent);
-                    if (!parentFull.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(parentFull, stagingFull, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException($"检测到越界路径，拒绝导入：{entry.FullName}");
-                    Directory.CreateDirectory(parentFull);
-                }
-
-                totalExtracted += ExtractEntryWithLimit(
-                    entry, targetPath, stagingPrefix, MaxSingleFileBytes, MaxTotalExtractedBytes - totalExtracted);
-            }
-
-            var stagingProjectJson = Path.Combine(stagingFull, "project.json");
-            var project = WeWebProject.TryLoad(stagingProjectJson)
-                ?? throw new InvalidDataException("解压后的壁纸包缺少有效的 project.json");
 
             var safeTitle = AppPaths.SanitizeName(string.IsNullOrWhiteSpace(project.Title) ? "web-wallpaper" : project.Title, "web-wallpaper");
             if (safeTitle.Length > 48) safeTitle = safeTitle[..48].Trim('.');
@@ -495,6 +440,76 @@ public static class WebWallpaperPackager
             try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true); } catch { }
             throw;
         }
+    }
+
+    /// <summary>把普通 .drweb 安全解压到指定临时目录，供网页预览窗临时渲染，不写入正式壁纸目录。</summary>
+    public static string ExtractForPreview(string drwebPath, string targetDirectory)
+    {
+        var plainZip = ReadZipBytes(drwebPath, out _);
+        Directory.CreateDirectory(targetDirectory);
+        var project = ExtractPlainZipToDirectory(plainZip, targetDirectory);
+        return project.ProjectJsonPath;
+    }
+
+    private static WeWebProject ExtractPlainZipToDirectory(byte[] plainZip, string destinationDir)
+    {
+        var destFull = Path.GetFullPath(destinationDir);
+        var destPrefix = Path.GetFullPath(destFull + Path.DirectorySeparatorChar);
+        using var archive = new ZipArchive(new MemoryStream(plainZip, writable: false), ZipArchiveMode.Read, leaveOpen: false);
+
+        var seenEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var fileCount = 0;
+        long totalExtracted = 0;
+        foreach (var entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name)) continue; // 跳过目录项
+
+            var normalized = NormalizeSafeRelativePath(entry.FullName);
+            if (normalized is null)
+                throw new InvalidDataException($"壁纸包内包含非法路径：{entry.FullName}");
+
+            if (!seenEntries.Add(normalized))
+                throw new InvalidDataException($"壁纸包内包含重复文件，拒绝导入：{normalized}");
+
+            var ext = Path.GetExtension(normalized);
+            if (!AllowedExtensions.Contains(ext))
+            {
+                RadioLog.Warn($"[网页壁纸安全] 跳过不在白名单内的文件：{normalized}");
+                continue;
+            }
+
+            fileCount++;
+            if (fileCount > MaxEntryCount)
+                throw new InvalidOperationException($"壁纸包内文件数量超过 {MaxEntryCount} 个上限，拒绝导入");
+
+            if (entry.Length > MaxSingleFileBytes)
+                throw new InvalidOperationException($"文件「{normalized}」超过 200 MB 上限，拒绝导入");
+
+            // 解开后的绝对路径必须落在目标目录里，包内的 .. 不能把文件写到目录外面。
+            var targetPath = Path.GetFullPath(Path.Combine(destFull, entry.FullName));
+            if (!targetPath.StartsWith(destPrefix, StringComparison.OrdinalIgnoreCase) ||
+                !AppPaths.IsInside(destFull, targetPath))
+                throw new InvalidDataException($"检测到越界路径，拒绝导入：{entry.FullName}");
+
+            ValidateMediaHeader(entry, ext, normalized);
+
+            var parent = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(parent))
+            {
+                var parentFull = Path.GetFullPath(parent);
+                if (!parentFull.StartsWith(destPrefix, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(parentFull, destFull, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"检测到越界路径，拒绝导入：{entry.FullName}");
+                Directory.CreateDirectory(parentFull);
+            }
+
+            totalExtracted += ExtractEntryWithLimit(
+                entry, targetPath, destPrefix, MaxSingleFileBytes, MaxTotalExtractedBytes - totalExtracted);
+        }
+
+        var projectJson = Path.Combine(destFull, "project.json");
+        return WeWebProject.TryLoad(projectJson)
+               ?? throw new InvalidDataException("解压后的壁纸包缺少有效的 project.json");
     }
 
     private static IEnumerable<string> EnumerateSafeFiles(string rootDir)

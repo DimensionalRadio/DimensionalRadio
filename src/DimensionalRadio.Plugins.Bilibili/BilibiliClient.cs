@@ -46,6 +46,19 @@ public sealed partial class BilibiliClient
     {
         if (string.IsNullOrWhiteSpace(keyword)) return [];
 
+        if (page == 1 && TryExtractBvid(keyword, out var directBvid))
+        {
+            try
+            {
+                var direct = await GetVideoByBvidAsync(directBvid, cancellationToken);
+                if (direct is not null) return [direct];
+            }
+            catch (BilibiliException)
+            {
+                // 直查失败（如稿件不存在或输入只是长得像 BV 号）时回退走普通关键词搜索。
+            }
+        }
+
         var query = await SignAsync(new Dictionary<string, string>
         {
             ["keyword"] = keyword.Trim(),
@@ -119,6 +132,90 @@ public sealed partial class BilibiliClient
 
         return parts;
     }
+
+    /// <summary>
+    /// 查询源视频在当前登录态下实际可下载的清晰度档位（按画质从高到低）。
+    /// 仅返回接口真正下发了可播流地址的档位，避免菜单里出现源视频本身没有的画质。
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetAvailableQualitiesAsync(
+        string bvid,
+        long cid,
+        CancellationToken cancellationToken = default)
+    {
+        var query = await SignAsync(new Dictionary<string, string>
+        {
+            ["bvid"] = bvid,
+            ["cid"] = cid.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["fnval"] = "4048",
+            ["fnver"] = "0",
+            ["fourk"] = "1",
+            ["qn"] = "120"
+        }, cancellationToken);
+
+        using (var document = await GetAsync($"/x/player/wbi/playurl?{query}", cancellationToken))
+        {
+            var dashQualities = ReadDashAvailableQualities(document.RootElement);
+            if (dashQualities.Count > 0) return dashQualities;
+
+            if (ReadDurl(document.RootElement, out _) &&
+                ReadDurlQualityLabel(document.RootElement) is { } singleLabel)
+                return [singleLabel];
+        }
+
+        var plain = $"bvid={Uri.EscapeDataString(bvid)}&cid={cid}&qn=64&platform=html5&high_quality=1";
+        using (var document = await GetAsync($"/x/player/playurl?{plain}", cancellationToken, allowLoggedOut: true))
+        {
+            if (ReadDurl(document.RootElement, out _) &&
+                ReadDurlQualityLabel(document.RootElement) is { } fallbackLabel)
+                return [fallbackLabel];
+        }
+
+        return [];
+    }
+
+    private static IReadOnlyList<string> ReadDashAvailableQualities(JsonElement root)
+    {
+        if (!root.TryGetProperty("data", out var data)) return [];
+        if (!data.TryGetProperty("dash", out var dash)) return [];
+        if (!dash.TryGetProperty("video", out var videos) || videos.ValueKind != JsonValueKind.Array) return [];
+
+        var found = new Dictionary<int, string>();
+        foreach (var video in videos.EnumerateArray())
+        {
+            var url = Str(video, "baseUrl");
+            if (string.IsNullOrEmpty(url)) url = Str(video, "base_url");
+            if (string.IsNullOrEmpty(url)) continue;
+
+            var id = video.TryGetProperty("id", out var idElement) && idElement.TryGetInt32(out var qid) ? qid : 0;
+            if (QualityLabelOf(id) is { } label)
+                found[id] = label;
+        }
+
+        return found
+            .OrderByDescending(pair => QualityRank(pair.Key))
+            .Select(pair => pair.Value)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private static string? ReadDurlQualityLabel(JsonElement root)
+    {
+        if (!root.TryGetProperty("data", out var data)) return null;
+        if (!data.TryGetProperty("quality", out var qualityElement) || !qualityElement.TryGetInt32(out var q)) return null;
+        return QualityLabelOf(q);
+    }
+
+    private static string? QualityLabelOf(int quality) => quality switch
+    {
+        120 => "4K",
+        116 => "1080P60",
+        112 => "1080P+",
+        80 => "1080P",
+        64 => "720P",
+        32 => "480P",
+        16 => "360P",
+        _ => null
+    };
 
     /// <summary>
     /// 取一条能直接下载的流。
@@ -523,6 +620,61 @@ public sealed partial class BilibiliClient
         return client;
     }
 
+    /// <summary>按 BV 号直查稿件信息，绕开搜索索引未收录导致搜不到的问题。</summary>
+    private async Task<BilibiliVideo?> GetVideoByBvidAsync(string bvid, CancellationToken cancellationToken)
+    {
+        using var document = await GetAsync($"/x/web-interface/view?bvid={Uri.EscapeDataString(bvid)}", cancellationToken);
+        if (!document.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+            return null;
+
+        var resolvedBvid = Str(data, "bvid");
+        if (string.IsNullOrEmpty(resolvedBvid)) resolvedBvid = bvid;
+
+        var author = data.TryGetProperty("owner", out var owner) && owner.ValueKind == JsonValueKind.Object
+            ? Str(owner, "name")
+            : string.Empty;
+
+        var seconds = data.TryGetProperty("duration", out var dur) && dur.TryGetInt32(out var s) ? s : 0;
+        var views = data.TryGetProperty("stat", out var stat) && stat.ValueKind == JsonValueKind.Object
+            && stat.TryGetProperty("view", out var view) && view.TryGetInt64(out var count)
+                ? count
+                : 0;
+        var parts = data.TryGetProperty("videos", out var videos) && videos.TryGetInt32(out var p) && p > 0 ? p : 1;
+
+        return new BilibiliVideo(
+            resolvedBvid,
+            CleanTitle(Str(data, "title")),
+            author,
+            NormalizeImage(Str(data, "pic")),
+            FormatDuration(seconds),
+            views,
+            parts);
+    }
+
+    private static bool TryExtractBvid(string input, out string bvid)
+    {
+        var match = BvidPattern().Match(input);
+        if (!match.Success)
+        {
+            match = BvidUrlPattern().Match(input);
+            if (!match.Success)
+            {
+                bvid = string.Empty;
+                return false;
+            }
+        }
+
+        var raw = match.Groups[1].Value;
+        bvid = "BV" + raw[2..];
+        return true;
+    }
+
     [GeneratedRegex("<[^>]+>")]
     private static partial Regex TagPattern();
+
+    [GeneratedRegex(@"^\s*(BV[0-9A-Za-z]{10})\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex BvidPattern();
+
+    [GeneratedRegex(@"/video/(BV[0-9A-Za-z]{10})(?:[/?#]|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex BvidUrlPattern();
 }

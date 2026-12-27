@@ -31,13 +31,16 @@ public partial class BiliVideoPickerWindow : Window
     private readonly IVideoPanelPlugin? _panel;
     private readonly RadioRuntime _runtime;
     private readonly MpvPreviewPlayer _player;
+    private readonly PreviewHealthMonitor _health = new(isNetworkStream: true);
+    private readonly System.Windows.Media.Brush _defaultHintBrush;
+    private static readonly System.Windows.Media.Brush WarningHintBrush = CreateWarningBrush();
+    private string? _lastHealthMessage;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _downloadGate = new(MaxConcurrentDownloads, MaxConcurrentDownloads);
     private readonly DispatcherTimer _previewTimer;
     private readonly DispatcherTimer _audioTimer;
     private readonly ObservableCollection<PickerDownload> _queue = [];
     private readonly Dictionary<string, PickerDownload> _downloadsByKey = new(StringComparer.OrdinalIgnoreCase);
-    private readonly string? _nowPlayingTitle;
 
     private int _searchToken;
     private int _partsToken;
@@ -59,7 +62,6 @@ public partial class BiliVideoPickerWindow : Window
         var settings = runtime.Settings;
         var quality = MpvQualityOptions.FromSettings(settings);
         _player = new MpvPreviewPlayer(mpvDllPath, settings.PreviewVolume, settings.PreviewMuted, settings.PreviewSpeed, quality);
-        _nowPlayingTitle = nowPlayingTitle?.Trim();
 
         QueueList.ItemsSource = _queue;
 
@@ -75,6 +77,7 @@ public partial class BiliVideoPickerWindow : Window
             if (!_player.Attach(handle)) PreviewHint.Text = "预览启动失败";
         };
         PreviewHint.Text = _player.IsAvailable ? "选一集点「预览」" : "视频引擎缺失，预览用不了";
+        _defaultHintBrush = PreviewHint.Foreground;
 
         _previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _previewTimer.Tick += (_, _) => UpdatePreview();
@@ -107,18 +110,20 @@ public partial class BiliVideoPickerWindow : Window
 
     private async void SearchClicked(object sender, RoutedEventArgs e) => await SearchAsync(KeywordBox.Text);
 
-    /// <summary>把正在播放的歌名直接填进搜索框，顺手搜一把。</summary>
+    /// <summary>实时读取当前播放的歌名填进搜索框并立刻开搜，避免切歌后还拿着开窗时的旧快照。</summary>
     private void ImportTitleClicked(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_nowPlayingTitle))
+        var playback = _runtime.State.Playback;
+        var title = playback.HasSession ? playback.Title?.Trim() : null;
+        if (string.IsNullOrWhiteSpace(title))
         {
             SearchHint.Text = "现在没有正在播放的歌，手动输吧";
             return;
         }
 
-        KeywordBox.Text = _nowPlayingTitle;
+        KeywordBox.Text = title;
         KeywordBox.Focus();
-        _ = SearchAsync(_nowPlayingTitle);
+        _ = SearchAsync(title);
     }
 
     private async void OnKeywordKeyDown(object sender, KeyEventArgs e)
@@ -219,6 +224,10 @@ public partial class BiliVideoPickerWindow : Window
             }
 
             _playingUrl = url;
+            _health.Reset(isNetworkStream: true);
+            _lastHealthMessage = null;
+            PreviewHint.Foreground = _defaultHintBrush;
+            PreviewHint.ToolTip = null;
 
             if (!_player.Play(url))
             {
@@ -262,9 +271,17 @@ public partial class BiliVideoPickerWindow : Window
         SetPlayIcon(!paused);
     }
 
-    private void RewindClicked(object sender, RoutedEventArgs e) => _player.SeekRelative(-10);
+    private void RewindClicked(object sender, RoutedEventArgs e)
+    {
+        _health.NotifySeek();
+        _player.SeekRelative(-10);
+    }
 
-    private void ForwardClicked(object sender, RoutedEventArgs e) => _player.SeekRelative(10);
+    private void ForwardClicked(object sender, RoutedEventArgs e)
+    {
+        _health.NotifySeek();
+        _player.SeekRelative(10);
+    }
 
     private void MuteClicked(object sender, RoutedEventArgs e) => ToggleMute();
 
@@ -298,10 +315,12 @@ public partial class BiliVideoPickerWindow : Window
                 break;
 
             case Key.Left when _playingUrl is not null:
+                _health.NotifySeek();
                 _player.SeekRelative(-5);
                 break;
 
             case Key.Right when _playingUrl is not null:
+                _health.NotifySeek();
                 _player.SeekRelative(5);
                 break;
 
@@ -377,8 +396,12 @@ public partial class BiliVideoPickerWindow : Window
         _seeking = false;
         if (_playingUrl is null) return;
 
+        _health.NotifySeek();
         _player.SeekAbsolute(SeekSlider.Value);
         PreviewHint.Text = string.Empty;
+        PreviewHint.Foreground = _defaultHintBrush;
+        PreviewHint.ToolTip = null;
+        _lastHealthMessage = null;
     }
 
     /// <summary>预览是网络流，每次切P 都重新拉一次地址，旧 URL 有时效。</summary>
@@ -400,9 +423,25 @@ public partial class BiliVideoPickerWindow : Window
         var position = _player.Position;
         var duration = _player.Duration;
 
-        // 缓冲提示只占自己那一格，别把"播完了""播放失败"盖掉。
-        if (PreviewHint.Text is "" or "缓冲中…")
-            PreviewHint.Text = _player.Buffering ? "缓冲中…" : string.Empty;
+        // 健康度提示只覆盖空状态或上一条健康度提示，别把"播完了""播放失败"盖掉。
+        var healthMessage = _health.Sample(_player);
+        if (PreviewHint.Text == string.Empty || PreviewHint.Text == _lastHealthMessage)
+        {
+            if (healthMessage is not null)
+            {
+                PreviewHint.Text = healthMessage;
+                PreviewHint.ToolTip = healthMessage;
+                PreviewHint.Foreground = WarningHintBrush;
+                _lastHealthMessage = healthMessage;
+            }
+            else if (_lastHealthMessage is not null)
+            {
+                PreviewHint.Text = string.Empty;
+                PreviewHint.ToolTip = null;
+                PreviewHint.Foreground = _defaultHintBrush;
+                _lastHealthMessage = null;
+            }
+        }
 
         TimeText.Text = position is > 0 && duration is > 0
             ? $"{FormatTime(position.Value)} / {FormatTime(duration.Value)}"
@@ -416,6 +455,13 @@ public partial class BiliVideoPickerWindow : Window
             SeekSlider.Maximum = duration.Value;
             SeekSlider.Value = Math.Clamp(position ?? 0, 0, duration.Value);
         }
+    }
+
+    private static System.Windows.Media.Brush CreateWarningBrush()
+    {
+        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFC, 0xD3, 0x4D));
+        brush.Freeze();
+        return brush;
     }
 
     private static string DownloadKey(SourceVideo video, SourcePart? part) =>

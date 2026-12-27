@@ -288,9 +288,12 @@ public partial class DesktopLyricsWindow : Window
 
         Expand();
 
-        // 副行先换成新内容，换词量卡片尺寸时才能把副行一起算进去。
-        var subsChanged = SetSub(DetailHost, DetailGhost, DetailText, DetailRise, frame.Translation);
-        subsChanged |= SetSub(RomanHost, RomanGhost, RomanText, RomanRise, frame.Romanization);
+        // 副行按桌面歌词自己的开关筛选，先换成新内容，换词量卡片尺寸时才能把副行一起算进去。
+        var settings = App.Runtime?.Settings;
+        var translation = settings?.DesktopLyricsTranslation != false ? frame.Translation : null;
+        var romanization = settings?.DesktopLyricsRomanization != false ? frame.Romanization : null;
+        var subsChanged = SetSub(DetailHost, DetailGhost, DetailText, DetailRise, translation);
+        subsChanged |= SetSub(RomanHost, RomanGhost, RomanText, RomanRise, romanization);
 
         if (!string.Equals(_text, frame.Text, StringComparison.Ordinal))
         {

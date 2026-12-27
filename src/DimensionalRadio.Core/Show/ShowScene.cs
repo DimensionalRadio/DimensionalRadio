@@ -23,7 +23,8 @@ public enum ShowElementKind
     SealTape,
     ShowTitle,
     PlaybackStatus,
-    MediaText
+    MediaText,
+    BrandLogo
 }
 
 /// <summary>媒体文本能显示的字段。编辑器里选哪一项，舞台就画哪一项。</summary>
@@ -103,7 +104,10 @@ public sealed class ShowSceneElement
     /// <summary>图片铺放方式：Fill 填充裁剪 / Fit 完整显示 / Stretch 拉伸。</summary>
     public string ImageFit { get; set; } = "Fill";
 
-    public bool PulseOnBeat { get; set; } = true;
+    public bool PulseOnBeat { get; set; } = false;
+
+    /// <summary>封面在播放期间是否平滑旋转（暂停时停在当前角度）。</summary>
+    public bool SpinWhenPlaying { get; set; }
 
     /// <summary>媒体文本显示哪一项，取值见 <see cref="ShowMediaFields"/>。</summary>
     public string MediaField { get; set; } = "Title";

@@ -109,6 +109,7 @@ public partial class ShowStageView : UserControl
         SubtitleMarquee.SizeChanged += (_, _) => ScheduleMarquees();
         Loaded += (_, _) =>
         {
+            if (_source is null && DataContext is not null) Bind();
             ScheduleMarquees();
             BuildVinylGrooves();
             BuildHoloSpectrum();

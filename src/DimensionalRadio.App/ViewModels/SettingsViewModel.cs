@@ -68,6 +68,11 @@ public sealed record WallpaperVideoLoadModeOption(WallpaperVideoLoadMode Value, 
     public override string ToString() => Label;
 }
 
+public sealed record WallpaperVideoFpsLimitOption(WallpaperVideoFpsLimit Value, string Label)
+{
+    public override string ToString() => Label;
+}
+
 public sealed record WallpaperPauseModeOption(WallpaperPauseMode Value, string Label)
 {
     public override string ToString() => Label;
@@ -372,6 +377,23 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         if (WallpaperVideoLoadModes.FirstOrDefault(m => m.Value == value) is { } match)
             SelectedWallpaperVideoLoadMode = match;
     }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWallpaperVideoFpsUnlimited))]
+    [NotifyPropertyChangedFor(nameof(IsWallpaperVideoFps60))]
+    [NotifyPropertyChangedFor(nameof(IsWallpaperVideoFps30))]
+    private WallpaperVideoFpsLimitOption _selectedWallpaperVideoFpsLimit = new(WallpaperVideoFpsLimit.Unlimited, "不限制");
+
+    public bool IsWallpaperVideoFpsUnlimited => SelectedWallpaperVideoFpsLimit?.Value == WallpaperVideoFpsLimit.Unlimited;
+    public bool IsWallpaperVideoFps60 => SelectedWallpaperVideoFpsLimit?.Value == WallpaperVideoFpsLimit.Fps60;
+    public bool IsWallpaperVideoFps30 => SelectedWallpaperVideoFpsLimit?.Value == WallpaperVideoFpsLimit.Fps30;
+
+    [RelayCommand]
+    private void SelectWallpaperVideoFpsLimit(WallpaperVideoFpsLimit value)
+    {
+        if (WallpaperVideoFpsLimits.FirstOrDefault(m => m.Value == value) is { } match)
+            SelectedWallpaperVideoFpsLimit = match;
+    }
     [ObservableProperty] private bool _wallpaperDisableWindowsTransition;
     [ObservableProperty] private bool _wallpaperOverrideDesktop;
     [ObservableProperty] private bool _wallpaperOverrideLockScreen;
@@ -409,6 +431,13 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     [
         new(WallpaperVideoLoadMode.MemoryCache, "按需缓存（最多 128 MiB）"),
         new(WallpaperVideoLoadMode.Disk, "直接读磁盘")
+    ];
+
+    public IReadOnlyList<WallpaperVideoFpsLimitOption> WallpaperVideoFpsLimits { get; } =
+    [
+        new(WallpaperVideoFpsLimit.Unlimited, "不限制"),
+        new(WallpaperVideoFpsLimit.Fps60, "60 FPS"),
+        new(WallpaperVideoFpsLimit.Fps30, "30 FPS")
     ];
     [ObservableProperty] private bool _autoSwitch = true;
     [ObservableProperty] private double _threshold = 0.7;
@@ -1751,6 +1780,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
         settings.WallpaperScaleMode = SelectedWallpaperScaleMode?.Value ?? WallpaperScaleMode.Fill;
         settings.WallpaperTransition = SelectedWallpaperTransition?.Value ?? WallpaperTransitionStyle.Fade;
         settings.WallpaperVideoLoadMode = SelectedWallpaperVideoLoadMode?.Value ?? WallpaperVideoLoadMode.MemoryCache;
+        settings.WallpaperVideoFpsLimit = SelectedWallpaperVideoFpsLimit?.Value ?? WallpaperVideoFpsLimit.Unlimited;
         settings.WallpaperDisableWindowsTransition = WallpaperDisableWindowsTransition;
         settings.WallpaperOverrideDesktop = WallpaperOverrideDesktop;
         settings.WallpaperOverrideLockScreen = WallpaperOverrideLockScreen;
@@ -1947,6 +1977,8 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
             ?? WallpaperTransitions[1];
         SelectedWallpaperVideoLoadMode = WallpaperVideoLoadModes.FirstOrDefault(m => m.Value == settings.WallpaperVideoLoadMode)
             ?? WallpaperVideoLoadModes[0];
+        SelectedWallpaperVideoFpsLimit = WallpaperVideoFpsLimits.FirstOrDefault(m => m.Value == settings.WallpaperVideoFpsLimit)
+            ?? WallpaperVideoFpsLimits[0];
         WallpaperDisableWindowsTransition = settings.WallpaperDisableWindowsTransition;
         WallpaperOverrideDesktop = settings.WallpaperOverrideDesktop;
         WallpaperOverrideLockScreen = settings.WallpaperOverrideLockScreen;
@@ -2391,6 +2423,7 @@ public partial class SettingsViewModel : ObservableObject, IRefreshable
     partial void OnSelectedWallpaperScaleModeChanged(WallpaperScaleModeOption value) => ScheduleSave();
     partial void OnSelectedWallpaperTransitionChanged(WallpaperTransitionOption value) => ScheduleSave();
     partial void OnSelectedWallpaperVideoLoadModeChanged(WallpaperVideoLoadModeOption value) => ScheduleSave();
+    partial void OnSelectedWallpaperVideoFpsLimitChanged(WallpaperVideoFpsLimitOption value) => ScheduleSave();
     partial void OnWallpaperDisableWindowsTransitionChanged(bool value) => ScheduleSave();
     partial void OnWallpaperOverrideDesktopChanged(bool value) => ScheduleSave();
     partial void OnWallpaperOverrideLockScreenChanged(bool value) => ScheduleSave();
@@ -2943,6 +2976,7 @@ private void OnToastMonitorToggled()
             new("移除 Windows 默认淡入淡出", "壁纸 · 壁纸播放", "关闭切换系统壁纸时的默认过渡淡入淡出", "淡入淡出 windows 系统 桌面 过渡", SelectWallpaper),
             new("替换桌面图片与锁屏图片", "壁纸 · 壁纸播放", "随当前壁纸同步更新 Windows 桌面与锁屏静态图", "桌面 锁屏 同步 静态图 lockscreen wallpaper", SelectWallpaper),
             new("视频加载方式", "壁纸 · 壁纸播放", "内存缓存随播放按需增长、最多占用 128 MiB，或直接读磁盘", "加载 方式 按需 内存 缓存 磁盘 预读 占用 video cache disk", SelectWallpaper),
+            new("视频帧率限制", "壁纸 · 壁纸播放", "限制视频壁纸输出帧率（不限制 / 60 FPS / 30 FPS）", "帧率 限制 fps 60 30 功耗 性能 省电 显卡 壁纸", SelectWallpaper),
             new("自动节能时机", "壁纸 · 自动节能", "全屏、最大化、失焦或电池供电时自动节能（同时作用于壁纸与桌面演出）", "自动节能 全屏 最大化 失焦 暂停 电池 省电 gpu power", SelectWallpaper),
             new("电池供电时启用节能", "壁纸 · 自动节能", "笔记本使用电池供电时自动触发节能", "电池 笔记本 省电 节能 battery", SelectWallpaper),
             new("节能方式", "壁纸 · 自动节能", "选择自动节能时是暂停画面还是停止并释放内存", "节能 释放 内存 暂停 停止 stop free memory", SelectWallpaper),

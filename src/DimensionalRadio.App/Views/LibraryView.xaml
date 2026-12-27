@@ -3,14 +3,120 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d">
+             xmlns:views="clr-namespace:DimensionalRadio.App.Views"
+             mc:Ignorable="d"
+             PreviewKeyDown="OnViewPreviewKeyDown">
 
-    <Grid Margin="20,4,20,14">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="256" />
-            <ColumnDefinition Width="20" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
+    <UserControl.Resources>
+        <Style x:Key="LibrarySectionItem" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Pill" CornerRadius="{StaticResource R8}" Padding="16,7" Background="Transparent">
+                            <TextBlock x:Name="Label" Text="{Binding}" FontSize="{StaticResource Fs13}"
+                                       FontWeight="Medium" Foreground="{DynamicResource MutedBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource TextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Label" Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="LibraryTagItem" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Pill" CornerRadius="{StaticResource R8}" Padding="11,5" Background="Transparent">
+                            <TextBlock x:Name="Label" Text="{Binding}" FontSize="{StaticResource Fs12}"
+                                       Foreground="{DynamicResource MutedBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource TextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Label" Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="20,2,20,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="2,2,2,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" CornerRadius="{StaticResource R10}" Padding="4"
+                    Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                <ListBox ItemsSource="{Binding Sections}" SelectedItem="{Binding SelectedSection}"
+                         ItemContainerStyle="{StaticResource LibrarySectionItem}"
+                         Background="Transparent" BorderThickness="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
+            </Border>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                        Visibility="{Binding IsOnlinePacksTab, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Text="{Binding OnlinePacks.StatusText}" FontSize="{StaticResource Fs11_5}"
+                           VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
+                <Button Content="投稿套装" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
+                        Command="{Binding OnlinePacks.OpenSubmitCommand}" />
+                <Button Content="刷新" Style="{StaticResource GhostButton}"
+                        Command="{Binding OnlinePacks.RefreshCommand}" />
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <!-- 我的场景 -->
+            <Grid Visibility="{Binding IsMyLibraryTab, Converter={StaticResource BoolToVisibility}}"
+                  Tag="-1" RenderTransformOrigin="0.5,0.5" IsVisibleChanged="OnTabPanelVisibleChanged">
+                <Grid.RenderTransform>
+                    <TranslateTransform />
+                </Grid.RenderTransform>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="256" />
+                    <ColumnDefinition Width="20" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
 
         <!-- ============ 左栏：作品目录（与设置页左栏视觉统一） ============ -->
         <Border Grid.Column="0" Style="{StaticResource Card}" Padding="12,14">
@@ -975,7 +1081,18 @@
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
-                            <TextBlock Grid.Row="0" Text="关联歌曲" Style="{StaticResource SectionTitle}" Margin="0,0,0,10" />
+                            <Grid Grid.Row="0" Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="关联歌曲" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Content="导入当前曲目" Style="{StaticResource GhostButton}"
+                                        Padding="10,4" FontSize="{StaticResource Fs11_5}"
+                                        IsEnabled="{Binding HasPlayingTrack}"
+                                        ToolTip="{Binding ImportCurrentTrackToolTip}"
+                                        Command="{Binding AddCurrentPlayingTrackCommand}" />
+                            </Grid>
 
                             <ListBox Grid.Row="1" Style="{StaticResource PlainList}" ItemsSource="{Binding Tracks}"
                                      SelectedItem="{Binding SelectedTrack}"
@@ -1035,6 +1152,368 @@
                     </Border>
                 </Grid>
             </Grid>
+        </Grid>
+            </Grid>
+
+            <!-- 在线套装 -->
+            <Grid Visibility="{Binding IsOnlinePacksTab, Converter={StaticResource BoolToVisibility}}"
+                  Tag="1" RenderTransformOrigin="0.5,0.5" IsVisibleChanged="OnTabPanelVisibleChanged">
+                <Grid.RenderTransform>
+                    <TranslateTransform />
+                </Grid.RenderTransform>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" Margin="2,0,2,10" CornerRadius="{StaticResource R10}" Padding="14,8"
+                        Background="{DynamicResource PanelBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        Visibility="{Binding OnlinePacks.HasError, Converter={StaticResource BoolToVisibility}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding OnlinePacks.ErrorText}" FontSize="{StaticResource Fs12}"
+                                   Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
+                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding OnlinePacks.ErrorText}" />
+                        <Button Grid.Column="1" Content="重试" Style="{StaticResource GhostButton}"
+                                Padding="10,4" FontSize="{StaticResource Fs11_5}"
+                                Command="{Binding OnlinePacks.RefreshCommand}" />
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="1">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Padding="0,58,0,16">
+                        <ItemsControl ItemsSource="{Binding OnlinePacks.Cards}" VerticalAlignment="Top">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="3" VerticalAlignment="Top" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="6" Padding="10" CornerRadius="{StaticResource R14}"
+                                            Background="{DynamicResource PanelBrush}"
+                                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                            Cursor="Hand" MouseLeftButtonUp="OnPackCardMouseLeftButtonUp"
+                                            views:UiMotion.HoverLift="True">
+                                        <StackPanel>
+                                            <Grid Height="160" views:UiMotion.ClipCornerRadius="12">
+                                                <Border Background="{DynamicResource PanelAltBrush}" />
+                                                <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="28"
+                                                           Foreground="{DynamicResource MutedBrush}" Opacity="0.35"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <Image Source="{Binding Cover}" Stretch="UniformToFill"
+                                                       Visibility="{Binding HasCover, Converter={StaticResource BoolToVisibility}}" />
+                                                <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
+                                                        Padding="7,2" CornerRadius="{StaticResource R8}"
+                                                        Background="{DynamicResource AccentBrush}"
+                                                        IsHitTestVisible="False"
+                                                        Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock Text="已安装" FontSize="{StaticResource Fs10_5}" Foreground="{DynamicResource OnAccentBrush}" />
+                                                </Border>
+                                            </Grid>
+
+                                            <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs13_5}" FontWeight="SemiBold"
+                                                       Margin="2,10,2,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding Name}" />
+
+                                            <TextBlock Text="{Binding AuthorLine}" FontSize="{StaticResource Fs11}"
+                                                       Foreground="{DynamicResource MutedBrush}" Margin="2,3,2,0"
+                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding AuthorLine}"
+                                                       Visibility="{Binding HasAuthorLine, Converter={StaticResource BoolToVisibility}}" />
+
+                                            <TextBlock Text="{Binding Description}" FontSize="{StaticResource Fs11_5}"
+                                                       Foreground="{DynamicResource MutedBrush}" Margin="2,5,2,0"
+                                                       TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding Description}"
+                                                       Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisibility}}" />
+
+                                            <ItemsControl ItemsSource="{Binding Tags}" Margin="2,6,2,0"
+                                                          Visibility="{Binding HasTags, Converter={StaticResource BoolToVisibility}}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="{DynamicResource AccentSoftBrush}"
+                                                                CornerRadius="{StaticResource R6}" Padding="6,2" Margin="0,0,5,4">
+                                                            <TextBlock Text="{Binding}" FontSize="{StaticResource Fs10_5}"
+                                                                       Foreground="{DynamicResource AccentBrush}" />
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <Grid Margin="2,8,2,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding MetaText}" FontSize="{StaticResource Fs11}"
+                                                           Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
+                                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding MetaText}" Margin="0,0,8,0" />
+                                                <Button Grid.Column="1" Content="{Binding PrimaryActionText}"
+                                                        Style="{StaticResource PrimaryButton}" Padding="14,5"
+                                                        FontSize="{StaticResource Fs12}"
+                                                        IsEnabled="{Binding CanClickAction}"
+                                                        Command="{Binding DataContext.OnlinePacks.PrimaryActionCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <!-- 顶部居中悬浮标签筛选与搜索条 -->
+                    <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="8,4,8,0"
+                            CornerRadius="20" Padding="6,5"
+                            Background="Transparent"
+                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                            Panel.ZIndex="2">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.32" />
+                        </Border.Effect>
+                        <Grid>
+                            <Border Background="{DynamicResource PanelBrush}" Opacity="0.93"
+                                    CornerRadius="20" Margin="-6,-5" />
+                            <Grid VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="210" />
+                                </Grid.ColumnDefinitions>
+                                <ListBox Grid.Column="0" ItemsSource="{Binding OnlinePacks.TagFilters}" SelectedItem="{Binding OnlinePacks.SelectedTag}"
+                                         ItemContainerStyle="{StaticResource LibraryTagItem}"
+                                         Background="Transparent" BorderThickness="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                                         ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ListBox.ItemsPanel>
+                                </ListBox>
+
+                                <Rectangle Grid.Column="1" Width="1" Height="16" Margin="6,0,8,0"
+                                           Fill="{DynamicResource BorderBrush}" VerticalAlignment="Center" />
+
+                                <Grid Grid.Column="2" VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="&#xE721;" FontFamily="Segoe MDL2 Assets"
+                                               FontSize="{StaticResource Fs12}" Foreground="{DynamicResource MutedBrush}"
+                                               VerticalAlignment="Center" Margin="2,0,6,0" />
+                                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="搜索套装、作者、标签…" FontSize="{StaticResource Fs12}"
+                                                   Foreground="{DynamicResource MutedBrush}" Opacity="0.78"
+                                                   VerticalAlignment="Center" IsHitTestVisible="False">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding OnlinePacks.SearchQuery}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBox x:Name="PackSearchBox"
+                                                 Text="{Binding OnlinePacks.SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                                 Background="Transparent" BorderThickness="0"
+                                                 Foreground="{DynamicResource TextBrush}"
+                                                 CaretBrush="{DynamicResource TextBrush}"
+                                                 FontSize="{StaticResource Fs12}"
+                                                 VerticalContentAlignment="Center"
+                                                 Padding="0,2" />
+                                    </Grid>
+                                    <Button Grid.Column="2" Content="×" FontSize="{StaticResource Fs13}"
+                                            Width="20" Height="20" Margin="2,0,0,0" Padding="0"
+                                            Background="Transparent" BorderThickness="0" Cursor="Hand"
+                                            Foreground="{DynamicResource MutedBrush}"
+                                            Command="{Binding OnlinePacks.ClearSearchCommand}"
+                                            ToolTip="清空搜索"
+                                            Visibility="{Binding OnlinePacks.HasSearchQuery, Converter={StaticResource BoolToVisibility}}" />
+                                </Grid>
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Visibility="{Binding OnlinePacks.IsEmpty, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="{Binding OnlinePacks.EmptyText}" FontSize="{StaticResource Fs14}"
+                                   Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- 右侧滑出在线场景详情抽屉（对齐壁纸中心市场标准） -->
+        <Grid x:Name="PackDrawerOverlay" Grid.Row="0" Grid.RowSpan="2" Margin="-20,-2,-20,-14"
+              Visibility="Collapsed" Panel.ZIndex="10">
+            <Border x:Name="PackDrawerBackdrop" Background="#7A060913" Opacity="0"
+                    MouseLeftButtonUp="OnPackDrawerBackdropClick" />
+
+            <Border x:Name="PackDrawerPanel" Width="452" HorizontalAlignment="Right"
+                    Background="{DynamicResource BgBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,0,0,0"
+                    Padding="24,20,20,20"
+                    DataContext="{Binding OnlinePacks.SelectedCard}">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="PackDrawerSlide" X="460" />
+                </Border.RenderTransform>
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="32" ShadowDepth="-4" Direction="180" Opacity="0.45" />
+                </Border.Effect>
+
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Width="48" Height="48" CornerRadius="13"
+                                Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                Margin="0,0,14,0" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs20}"
+                                       Foreground="{DynamicResource AccentBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding Name}" FontSize="{StaticResource Fs18}" FontWeight="SemiBold"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" VerticalAlignment="Center" />
+                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="{StaticResource R6}" Padding="7,1"
+                                        Margin="8,0,0,0" VerticalAlignment="Center"
+                                        Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="已安装" FontSize="{StaticResource Fs10_5}" Foreground="{DynamicResource AccentBrush}" />
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Text="{Binding AuthorLine}" Style="{StaticResource Caption}"
+                                       Margin="0,4,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding AuthorLine}"
+                                       Visibility="{Binding HasAuthorLine, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+
+                        <Button Grid.Column="2" Style="{StaticResource IconButton}" Width="32" Height="32"
+                                VerticalAlignment="Top" ToolTip="关闭 (Esc)"
+                                Command="{Binding DataContext.OnlinePacks.CloseDrawerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                            <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs11}" />
+                        </Button>
+                    </Grid>
+
+                    <WrapPanel Grid.Row="1" Margin="0,16,0,8">
+                        <Button Content="{Binding DrawerPrimaryText}" Style="{StaticResource PrimaryButton}"
+                                Padding="18,7" FontSize="{StaticResource Fs12_5}" Margin="0,0,8,8"
+                                IsEnabled="{Binding CanClickAction}"
+                                Command="{Binding DataContext.OnlinePacks.PrimaryActionSelectedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                        <Button Content="{Binding PreviewButtonText}" Style="{StaticResource GhostButton}"
+                                Padding="14,7" FontSize="{StaticResource Fs12_5}" Margin="0,0,8,8"
+                                IsEnabled="{Binding CanClickPreview}"
+                                Command="{Binding DataContext.OnlinePacks.PreviewSelectedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                        <Button Content="重装" Style="{StaticResource GhostButton}"
+                                Padding="14,7" FontSize="{StaticResource Fs12_5}" Margin="0,0,8,8"
+                                Visibility="{Binding ShowReinstallButton, Converter={StaticResource BoolToVisibility}}"
+                                Command="{Binding DataContext.OnlinePacks.ReinstallSelectedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                        <Button Content="卸载" Style="{StaticResource DangerButton}"
+                                Padding="14,7" FontSize="{StaticResource Fs12_5}" Margin="0,0,8,8"
+                                Visibility="{Binding ShowUninstallButton, Converter={StaticResource BoolToVisibility}}"
+                                Command="{Binding DataContext.OnlinePacks.UninstallSelectedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                    </WrapPanel>
+
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Padding="0,0,6,0">
+                        <StackPanel>
+                            <Grid Height="196" Margin="0,0,0,16" views:UiMotion.ClipCornerRadius="12">
+                                <Border Background="{DynamicResource PanelAltBrush}" />
+                                <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="{StaticResource Fs30}"
+                                           Foreground="{DynamicResource MutedBrush}" Opacity="0.35"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Image Source="{Binding Cover}" Stretch="UniformToFill"
+                                       Visibility="{Binding HasCover, Converter={StaticResource BoolToVisibility}}" />
+                                <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10"
+                                        Padding="8,3" CornerRadius="{StaticResource R8}"
+                                        Background="{DynamicResource AccentBrush}" IsHitTestVisible="False"
+                                        Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="已安装" FontSize="{StaticResource Fs10_5}" Foreground="{DynamicResource OnAccentBrush}" />
+                                </Border>
+                            </Grid>
+
+                            <TextBlock Text="{Binding Description}" FontSize="{StaticResource Fs13}" LineHeight="20"
+                                       TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" Opacity="0.9"
+                                       Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisibility}}" />
+
+                            <StackPanel Margin="0,18,0,0"
+                                        Visibility="{Binding HasTags, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="标签" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
+                                <ItemsControl ItemsSource="{Binding Tags}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{DynamicResource AccentSoftBrush}"
+                                                    CornerRadius="{StaticResource R6}" Padding="7,3" Margin="0,0,6,5">
+                                                <TextBlock Text="{Binding}" FontSize="{StaticResource Fs11}"
+                                                           Foreground="{DynamicResource AccentBrush}" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+
+                            <StackPanel Margin="0,14,0,0">
+                                <TextBlock Text="详细信息" Style="{StaticResource SectionTitle}" Margin="0,0,0,10" />
+                                <Border Background="{DynamicResource PanelAltBrush}" CornerRadius="{StaticResource R10}" Padding="14,12">
+                                    <ItemsControl ItemsSource="{Binding InfoRows}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,0,0,9">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="82" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Label}" FontSize="{StaticResource Fs12}"
+                                                               Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Top" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="{StaticResource Fs12}"
+                                                               Foreground="{DynamicResource TextBrush}"
+                                                               TextWrapping="Wrap" LineHeight="18" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
         </Grid>
     </Grid>
 </UserControl>

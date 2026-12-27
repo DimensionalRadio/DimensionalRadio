@@ -412,6 +412,9 @@ internal sealed class LyricsBoard
     /// <summary>最近一帧完整歌词状态，演出里的嵌入式歌词面板也读这一份。</summary>
     public LyricsPanelFrame? CurrentPanelFrame { get; private set; }
 
+    /// <summary>当前找词状态文案（如「正在找歌词…」「这首歌没有歌词」）。</summary>
+    public string StatusText => _status;
+
     private void PushPanels(bool playing, bool hasTrack, double position)
     {
         var lines = _current?.Lines;
@@ -436,16 +439,11 @@ internal sealed class LyricsBoard
         }
     }
 
-    /// <summary>副行按设置各看各的开关，一行一个，不往一起拼。</summary>
-    private (string? Translation, string? Romanization) SubtitlesOf(LyricLine line)
+    /// <summary>副行原样透传给各消费方，桌面歌词和演出舞台各自按自己的开关决定要不要显示。</summary>
+    private static (string? Translation, string? Romanization) SubtitlesOf(LyricLine line)
     {
-        var translation = _runtime.Settings.DesktopLyricsTranslation && !string.IsNullOrWhiteSpace(line.Translation)
-            ? line.Translation
-            : null;
-        var romanization = _runtime.Settings.DesktopLyricsRomanization && !string.IsNullOrWhiteSpace(line.Romanization)
-            ? line.Romanization
-            : null;
-
+        var translation = !string.IsNullOrWhiteSpace(line.Translation) ? line.Translation : null;
+        var romanization = !string.IsNullOrWhiteSpace(line.Romanization) ? line.Romanization : null;
         return (translation, romanization);
     }
 

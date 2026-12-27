@@ -89,8 +89,16 @@ public sealed class RadioRuntime : IDisposable
     /// <summary>当前这条视频有记忆偏差，校准目标换成用户的偏差，不走自动策略。</summary>
     private bool _manualOffsetActive;
 
+    /// <summary>自动检测到的视频音轨有声起点（秒）。null 表示纯静音、短片或尚未检测完成。</summary>
+    private double? _detectedAudioOffset;
+    private string? _detectedAudioPath;
+    private int _audioDetectVersion;
+
     /// <summary>桌面上的场景是用户手动点上去的。切到下一首之前不动它。</summary>
     private bool _manualOverride;
+
+    /// <summary>当前桌面正处于场景库「桌面预览」模式：独立循环播放，不绑定歌曲进度也不受音乐暂停影响。</summary>
+    private bool _isDesktopPreview;
 
     private int _refreshing;
     private int _pendingRefresh;
@@ -629,8 +637,8 @@ public sealed class RadioRuntime : IDisposable
         if (_manualWallpaperPaused) return false;
         if ((Settings.WallpaperPauseMode != WallpaperPauseMode.Off || Settings.PauseOnBattery) && _pausedByFullscreen) return false;
 
-        // 默认场景不跟音乐走，没人播放也得自己循环。
-        if (IsDesktopScene(_state.CurrentScene)) return true;
+        // 默认场景和桌面预览不跟音乐走，没人播放也得自己循环。
+        if (_isDesktopPreview || IsDesktopScene(_state.CurrentScene)) return true;
 
         return playbackPlaying ?? (State.Playback.HasSession && State.Playback.IsPlaying);
     }
@@ -1149,7 +1157,7 @@ public sealed class RadioRuntime : IDisposable
     /// </summary>
     private void AlignWallpaperNow(PlaybackSnapshot playback, double toleranceSeconds, string reason)
     {
-        if (_state.CurrentScene is null || IsDesktopScene(_state.CurrentScene)) return;
+        if (_isDesktopPreview || _state.CurrentScene is null || IsDesktopScene(_state.CurrentScene)) return;
         if (_manualWallpaperPaused || ((Settings.WallpaperPauseMode != WallpaperPauseMode.Off || Settings.PauseOnBattery) && _pausedByFullscreen)) return;
         if (!playback.IsPlaying || playback.DurationSeconds <= 0) return;
         var songDuration = WallpaperSongDuration(playback);
@@ -1178,14 +1186,16 @@ public sealed class RadioRuntime : IDisposable
     }
 
     /// <summary>
-    /// 自动模式下的基准偏移：视频比音频略长 10 秒以内时做尾部对齐，让画面和音乐一起收尾；
-    /// 其余情况（比歌短或长得多）归零，老实按片长循环。
+    /// 自动模式下的基准偏移：检测到视频音轨有声起点（且片长 >= 25s 排除短循环氛围壁纸）时，
+    /// 直接按有声起点对齐到歌曲 0s（避免带片尾演职员表的视频被旧的 10s 尾部对齐误拉偏）。
+    /// 无音轨纯循环壁纸或检测不到声音时返回 0。
     /// </summary>
-    private static double ComputeAutoOffset(double playbackDuration, double wallpaperDuration)
+    private double ComputeAutoOffset(double playbackDuration, double wallpaperDuration)
     {
-        const double tailAlignWindow = 10;
-        var overshoot = wallpaperDuration - playbackDuration;
-        return playbackDuration > 0 && overshoot is > 0 and <= tailAlignWindow ? overshoot : 0;
+        const double minAlignedVideoDuration = 25.0;
+        if (_detectedAudioOffset is { } onset && wallpaperDuration >= minAlignedVideoDuration)
+            return onset;
+        return 0;
     }
 
     private double EffectiveOffset(double playbackDuration, double wallpaperDuration) =>
@@ -1209,7 +1219,8 @@ public sealed class RadioRuntime : IDisposable
         var duration = _wallpaper.ReadDurationSeconds();
         if (position is null || duration is not > 0.5) return null;
 
-        return new WallpaperConsoleState(position.Value, duration.Value, _wallpaperOffset, _manualOffsetActive);
+        var shownOffset = _manualOffsetActive ? _wallpaperOffset : ComputeAutoOffset(WallpaperSongDuration(State.Playback), duration.Value);
+        return new WallpaperConsoleState(position.Value, duration.Value, shownOffset, _manualOffsetActive);
     }
 
     /// <summary>
@@ -1302,6 +1313,12 @@ public sealed class RadioRuntime : IDisposable
             _wallpaperOffset = 0;
             _store.DeleteWallpaperOffset(WallpaperOffsetKeys.For(scene.ResourcePath));
 
+            if (!string.Equals(_detectedAudioPath, scene.ResourcePath, StringComparison.OrdinalIgnoreCase))
+            {
+                _detectedAudioPath = scene.ResourcePath;
+                _detectedAudioOffset = await Task.Run(() => VideoAudioOnsetDetector.Detect(scene.ResourcePath));
+            }
+
             var duration = _wallpaper.ReadDurationSeconds();
             var playback = State.Playback;
             if (duration is > 0.5 && playback.HasSession)
@@ -1312,7 +1329,9 @@ public sealed class RadioRuntime : IDisposable
                 _wallpaper.SeekSeconds(goal);
             }
 
-            RadioLog.Info("壁纸：已清除手动偏差，恢复自动同步");
+            RadioLog.Info(_detectedAudioOffset is { } onset
+                ? $"壁纸：已清除手动偏差，恢复按视频有声起点 {onset:0.00}s 自动同步"
+                : "壁纸：已清除手动偏差，恢复自动同步（未检测到持续音轨起点）");
             return true;
         }
         finally
@@ -1524,6 +1543,7 @@ public sealed class RadioRuntime : IDisposable
         if (reachedEnd)
         {
             _manualOverride = false;
+            _isDesktopPreview = false;
             _previewLastPos = -1;
             _ = ExitScenePreviewAsync();
             return;
@@ -1532,13 +1552,13 @@ public sealed class RadioRuntime : IDisposable
         _previewLastPos = p;
     }
 
-    public async Task<string?> ApplySceneAsync(int sceneId)
+    public async Task<string?> ApplySceneAsync(int sceneId, bool previewOnly = false)
     {
         var scene = _store.GetScene(sceneId);
         if (scene is null) return "场景不存在";
 
         _manualWallpaperPaused = false;
-        var (success, error) = await SwitchSceneWithMonitorsLockedAsync(scene);
+        var (success, error) = await SwitchSceneWithMonitorsLockedAsync(scene, loadOffset: !previewOnly);
 
         if (!success)
         {
@@ -1546,17 +1566,20 @@ public sealed class RadioRuntime : IDisposable
             return error;
         }
 
+        _isDesktopPreview = previewOnly;
         Publish(_state with
         {
             CurrentScene = scene,
             WallpaperError = null,
-            DecisionReason = $"已手动切换到「{scene.Name}」",
+            DecisionReason = previewOnly ? $"正在桌面预览「{scene.Name}」" : $"已手动切换到「{scene.Name}」",
             UpdatedAt = DateTimeOffset.Now
         });
 
         // 手动贴上去的场景别让下一拍调度顺手关掉，等播完或切歌再交还给自动调度。
         _previewLastPos = -1;
         _manualOverride = true;
+        if (previewOnly)
+            SyncWallpaperPlayback(true);
 
         return null;
     }
@@ -1798,6 +1821,7 @@ public sealed class RadioRuntime : IDisposable
 
             _previewLastPos = -1;
             _manualOverride = true;
+            _isDesktopPreview = false;
             Publish(_state with
             {
                 CurrentScene = scene,
@@ -1841,6 +1865,7 @@ public sealed class RadioRuntime : IDisposable
 
             _previewLastPos = -1;
             _manualOverride = true;
+            _isDesktopPreview = false;
             Publish(_state with
             {
                 CurrentScene = scene,
@@ -1976,6 +2001,7 @@ public sealed class RadioRuntime : IDisposable
 
             _previewLastPos = -1;
             _manualOverride = true;
+            _isDesktopPreview = false;
             Publish(_state with
             {
                 CurrentScene = scene,
@@ -2035,7 +2061,7 @@ public sealed class RadioRuntime : IDisposable
     }
 
     /// <summary>按场景的 TargetMonitors 投放到对应屏幕；未指定的其他启用屏幕自动保留各自默认壁纸。</summary>
-    private async Task<(bool Success, string? Error)> SwitchSceneWithMonitorsLockedAsync(Scene scene)
+    private async Task<(bool Success, string? Error)> SwitchSceneWithMonitorsLockedAsync(Scene scene, bool loadOffset = true)
     {
         var settings = Settings;
         var totalMonitors = Math.Max(1, Monitors.All().Count);
@@ -2048,7 +2074,7 @@ public sealed class RadioRuntime : IDisposable
 
         var targets = Scene.ParseTargetMonitors(scene.TargetMonitors);
         if ((targets is null || targets.Count == 0) && enabled.Count == totalMonitors)
-            return await SwitchWallpaperAsync($"{scene.WorkName} / {scene.Name}", scene.ResourcePath, scene.ResourceType);
+            return await SwitchWallpaperAsync($"{scene.WorkName} / {scene.Name}", scene.ResourcePath, scene.ResourceType, loadOffset);
 
         var targetSet = targets is { Count: > 0 } ? targets.ToHashSet() : enabled.ToHashSet();
         var list = settings.EffectiveDefaultSceneList();
@@ -2079,6 +2105,14 @@ public sealed class RadioRuntime : IDisposable
             try
             {
                 await engine.SetMonitorScenesAsync(perMonitor);
+                if (!loadOffset)
+                {
+                    _wallpaperOffset = 0;
+                    _manualOffsetActive = false;
+                    _detectedAudioOffset = null;
+                    _detectedAudioPath = null;
+                    _audioDetectVersion++;
+                }
                 return (true, null);
             }
             catch (Exception ex)
@@ -2088,7 +2122,7 @@ public sealed class RadioRuntime : IDisposable
             }
         }
 
-        return await SwitchWallpaperAsync($"{scene.WorkName} / {scene.Name}", scene.ResourcePath, scene.ResourceType);
+        return await SwitchWallpaperAsync($"{scene.WorkName} / {scene.Name}", scene.ResourcePath, scene.ResourceType, loadOffset);
     }
 
     public async Task<string?> ClearMonitorDefaultSceneAsync(int monitorIndex)
@@ -2218,6 +2252,7 @@ public sealed class RadioRuntime : IDisposable
     public async Task ExitScenePreviewAsync()
     {
         _manualOverride = false;
+        _isDesktopPreview = false;
         _previewLastPos = -1;
         _syncedPlaying = null;
         _unloadedByAutoPause = false;
@@ -2247,6 +2282,7 @@ public sealed class RadioRuntime : IDisposable
         try
         {
             _manualOverride = false;
+            _isDesktopPreview = false;
             _previewLastPos = -1;
             _syncedPlaying = null;
             await CloseWallpaperAsync();
@@ -2332,6 +2368,9 @@ public sealed class RadioRuntime : IDisposable
             {
                 _wallpaperOffset = 0;
                 _manualOffsetActive = false;
+                _detectedAudioOffset = null;
+                _detectedAudioPath = null;
+                _audioDetectVersion++;
             }
 
             RadioLog.Info($"壁纸：已切到「{sceneTitle}」，耗时 {stopwatch.ElapsedMilliseconds} ms");
@@ -2382,9 +2421,48 @@ public sealed class RadioRuntime : IDisposable
 
         _wallpaperOffset = memory?.OffsetSeconds ?? 0;
         _manualOffsetActive = memory is not null;
+        _detectedAudioOffset = null;
+        _detectedAudioPath = null;
+        var detectVersion = ++_audioDetectVersion;
 
         if (memory is not null)
+        {
             RadioLog.Info($"壁纸：这条视频有记忆偏差 {_wallpaperOffset:+0.0;-0.0}s，按它校准，不走自动策略");
+            return;
+        }
+
+        ScheduleVideoAudioOnsetDetection(resourcePath, detectVersion);
+    }
+
+    private void ScheduleVideoAudioOnsetDetection(string resourcePath, int version)
+    {
+        if (VideoAudioOnsetDetector.TryGetCached(resourcePath, out var cached))
+        {
+            _detectedAudioPath = resourcePath;
+            _detectedAudioOffset = cached;
+            if (cached is { } onset)
+                RadioLog.Info($"壁纸：命中视频有声起点缓存 {onset:0.00}s");
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            var onset = VideoAudioOnsetDetector.Detect(resourcePath);
+            if (version != _audioDetectVersion || _manualOffsetActive) return;
+
+            _detectedAudioPath = resourcePath;
+            _detectedAudioOffset = onset;
+
+            if (onset is { } seconds)
+            {
+                RadioLog.Info($"壁纸：检测到视频有声起点 {seconds:0.00}s，按它对齐歌曲 0s");
+                AlignWallpaperNow(State.Playback, toleranceSeconds: 0.4, "按视频有声起点对齐");
+            }
+            else
+            {
+                RadioLog.Info("壁纸：未检测到视频持续音轨起点（按循环壁纸处理，偏移 0s）");
+            }
+        });
     }
 
     /// <summary>关掉当前壁纸场景，桌面恢复成系统壁纸。切歌后新歌没匹配到场景时收尾。</summary>
@@ -2462,8 +2540,11 @@ public sealed class RadioRuntime : IDisposable
         if (work is null) return;
 
         _store.LinkTrackToWork(_currentTrack.Id, workId, 1.0, manual: true);
+        var autoScene = _store.TryAutoBindTrackToMatchingScene(workId, _currentTrack);
         _match = new MatchResult(work, 1.0, MatchKind.Manual);
-        RadioLog.Info($"手动关联：{_currentTrack.Title} → {work.Name}");
+        RadioLog.Info(autoScene is not null
+            ? $"手动关联：{_currentTrack.Title} → {work.Name}（自动绑定同名场景：{autoScene.Name}）"
+            : $"手动关联：{_currentTrack.Title} → {work.Name}");
 
         // 关联变了，场景要重新判断，所以强制走一次完整刷新。
         RequestRefresh(force: true);
@@ -2478,6 +2559,28 @@ public sealed class RadioRuntime : IDisposable
         _match = MatchResult.Unmatched;
         RadioLog.Info($"解除关联：{_currentTrack.Title}");
         RequestRefresh(force: true);
+    }
+
+    /// <summary>把当前歌曲手动绑定到指定场景（同时关联其所属作品），并立即切换生效。</summary>
+    public async Task<string?> BindCurrentTrackToSceneAsync(int sceneId)
+    {
+        if (_currentTrack is null) return "当前没有可绑定的歌曲";
+
+        var scene = _store.GetScene(sceneId);
+        if (scene is null) return "场景不存在";
+
+        var work = _store.GetWork(scene.WorkId);
+        if (work is null) return "场景所属作品不存在";
+
+        _store.LinkTrackToWork(_currentTrack.Id, work.Id, 1.0, manual: true);
+        _store.BindTrackToScene(_currentTrack.Id, scene.Id);
+        _match = new MatchResult(work, 1.0, MatchKind.Manual);
+
+        var error = await ApplySceneAsync(scene.Id);
+        await RequestRefresh(force: true);
+
+        RadioLog.Info($"手动绑定场景：{_currentTrack.Title} → {work.Name} / {scene.Name}");
+        return error;
     }
 
     /// <summary>保存设置；换了显示器就重建后端。</summary>
@@ -2522,7 +2625,8 @@ public sealed class RadioRuntime : IDisposable
             settings.EnableAnime4K != old.EnableAnime4K ||
             settings.EnableNis != old.EnableNis ||
             settings.EnableDeband != old.EnableDeband ||
-            settings.EnableIccColorManagement != old.EnableIccColorManagement;
+            settings.EnableIccColorManagement != old.EnableIccColorManagement ||
+            settings.WallpaperVideoFpsLimit != old.WallpaperVideoFpsLimit;
         var audioChanged =
             settings.WallpaperAudioEnabled != old.WallpaperAudioEnabled ||
             Math.Abs(settings.WallpaperVolume - old.WallpaperVolume) > 0.01;
@@ -2790,6 +2894,7 @@ public sealed class RadioRuntime : IDisposable
             if (trackChanged)
             {
                 _manualOverride = false;
+                _isDesktopPreview = false;
                 CancelAppleOriginalMatch();
                 RadioLog.Info($"播放：{Describe(identity)}");
 

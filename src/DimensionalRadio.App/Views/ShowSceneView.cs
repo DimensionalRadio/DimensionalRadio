@@ -19,8 +19,7 @@ public sealed class ShowSceneView : Canvas
 {
     public const double StageWidth = 1600;
     public const double StageHeight = 900;
-    private const double LyricsPanelDesignWidth = 780;
-    private const double LyricsPanelDesignHeight = 420;
+    private const double LyricsPanelDesignWidth = 540;
 
     private const double DefaultAccentR = 0x7F, DefaultAccentG = 0xB6, DefaultAccentB = 0xFF;
 
@@ -29,6 +28,28 @@ public sealed class ShowSceneView : Canvas
     private static readonly Typeface BoldFace = new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
     private static readonly Typeface IconFace = new(new FontFamily("Segoe MDL2 Assets"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
     private static readonly Typeface MonoFace = new(new FontFamily("Cascadia Mono, Consolas"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+
+    private static readonly LinearGradientBrush BrandLogoGradient = CreateBrandLogoGradient();
+    private static readonly SolidColorBrush LogoBarDimBrush = CreateFrozenBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LogoBarBrightBrush = CreateFrozenBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LogoBorderBrush = CreateFrozenBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF));
+
+    private static LinearGradientBrush CreateBrandLogoGradient()
+    {
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x5A, 0xB8, 0xFF), 0));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x6E, 0x78, 0xFF), 0.52));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x9B, 0x63, 0xFF), 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
 
     private sealed class PluginHost
     {
@@ -41,6 +62,8 @@ public sealed class ShowSceneView : Canvas
         public string Style = string.Empty;
         public string Accent = string.Empty;
         public ILyricsShowPanel? Lyrics;
+        public Grid? LyricsDesign;
+        public FrameworkElement? LyricsRoot;
         public bool ShowTranslation = true;
         public bool ShowRomanization = true;
         public bool ShowBackground = true;
@@ -104,6 +127,9 @@ public sealed class ShowSceneView : Canvas
 
     private object? _panelSource;
     private System.Windows.Threading.DispatcherTimer? _animTimer;
+    private double _coverSpinAngle;
+    private long _lastSpinTick;
+    private long _lastIdleClockTick;
     private readonly Dictionary<string, PluginHost> _pluginHosts = new();
     private readonly Dictionary<string, ImageHost> _imageHosts = new();
     // 插件没装时，频谱和歌词面板的位置放一块提示，不然画布上只剩一片空白。
@@ -120,6 +146,9 @@ public sealed class ShowSceneView : Canvas
 
     /// <summary>没有歌词或媒体时画示例文字，只给编辑器用，真实舞台上没数据就不画。</summary>
     public bool UseSampleText { get; set; }
+
+    /// <summary>离线预览用：插件面板缺失时不画“需要插件”文字，改画示例歌词墙/频谱图。</summary>
+    public bool RenderPluginPlaceholdersAsSample { get; set; }
 
     public ShowScene? Scene
     {
@@ -260,6 +289,13 @@ public sealed class ShowSceneView : Canvas
                     // 插件装回来了，之前的缺插件提示就撤掉。
                     _missingHosts.Remove(element.Id);
                     hostRoot = pluginHost.Root;
+                }
+                else if (RenderPluginPlaceholdersAsSample)
+                {
+                    var sampleLayer = new SceneLayer(this, [element]);
+                    ApplyShadow(sampleLayer, element);
+                    nextChildren.Add(sampleLayer);
+                    continue;
                 }
                 else
                 {
@@ -519,28 +555,32 @@ public sealed class ShowSceneView : Canvas
 
             // 频谱内容自带固定宽高，套 Viewbox 才能跟着元素框缩放。
             // 歌词面板内部是 Canvas，期望尺寸是 0，不能直接丢进 Viewbox。
-            // 先放进 780×420 的设计框，再整块等比缩放到元素大小，拉大拉小字号都会跟着变。
+            // 按元素真实宽高比动态计算设计框高度，既避免上下留白，也让字号随元素框舒适放大。
             UIElement hosted;
+            Grid? lyricsDesign = null;
+            FrameworkElement? lyricsRoot = null;
             if (element.Kind == ShowElementKind.LyricsPanel)
             {
-                if (content is FrameworkElement lyricsRoot)
+                var designHeight = ComputeLyricsDesignHeight(element);
+                if (content is FrameworkElement rootElement)
                 {
+                    lyricsRoot = rootElement;
                     lyricsRoot.Width = LyricsPanelDesignWidth;
-                    lyricsRoot.Height = LyricsPanelDesignHeight;
+                    lyricsRoot.Height = designHeight;
                     lyricsRoot.HorizontalAlignment = HorizontalAlignment.Stretch;
                     lyricsRoot.VerticalAlignment = VerticalAlignment.Stretch;
                 }
 
-                var design = new Grid
+                lyricsDesign = new Grid
                 {
                     Width = LyricsPanelDesignWidth,
-                    Height = LyricsPanelDesignHeight,
+                    Height = designHeight,
                     ClipToBounds = true
                 };
-                design.Children.Add(content);
+                lyricsDesign.Children.Add(content);
                 hosted = new Viewbox
                 {
-                    Child = design,
+                    Child = lyricsDesign,
                     Stretch = Stretch.Uniform,
                     StretchDirection = StretchDirection.Both
                 };
@@ -570,7 +610,9 @@ public sealed class ShowSceneView : Canvas
                 Scale = scale,
                 Rotate = rotate,
                 Translate = translate,
-                Lyrics = panel as ILyricsShowPanel
+                Lyrics = panel as ILyricsShowPanel,
+                LyricsDesign = lyricsDesign,
+                LyricsRoot = lyricsRoot
             };
             _pluginHosts[element.Id] = host;
         }
@@ -581,10 +623,14 @@ public sealed class ShowSceneView : Canvas
             host.Style = element.SpectrumStyle;
         }
 
-        if (element.Kind == ShowElementKind.Spectrum && !string.Equals(host.Accent, element.Color, StringComparison.OrdinalIgnoreCase))
+        if (element.Kind == ShowElementKind.Spectrum)
         {
-            if (host.Panel is IShowPanelAccent accent) accent.SetAccent(element.Color);
-            host.Accent = element.Color;
+            var resolvedAccent = ResolveAccentHex(element.Color);
+            if (!string.Equals(host.Accent, resolvedAccent, StringComparison.OrdinalIgnoreCase))
+            {
+                if (host.Panel is IShowPanelAccent accent) accent.SetAccent(resolvedAccent);
+                host.Accent = resolvedAccent;
+            }
         }
 
         if (element.Kind == ShowElementKind.LyricsPanel && host.Panel is ILyricsShowPanelOptions lyricsOptions)
@@ -603,6 +649,18 @@ public sealed class ShowSceneView : Canvas
             }
         }
 
+        if (element.Kind == ShowElementKind.LyricsPanel && host.LyricsDesign is not null)
+        {
+            var designHeight = ComputeLyricsDesignHeight(element);
+            host.LyricsDesign.Width = LyricsPanelDesignWidth;
+            host.LyricsDesign.Height = designHeight;
+            if (host.LyricsRoot is not null)
+            {
+                host.LyricsRoot.Width = LyricsPanelDesignWidth;
+                host.LyricsRoot.Height = designHeight;
+            }
+        }
+
         host.Element = element;
         host.Root.Width = Math.Max(1, element.Width);
         host.Root.Height = Math.Max(1, element.Height);
@@ -611,6 +669,9 @@ public sealed class ShowSceneView : Canvas
             host.Lyrics.Render(lyricsFrame);
         return host;
     }
+
+    private static double ComputeLyricsDesignHeight(ShowSceneElement element) =>
+        Math.Clamp(LyricsPanelDesignWidth * (Math.Max(1, element.Height) / Math.Max(1, element.Width)), 220, 720);
 
     private void UpdatePluginHostVisual(PluginHost host)
     {
@@ -642,6 +703,8 @@ public sealed class ShowSceneView : Canvas
         {
             foreach (var child in Children)
                 if (child is SceneLayer layer) layer.InvalidateVisual();
+            if (e.PropertyName is "CoverAccentHex" or "Scene" or null)
+                UpdateSpectrumAccents();
             var lyricsFrame = DataLyricsPanel();
             foreach (var host in _pluginHosts.Values)
             {
@@ -653,6 +716,18 @@ public sealed class ShowSceneView : Canvas
                 UpdateImageHostVisual(host);
             foreach (var host in _missingHosts.Values)
                 UpdateMissingHostVisual(host);
+        }
+    }
+
+    private void UpdateSpectrumAccents()
+    {
+        foreach (var host in _pluginHosts.Values)
+        {
+            if (host.Element is not { Kind: ShowElementKind.Spectrum } element) continue;
+            var resolvedAccent = ResolveAccentHex(element.Color);
+            if (string.Equals(host.Accent, resolvedAccent, StringComparison.OrdinalIgnoreCase)) continue;
+            if (host.Panel is IShowPanelAccent accent) accent.SetAccent(resolvedAccent);
+            host.Accent = resolvedAccent;
         }
     }
 
@@ -712,6 +787,12 @@ public sealed class ShowSceneView : Canvas
                         case ShowElementKind.Lyrics:
                             DrawLyrics(dc, element, width, height, pixelsPerDip);
                             break;
+                        case ShowElementKind.LyricsPanel:
+                            DrawSampleLyricsPanel(dc, element, width, height, pixelsPerDip);
+                            break;
+                        case ShowElementKind.Spectrum:
+                            DrawSampleSpectrum(dc, element, width, height, accent);
+                            break;
                         case ShowElementKind.Progress:
                             DrawProgress(dc, element, width, height, accent, pixelsPerDip);
                             break;
@@ -741,6 +822,9 @@ public sealed class ShowSceneView : Canvas
                             break;
                         case ShowElementKind.SealTape:
                             DrawSealTape(dc, element, width, height, pixelsPerDip);
+                            break;
+                        case ShowElementKind.BrandLogo:
+                            DrawBrandLogo(dc, element, width, height);
                             break;
                     }
 
@@ -824,18 +908,34 @@ public sealed class ShowSceneView : Canvas
         dc.PushClip(geometry);
         try
         {
-            var cover = DataImage("Cover");
-            if (cover is not null)
-                DrawImageFilled(dc, cover, imageRect);
-            else
-                DrawCoverPlaceholder(dc, width, height, pixelsPerDip);
+            var rotated = false;
+            if (element.SpinWhenPlaying)
+            {
+                dc.PushTransform(new RotateTransform(
+                    _coverSpinAngle,
+                    imageRect.X + imageRect.Width / 2,
+                    imageRect.Y + imageRect.Height / 2));
+                rotated = true;
+            }
+            try
+            {
+                var cover = DataImage("Cover");
+                if (cover is not null)
+                    DrawImageFilled(dc, cover, imageRect);
+                else
+                    DrawCoverPlaceholder(dc, width, height, pixelsPerDip);
+            }
+            finally
+            {
+                if (rotated) dc.Pop();
+            }
         }
         finally
         {
             dc.Pop();
         }
 
-        var frameColor = ParseColor(element.Color, Color.FromRgb(0xF5, 0xC8, 0x00));
+        var frameColor = ResolveColor(element.Color, Color.FromRgb(0xF5, 0xC8, 0x00));
         if (style is "Frame" or "RoundedFrame")
         {
             DrawCornerFrame(dc, width, height, frameColor);
@@ -901,7 +1001,7 @@ public sealed class ShowSceneView : Canvas
     /// <summary>封条：一条纯色横带，中间写字，斜着贴就靠元素自己的旋转。</summary>
     private void DrawSealTape(DrawingContext dc, ShowSceneElement element, double width, double height, double pixelsPerDip)
     {
-        var tape = ParseColor(element.Color, Color.FromRgb(0xF5, 0xC8, 0x00));
+        var tape = ResolveColor(element.Color, Color.FromRgb(0xF5, 0xC8, 0x00));
         dc.DrawRectangle(new SolidColorBrush(tape), null, new Rect(0, 0, width, height));
 
         var text = string.IsNullOrWhiteSpace(element.Text) ? "DO NOT CROSS" : element.Text;
@@ -942,7 +1042,7 @@ public sealed class ShowSceneView : Canvas
         double fontSize, Typeface face, double pixelsPerDip, double maxOpacity)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
-        var color = ParseColor(element.Color, Colors.White);
+        var color = ResolveColor(element.Color, Colors.White);
         var brush = new SolidColorBrush(WithAlpha(color, (byte)Math.Round(0xB8 * maxOpacity)));
         if (maxOpacity >= 0.99) brush = new SolidColorBrush(color);
         var formatted = MakeLine(text, fontSize, brush, face, ParseAlignment(element.Alignment), width, pixelsPerDip);
@@ -964,7 +1064,7 @@ public sealed class ShowSceneView : Canvas
 
         var fontSize = element.FontSize <= 0 ? 42 : element.FontSize;
         var alignment = ParseAlignment(element.Alignment);
-        var color = ParseColor(element.Color, Colors.White);
+        var color = ResolveColor(element.Color, Colors.White);
         var regular = ResolveFace(element, RegularFace);
         var bold = ResolveFace(element, SemiBoldFace);
         var lines = new List<(FormattedText Text, double GapBefore)>();
@@ -990,10 +1090,99 @@ public sealed class ShowSceneView : Canvas
         }
     }
 
+    private void DrawSampleLyricsPanel(DrawingContext dc, ShowSceneElement element, double width, double height, double pixelsPerDip)
+    {
+        var alignment = ParseAlignment(element.Alignment);
+        var color = ResolveColor(element.Color, Colors.White);
+        var regular = ResolveFace(element, RegularFace);
+        var bold = ResolveFace(element, SemiBoldFace);
+        var mainSize = Math.Clamp(Math.Min(width * 0.048, height * 0.072), 20, 34);
+        var subSize = mainSize * 0.56;
+        var romaSize = mainSize * 0.44;
+        var padX = Math.Clamp(width * 0.04, 12, 28);
+        var textWidth = Math.Max(1, width - padX * 2);
+
+        var lines = new List<(FormattedText Text, double GapBefore)>
+        {
+            (MakeLine("星光落在窗沿上", mainSize * 0.78, new SolidColorBrush(WithAlpha(color, 0x52)), regular, alignment, textWidth, pixelsPerDip), 0)
+        };
+        if (element.ShowRomanization)
+            lines.Add((MakeLine("hoshikage ga madobe ni ochite", romaSize, new SolidColorBrush(WithAlpha(color, 0x8A)), regular, alignment, textWidth, pixelsPerDip), mainSize * 0.55));
+        lines.Add((MakeLine("这一句正在随旋律轻轻亮起", mainSize, new SolidColorBrush(color), bold, alignment, textWidth, pixelsPerDip),
+            element.ShowRomanization ? mainSize * 0.14 : mainSize * 0.55));
+        if (element.ShowTranslation)
+            lines.Add((MakeLine("译文与和声会在这里柔和呈现", subSize, new SolidColorBrush(WithAlpha(color, 0xB8)), regular, alignment, textWidth, pixelsPerDip), mainSize * 0.18));
+        lines.Add((MakeLine("晚风吹过静谧的街角", mainSize * 0.78, new SolidColorBrush(WithAlpha(color, 0x58)), regular, alignment, textWidth, pixelsPerDip), mainSize * 0.62));
+        lines.Add((MakeLine("把未完的心事留在副歌里", mainSize * 0.78, new SolidColorBrush(WithAlpha(color, 0x38)), regular, alignment, textWidth, pixelsPerDip), mainSize * 0.42));
+
+        var totalHeight = lines.Sum(l => l.Text.Height + l.GapBefore);
+        var y = Math.Max(8, (height - totalHeight) / 2);
+        foreach (var (line, gap) in lines)
+        {
+            y += gap;
+            if (y + line.Height > height + 4) break;
+            dc.DrawText(line, new Point(padX, y));
+            y += line.Height;
+        }
+    }
+
+    private void DrawSampleSpectrum(DrawingContext dc, ShowSceneElement element, double width, double height, Color accent)
+    {
+        var color = ResolveColor(element.Color, accent);
+        var count = Math.Clamp(element.BarCount <= 0 ? 36 : element.BarCount, 12, 72);
+        var style = element.SpectrumStyle ?? "镜像柱";
+        var step = width / count;
+
+        if (style.Contains("叠浪", StringComparison.Ordinal))
+        {
+            for (var wave = 0; wave < 2; wave++)
+            {
+                var geo = new StreamGeometry();
+                using (var ctx = geo.Open())
+                {
+                    ctx.BeginFigure(new Point(0, height), true, true);
+                    for (var i = 0; i <= count; i++)
+                    {
+                        var t = i / (double)count;
+                        var amp = 0.25 + 0.5 * Math.Abs(Math.Sin(t * Math.PI * (2.6 + wave * 0.8) + wave * 1.1));
+                        var y = height - amp * height * (wave == 0 ? 0.82 : 0.55);
+                        ctx.LineTo(new Point(t * width, y), true, true);
+                    }
+                    ctx.LineTo(new Point(width, height), true, true);
+                }
+                geo.Freeze();
+                dc.DrawGeometry(new SolidColorBrush(WithAlpha(color, wave == 0 ? (byte)0x55 : (byte)0x90)), null, geo);
+            }
+            return;
+        }
+
+        var isLine = style.Contains("细线", StringComparison.Ordinal);
+        var isMirror = style.Contains("镜像", StringComparison.Ordinal);
+        var barWidth = isLine ? Math.Max(1.8, step * 0.26) : Math.Max(2.5, step * 0.56);
+        var brush = new SolidColorBrush(color);
+        var glowBrush = new SolidColorBrush(WithAlpha(color, 0x38));
+        var isGlow = style.Contains("辉光", StringComparison.Ordinal);
+
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)Math.Max(1, count - 1);
+            var env = Math.Sin(t * Math.PI);
+            var amp = 0.14 + 0.8 * env * (0.45 + 0.55 * Math.Abs(Math.Sin(i * 0.62 + 0.4)));
+            var barH = Math.Max(4, height * amp * (isMirror ? 0.92 : 0.88));
+            var x = i * step + (step - barWidth) / 2;
+            var y = isMirror ? (height - barH) / 2 : height - barH;
+            var radius = Math.Min(barWidth / 2, barH / 2);
+
+            if (isGlow)
+                dc.DrawRoundedRectangle(glowBrush, null, new Rect(x - 2, y - 3, barWidth + 4, barH + 6), radius + 1.5, radius + 1.5);
+            dc.DrawRoundedRectangle(brush, null, new Rect(x, y, barWidth, barH), radius, radius);
+        }
+    }
+
     private void DrawProgress(DrawingContext dc, ShowSceneElement element, double width, double height, Color accent, double pixelsPerDip)
     {
         var fraction = Math.Clamp(DataDouble("Fraction"), 0, 1);
-        var color = ParseColor(element.Color, accent);
+        var color = ResolveColor(element.Color, accent);
         var showTimes = element.ShowTimes && height >= 26;
         var timeSize = Math.Min(16, Math.Max(11, element.FontSize <= 0 ? 13 : Math.Min(16, element.FontSize)));
         var timeHeight = showTimes ? timeSize * 1.5 : 0;
@@ -1032,7 +1221,7 @@ public sealed class ShowSceneView : Canvas
     private void DrawHeader(DrawingContext dc, ShowSceneElement element, double width, double height, Color accent, double pixelsPerDip)
     {
         var fontSize = element.FontSize <= 0 ? 17 : element.FontSize;
-        var color = ParseColor(element.Color, Colors.White);
+        var color = ResolveColor(element.Color, Colors.White);
         var name = DataString("ShowName");
         if (string.IsNullOrWhiteSpace(name)) name = "次元电台";
         var english = DataString("ShowEnglishName");
@@ -1086,7 +1275,7 @@ public sealed class ShowSceneView : Canvas
     private void DrawShowTitle(DrawingContext dc, ShowSceneElement element, double width, double height, double pixelsPerDip)
     {
         var fontSize = element.FontSize <= 0 ? 17 : element.FontSize;
-        var color = ParseColor(element.Color, Colors.White);
+        var color = ResolveColor(element.Color, Colors.White);
         var name = DataString("ShowName");
         if (string.IsNullOrWhiteSpace(name)) name = "次元电台";
         var english = DataString("ShowEnglishName");
@@ -1127,7 +1316,7 @@ public sealed class ShowSceneView : Canvas
         }
 
         var fontSize = element.FontSize <= 0 ? 12 : element.FontSize;
-        var color = ParseColor(element.Color, Colors.White);
+        var color = ResolveColor(element.Color, Colors.White);
         var alignment = ParseAlignment(element.Alignment);
         var textBrush = new SolidColorBrush(Color.FromArgb(0xB8, color.R, color.G, color.B));
         var formatted = MakeLine(state, fontSize, textBrush, SemiBoldFace, alignment, Math.Max(1, width - 16), pixelsPerDip);
@@ -1156,7 +1345,7 @@ public sealed class ShowSceneView : Canvas
         var text = element.Text;
         if (string.IsNullOrWhiteSpace(text)) return;
         var fontSize = element.FontSize <= 0 ? 32 : element.FontSize;
-        var brush = new SolidColorBrush(ParseColor(element.Color, Colors.White));
+        var brush = new SolidColorBrush(ResolveColor(element.Color, Colors.White));
         var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
             ResolveFace(element, RegularFace), Math.Max(1, fontSize), brush, pixelsPerDip)
         {
@@ -1188,16 +1377,16 @@ public sealed class ShowSceneView : Canvas
         double fontSize, Typeface face, double pixelsPerDip)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
-        var brush = new SolidColorBrush(ParseColor(element.Color, Colors.White));
+        var brush = new SolidColorBrush(ResolveColor(element.Color, Colors.White));
         var formatted = MakeLine(text, fontSize, brush, face, ParseAlignment(element.Alignment), width, pixelsPerDip);
         dc.DrawText(formatted, new Point(0, Math.Max(0, (height - formatted.Height) / 2)));
     }
 
-    private static Color ResolveVinylColor(ShowSceneElement element) => element.CoverStyle switch
+    private Color ResolveVinylColor(ShowSceneElement element) => element.CoverStyle switch
     {
         "Black" => Color.FromRgb(0x1C, 0x1C, 0x22),
         "White" => Color.FromRgb(0xF1, 0xED, 0xF6),
-        _ => ParseColor(ShowVinylColors.Normalize(element.Color), Color.FromRgb(0xF1, 0xED, 0xF6))
+        _ => ResolveColor(ShowVinylColors.Normalize(element.Color), Color.FromRgb(0xF1, 0xED, 0xF6))
     };
 
     private static Color MixVinyl(Color from, Color to, double amount)
@@ -1285,7 +1474,9 @@ public sealed class ShowSceneView : Canvas
 
     private void UpdateAnimTimer(ShowScene scene)
     {
-        var needsFast = scene.Elements.Any(e => e.IsVisible && e.Kind is ShowElementKind.HoloRing or ShowElementKind.VinylRecord);
+        var needsFast = scene.Elements.Any(e => e.IsVisible && (
+            e.Kind is ShowElementKind.HoloRing or ShowElementKind.VinylRecord or ShowElementKind.BrandLogo
+            || (e.Kind == ShowElementKind.Cover && e.SpinWhenPlaying)));
         var needsSlow = !needsFast && scene.Elements.Any(e => e.IsVisible && e.Kind is ShowElementKind.Clock or ShowElementKind.Date);
 
         if (!needsFast && !needsSlow)
@@ -1313,6 +1504,7 @@ public sealed class ShowSceneView : Canvas
 
     private void StopAnimTimer()
     {
+        _lastSpinTick = 0;
         if (_animTimer is null) return;
         _animTimer.Stop();
         _animTimer.Tick -= OnAnimTimerTick;
@@ -1327,8 +1519,91 @@ public sealed class ShowSceneView : Canvas
             return;
         }
 
+        var now = Environment.TickCount64;
+        var playing = DataBool("IsPlaying");
+        if (_lastSpinTick > 0 && playing)
+        {
+            var dt = Math.Clamp(now - _lastSpinTick, 0, 120);
+            _coverSpinAngle = (_coverSpinAngle + dt * 0.024) % 360;
+        }
+        _lastSpinTick = now;
+
+        // 暂停且无常转全息光环时，仅按 1 秒节流刷新时钟/日期，避免 30fps 空转重绘。
+        if (!playing && !_scene.Elements.Any(el => el.IsVisible && el.Kind == ShowElementKind.HoloRing))
+        {
+            var hasClock = _scene.Elements.Any(el => el.IsVisible && el.Kind is ShowElementKind.Clock or ShowElementKind.Date);
+            if (!hasClock) return;
+            if (now - _lastIdleClockTick < 1000) return;
+            _lastIdleClockTick = now;
+        }
+
         foreach (var child in Children)
             if (child is SceneLayer layer) layer.InvalidateVisual();
+    }
+
+    private void DrawBrandLogo(DrawingContext dc, ShowSceneElement element, double width, double height)
+    {
+        var side = Math.Min(width, height);
+        if (side < 8) return;
+
+        var left = (width - side) / 2;
+        var top = (height - side) / 2;
+        var radius = side * (12.0 / 38.0);
+        var unit = side / 38.0;
+
+        Brush bg;
+        var raw = element.Color?.Trim();
+        if (string.IsNullOrEmpty(raw) || string.Equals(raw, "brand", StringComparison.OrdinalIgnoreCase))
+        {
+            bg = BrandLogoGradient;
+        }
+        else
+        {
+            var baseColor = ResolveColor(raw, Color.FromRgb(0x6E, 0x78, 0xFF));
+            var custom = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            custom.GradientStops.Add(new GradientStop(MixVinyl(baseColor, Colors.White, 0.22), 0));
+            custom.GradientStops.Add(new GradientStop(baseColor, 0.52));
+            custom.GradientStops.Add(new GradientStop(MixVinyl(baseColor, Colors.Black, 0.22), 1));
+            custom.Freeze();
+            bg = custom;
+        }
+
+        var borderPen = new Pen(LogoBorderBrush, Math.Max(0.8, unit));
+        borderPen.Freeze();
+        dc.DrawRoundedRectangle(bg, borderPen, new Rect(left, top, side, side), radius, radius);
+
+        var playing = DataBool("IsPlaying");
+        var tick = Environment.TickCount64;
+
+        static double Wave(long now, double min, double max, double periodMs)
+        {
+            var phase = (now % periodMs) / periodMs;
+            var t = 0.5 - 0.5 * Math.Cos(phase * Math.PI * 2);
+            return min + (max - min) * t;
+        }
+
+        var barW = 3.0 * unit;
+        var gap = 3.0 * unit;
+        var barR = 1.5 * unit;
+        var startX = left + (side - (barW * 3 + gap * 2)) / 2;
+        var centerY = top + side / 2;
+
+        ReadOnlySpan<(double BaseH, SolidColorBrush Brush, double Min, double Max, double Period)> bars =
+        [
+            (10.0, LogoBarDimBrush, 0.55, 1.25, 1240),
+            (18.0, LogoBarBrightBrush, 1.00, 0.48, 960),
+            (13.0, LogoBarDimBrush, 0.60, 1.20, 1120)
+        ];
+
+        for (var i = 0; i < bars.Length; i++)
+        {
+            var b = bars[i];
+            var scaleY = playing ? Wave(tick, b.Min, b.Max, b.Period) : 1.0;
+            var barH = Math.Max(barW, b.BaseH * unit * scaleY);
+            var x = startX + i * (barW + gap);
+            var y = centerY - barH / 2;
+            dc.DrawRoundedRectangle(b.Brush, null, new Rect(x, y, barW, barH), barR, barR);
+        }
     }
 
     private void DrawHoloRing(DrawingContext dc, ShowSceneElement element, double width, double height, Color accent)
@@ -1336,7 +1611,7 @@ public sealed class ShowSceneView : Canvas
         var size = Math.Min(width, height);
         if (size < 4) return;
 
-        var color = ParseColor(element.Color, accent);
+        var color = ResolveColor(element.Color, accent);
         var center = new Point(width / 2, height / 2);
         var angle = Environment.TickCount64 * 0.018 % 360;
 
@@ -1381,10 +1656,10 @@ public sealed class ShowSceneView : Canvas
         }
     }
 
-    private static void DrawGlow(DrawingContext dc, ShowSceneElement element, double width, double height, Color accent)
+    private void DrawGlow(DrawingContext dc, ShowSceneElement element, double width, double height, Color accent)
     {
         var fallback = WithAlpha(accent, 0xFF);
-        var color = ParseColor(element.Color, fallback);
+        var color = ResolveColor(element.Color, fallback);
         var brush = new RadialGradientBrush
         {
             Center = new Point(0.5, 0.5),
@@ -1398,11 +1673,11 @@ public sealed class ShowSceneView : Canvas
         dc.DrawEllipse(brush, null, new Point(width / 2, height / 2), width / 2, height / 2);
     }
 
-    private static void DrawWarningTape(DrawingContext dc, ShowSceneElement element, double width, double height)
+    private void DrawWarningTape(DrawingContext dc, ShowSceneElement element, double width, double height)
     {
         var radius = Math.Clamp(element.CornerRadius, 0, Math.Min(width, height) / 2);
         var clip = new RectangleGeometry(new Rect(0, 0, width, height), radius, radius);
-        var stripeColor = ParseColor(element.Color, Color.FromRgb(0xF5, 0xC8, 0x00));
+        var stripeColor = ResolveColor(element.Color, Color.FromRgb(0xF5, 0xC8, 0x00));
         var background = new LinearGradientBrush
         {
             StartPoint = new Point(0, 0),
@@ -1438,9 +1713,9 @@ public sealed class ShowSceneView : Canvas
         }
     }
 
-    private static void DrawRectangleShape(DrawingContext dc, ShowSceneElement element, double width, double height)
+    private void DrawRectangleShape(DrawingContext dc, ShowSceneElement element, double width, double height)
     {
-        var color = ParseColor(element.Color, Color.FromRgb(0x7F, 0xB6, 0xFF));
+        var color = ResolveColor(element.Color, Color.FromRgb(0x7F, 0xB6, 0xFF));
         var radius = Math.Clamp(element.CornerRadius, 0, Math.Min(width, height) / 2);
         dc.DrawRoundedRectangle(new SolidColorBrush(color), null, new Rect(0, 0, width, height), radius, radius);
     }
@@ -1458,7 +1733,7 @@ public sealed class ShowSceneView : Canvas
         };
     }
 
-    private static void ApplyShadow(UIElement visual, ShowSceneElement element)
+    private void ApplyShadow(UIElement visual, ShowSceneElement element)
     {
         if (!element.ShadowEnabled)
         {
@@ -1466,7 +1741,7 @@ public sealed class ShowSceneView : Canvas
             return;
         }
 
-        var color = ParseColor(element.ShadowColor, Colors.Black);
+        var color = ResolveColor(element.ShadowColor, Colors.Black);
         var offsetX = element.ShadowOffsetX;
         var offsetY = element.ShadowOffsetY;
         var depth = Math.Sqrt(offsetX * offsetX + offsetY * offsetY);
@@ -1554,17 +1829,17 @@ public sealed class ShowSceneView : Canvas
         var face = ResolveFace(element, RegularFace);
         var formatted = MakeLine(text, fontSize, Brushes.Transparent, face, ParseAlignment(element.Alignment), width, pixelsPerDip);
         var geometry = formatted.BuildGeometry(new Point(0, Math.Max(0, (height - formatted.Height) / 2)));
-        var pen = new Pen(new SolidColorBrush(ParseColor(element.StrokeColor, Colors.White)), Math.Max(0.5, element.StrokeThickness))
+        var pen = new Pen(new SolidColorBrush(ResolveColor(element.StrokeColor, Colors.White)), Math.Max(0.5, element.StrokeThickness))
         {
             LineJoin = PenLineJoin.Round
         };
         dc.DrawGeometry(null, pen, geometry);
     }
 
-    private static void DrawElementBorder(DrawingContext dc, ShowSceneElement element, double width, double height)
+    private void DrawElementBorder(DrawingContext dc, ShowSceneElement element, double width, double height)
     {
         var thickness = Math.Max(0.5, element.BorderThickness);
-        var pen = new Pen(new SolidColorBrush(ParseColor(element.BorderColor, Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF))), thickness);
+        var pen = new Pen(new SolidColorBrush(ResolveColor(element.BorderColor, Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF))), thickness);
         var inset = thickness / 2;
         dc.DrawRoundedRectangle(null, pen, new Rect(inset, inset, Math.Max(0, width - thickness), Math.Max(0, height - thickness)),
             Math.Max(0, element.CornerRadius), Math.Max(0, element.CornerRadius));
@@ -1697,6 +1972,80 @@ public sealed class ShowSceneView : Canvas
             StageSnapshot snapshot when property == "Cover" => snapshot.Cover,
             _ => null
         };
+    }
+
+    private Color CurrentAccent() => ParseAccent(DataString("CoverAccentHex"));
+
+    private string ResolveAccentHex(string? value)
+    {
+        if (!TryResolveAccentToken(value, out var color)) return value ?? string.Empty;
+        return $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+    }
+
+    private Color ResolveColor(string? value, Color fallback)
+    {
+        if (TryResolveAccentToken(value, out var tokenColor)) return tokenColor;
+        return TryParseColor(value, out var color) ? color : fallback;
+    }
+
+    /// <summary>
+    /// 解析动态专辑主色令牌：accent（原色）、accent-deep（浅底压暗保证可读）、
+    /// accent-bright（深底提亮保证鲜明），均支持可选 :AA 十六进制透明度后缀。
+    /// </summary>
+    private bool TryResolveAccentToken(string? value, out Color color)
+    {
+        color = default;
+        if (string.IsNullOrWhiteSpace(value)) return false;
+
+        var trimmed = value.Trim();
+        byte alpha = 0xFF;
+        var colon = trimmed.IndexOf(':');
+        string name;
+        if (colon >= 0)
+        {
+            name = trimmed[..colon];
+            var alphaHex = trimmed[(colon + 1)..];
+            if (alphaHex.Length != 2 || !byte.TryParse(alphaHex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out alpha))
+                return false;
+        }
+        else
+        {
+            name = trimmed;
+        }
+
+        Color resolved;
+        if (string.Equals(name, "accent", StringComparison.OrdinalIgnoreCase))
+            resolved = CurrentAccent();
+        else if (string.Equals(name, "accent-deep", StringComparison.OrdinalIgnoreCase))
+            resolved = EnsureReadableAccent(CurrentAccent(), forLightBackground: true);
+        else if (string.Equals(name, "accent-bright", StringComparison.OrdinalIgnoreCase))
+            resolved = EnsureReadableAccent(CurrentAccent(), forLightBackground: false);
+        else
+            return false;
+
+        color = WithAlpha(resolved, alpha);
+        return true;
+    }
+
+    private static Color EnsureReadableAccent(Color c, bool forLightBackground)
+    {
+        var lum = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+        if (forLightBackground)
+        {
+            if (lum <= 0.42) return c;
+            var factor = 0.42 / lum;
+            return Color.FromRgb(
+                (byte)Math.Clamp(Math.Round(c.R * factor), 0, 255),
+                (byte)Math.Clamp(Math.Round(c.G * factor), 0, 255),
+                (byte)Math.Clamp(Math.Round(c.B * factor), 0, 255));
+        }
+
+        if (lum >= 0.48) return c;
+        var lift = Math.Clamp((0.48 - lum) / Math.Max(0.01, 1.0 - lum), 0, 0.72);
+        return Color.FromRgb(
+            (byte)Math.Clamp(Math.Round(c.R + (255 - c.R) * lift), 0, 255),
+            (byte)Math.Clamp(Math.Round(c.G + (255 - c.G) * lift), 0, 255),
+            (byte)Math.Clamp(Math.Round(c.B + (255 - c.B) * lift), 0, 255));
     }
 
     private static Color ParseAccent(string? hex)

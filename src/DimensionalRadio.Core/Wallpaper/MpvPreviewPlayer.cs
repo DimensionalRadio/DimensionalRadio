@@ -89,11 +89,11 @@ public sealed class MpvPreviewPlayer : IDisposable
             interop.SetOption("terminal", "no");
             interop.SetOption("keep-open", "yes");
 
-            // 网络流要自己带请求头，不然 B 站 CDN 直接给 403。
-            interop.SetOption("referrer", Referer);
+            // 网络流带桌面浏览器 UA；Referer 仅在播放 B 站流时按 URL 动态设置，避免误发给 QQ 闪传等源引发 400。
             interop.SetOption("user-agent", BrowserUa);
-            if (!string.IsNullOrWhiteSpace(_cookie))
-                interop.SetOption("http-header-fields", "Cookie: " + _cookie);
+            var safeCookie = SanitizeHeaderValue(_cookie);
+            if (!string.IsNullOrWhiteSpace(safeCookie))
+                interop.SetOption("http-header-fields", "Cookie: " + safeCookie);
             interop.SetOption("load-scripts", "no");
             interop.SetOption("ytdl", "no");
 
@@ -119,15 +119,45 @@ public sealed class MpvPreviewPlayer : IDisposable
                 return false;
             }
 
+            interop.RegisterDrVidStream();
             _mpv = interop;
             _hwnd = hwnd;
             return true;
         }
     }
 
-    public bool Play(string url)
+    public bool Play(string url, string? cookie = null)
     {
-        lock (_gate) return _mpv?.Command("loadfile", url, "replace") ?? false;
+        var target = DrVidPackager.IsDrVidFile(url) && File.Exists(url)
+            ? "drvid://" + Uri.EscapeDataString(Path.GetFullPath(url))
+            : url;
+        lock (_gate)
+        {
+            if (_mpv is null) return false;
+            var effectiveCookie = SanitizeHeaderValue(cookie ?? _cookie);
+            _mpv.SetProperty("http-header-fields", string.IsNullOrWhiteSpace(effectiveCookie) ? string.Empty : "Cookie: " + effectiveCookie);
+            _mpv.SetProperty("referrer", NeedsBilibiliReferer(target) ? Referer : string.Empty);
+            return _mpv.Command("loadfile", target, "replace");
+        }
+    }
+
+    private static string SanitizeHeaderValue(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? string.Empty : value.Replace("\r", string.Empty).Replace("\n", string.Empty).Trim();
+
+    private static bool IsHostOrSubdomain(string host, string domain) =>
+        host.Equals(domain, StringComparison.OrdinalIgnoreCase)
+        || host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
+
+    private static bool NeedsBilibiliReferer(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return false;
+        var host = uri.Host;
+        return IsHostOrSubdomain(host, "bilibili.com")
+               || IsHostOrSubdomain(host, "bilivideo.com")
+               || IsHostOrSubdomain(host, "bilivideo.cn")
+               || IsHostOrSubdomain(host, "bilivideo.net")
+               || IsHostOrSubdomain(host, "hdslb.com");
     }
 
     public void SetPaused(bool paused)
@@ -156,6 +186,33 @@ public sealed class MpvPreviewPlayer : IDisposable
     public bool Buffering
     {
         get { lock (_gate) return string.Equals(_mpv?.GetPropertyString("paused-for-cache"), "yes", StringComparison.OrdinalIgnoreCase); }
+    }
+
+    /// <summary>当前拉流速度（字节/秒）。</summary>
+    public double? CacheSpeedBytesPerSec
+    {
+        get { lock (_gate) return _mpv is not null && _mpv.GetPropertyDouble("cache-speed", out var value) ? value : null; }
+    }
+
+    /// <summary>缓冲是否已暂停拉流（如已缓冲满，此时速度归 0 不算慢速）。</summary>
+    public bool CacheIdle
+    {
+        get { lock (_gate) return string.Equals(_mpv?.GetPropertyString("demuxer-cache-idle"), "yes", StringComparison.OrdinalIgnoreCase); }
+    }
+
+    /// <summary>累计丢帧数（输出丢帧 + 解码丢帧）。</summary>
+    public long DroppedFrames
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_mpv is null) return 0;
+                var vo = _mpv.GetPropertyDouble("frame-drop-count", out var voDrops) ? (long)voDrops : 0;
+                var dec = _mpv.GetPropertyDouble("decoder-frame-drop-count", out var decDrops) ? (long)decDrops : 0;
+                return Math.Max(0, vo) + Math.Max(0, dec);
+            }
+        }
     }
 
     /// <summary>播到结尾了。keep-open 会停在最后一帧，用它决定按钮显示"重播"。</summary>

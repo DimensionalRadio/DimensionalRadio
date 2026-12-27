@@ -50,6 +50,7 @@ public sealed partial class ShowElementItem : ObservableObject
         ShowElementKind.Glow => "光晕",
         ShowElementKind.WarningTape => "警戒条",
         ShowElementKind.SealTape => "封条",
+        ShowElementKind.BrandLogo => "动态徽标",
         _ => "元素"
     };
 
@@ -76,6 +77,7 @@ public sealed partial class ShowElementItem : ObservableObject
         ShowElementKind.Glow => "\uE945",
         ShowElementKind.WarningTape => "\uE7BA",
         ShowElementKind.SealTape => "\uE8EC",
+        ShowElementKind.BrandLogo => "\uE8D6",
         _ => "\uE710"
     };
 
@@ -1414,6 +1416,10 @@ public sealed partial class ShowEditorViewModel : ObservableObject
                 element.FontSize = 28; element.Color = "#FFFFFF"; element.MediaField = "Album";
                 element.PulseOnBeat = false;
                 break;
+            case ShowElementKind.BrandLogo:
+                element.X = 756 + offset; element.Y = 406 + offset; element.Width = 88; element.Height = 88;
+                element.Color = string.Empty; element.PulseOnBeat = false;
+                break;
         }
         return element;
     }
@@ -1443,6 +1449,7 @@ public sealed partial class ShowEditorViewModel : ObservableObject
         ShowElementKind.Glow => "光晕",
         ShowElementKind.WarningTape => "警戒条",
         ShowElementKind.SealTape => "封条",
+        ShowElementKind.BrandLogo => "动态徽标",
         _ => "元素"
     };
 

@@ -642,7 +642,7 @@ public partial class App : Application
             if (!File.Exists(indexPath)) return;
 
             using var document = JsonDocument.Parse(File.ReadAllText(indexPath));
-            var installedMd5s = new List<string>();
+            var installedSha256s = new List<string>();
             foreach (var item in document.RootElement.EnumerateObject())
             {
                 if (!TryReadIndexString(item.Value, "path", out var path) ||
@@ -651,11 +651,11 @@ public partial class App : Application
                     !AppPaths.IsInside(AppPaths.WebWallpapersDirectory, path))
                     continue;
 
-                if (TryReadIndexString(item.Value, "md5", out var md5) && !string.IsNullOrWhiteSpace(md5))
-                    installedMd5s.Add(md5);
+                if (TryReadIndexString(item.Value, "sha256", out var sha256) && !string.IsNullOrWhiteSpace(sha256))
+                    installedSha256s.Add(sha256);
             }
 
-            WebWallpaperPackager.DeleteInstalledPackages(videoDirectory, installedMd5s);
+            WebWallpaperPackager.DeleteInstalledPackages(videoDirectory, installedSha256s);
         }
         catch (Exception exception)
         {

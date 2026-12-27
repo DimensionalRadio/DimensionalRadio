@@ -13,13 +13,15 @@ public sealed record MpvQualityOptions(
     bool EnableDeband = false,
     bool EnableFsr = false,
     bool EnableAnime4K = false,
-    bool EnableIccColorManagement = true)
+    bool EnableIccColorManagement = true,
+    WallpaperVideoFpsLimit VideoFpsLimit = WallpaperVideoFpsLimit.Unlimited)
 {
     public static MpvQualityOptions FromSettings(Storage.RadioSettings settings) =>
         new(settings.EnableVsr, settings.EnableRtxHdr, settings.EnableNis,
             settings.EnableIntelVsr, settings.EnableDeband,
             settings.EnableFsr, settings.EnableAnime4K,
-            settings.EnableIccColorManagement);
+            settings.EnableIccColorManagement,
+            settings.WallpaperVideoFpsLimit);
 }
 
 /// <summary>GPU 过载统计要记录的视频源参数。</summary>
@@ -361,22 +363,24 @@ internal sealed class MpvScreenRenderer : IWallpaperProvider
             RadioLog.Info($"libmpv(壁纸)：自适应内存策略 {string.Join(", ", applied)}");
     }
 
-    /// <summary>壁纸与预览播放器共用同一套画质增强配置（RTX/Intel VSR、RTX HDR、NIS 锐化、去色带、ICC 色彩管理）。</summary>
+    /// <summary>壁纸与预览播放器共用同一套画质增强配置（帧率上限、RTX/Intel VSR、RTX HDR、NIS 锐化、去色带、ICC 色彩管理）。</summary>
     internal static void ApplyQualityOptions(MpvInterop mpv, MpvQualityOptions quality, string targetLabel, bool deferVsrScale = false, int monitorIndex = 0)
     {
+        var vfFilters = new List<string>(2);
+        if (quality.VideoFpsLimit != WallpaperVideoFpsLimit.Unlimited)
+            vfFilters.Add($"fps={(int)quality.VideoFpsLimit}");
+
         if (deferVsrScale && (quality.EnableVsr || quality.EnableIntelVsr))
         {
             if (quality.EnableRtxHdr)
             {
                 SetOption(mpv, "target-colorspace-hint", "yes");
-                SetOption(mpv, "vf", "d3d11vpp=nvidia-true-hdr");
+                vfFilters.Add("d3d11vpp=nvidia-true-hdr");
             }
         }
         else if (quality.EnableIntelVsr && !quality.EnableVsr)
         {
-            const string filter = "d3d11vpp=scaling-mode=intel:scale=2.0";
-            SetOption(mpv, "vf", filter);
-            RadioLog.Info($"libmpv({targetLabel})：已配置画质滤镜 vf={filter}");
+            vfFilters.Add("d3d11vpp=scaling-mode=intel:scale=2.0");
         }
         else if (quality.EnableVsr || quality.EnableRtxHdr)
         {
@@ -392,9 +396,14 @@ internal sealed class MpvScreenRenderer : IWallpaperProvider
                 vppArgs.Add("nvidia-true-hdr");
             }
 
-            var filter = $"d3d11vpp={string.Join(':', vppArgs)}";
+            vfFilters.Add($"d3d11vpp={string.Join(':', vppArgs)}");
+        }
+
+        if (vfFilters.Count > 0)
+        {
+            var filter = string.Join(',', vfFilters);
             SetOption(mpv, "vf", filter);
-            RadioLog.Info($"libmpv({targetLabel})：已配置画质滤镜 vf={filter}");
+            RadioLog.Info($"libmpv({targetLabel})：已配置视频滤镜 vf={filter}");
         }
 
         if (!quality.EnableVsr && !quality.EnableIntelVsr)
@@ -696,10 +705,18 @@ internal sealed class MpvScreenRenderer : IWallpaperProvider
         int targetH,
         out string? skipReason)
     {
+        string WithFpsPrefix(string vppFilter)
+        {
+            if (quality.VideoFpsLimit == WallpaperVideoFpsLimit.Unlimited)
+                return vppFilter;
+            var fpsFilter = $"fps={(int)quality.VideoFpsLimit}";
+            return string.IsNullOrEmpty(vppFilter) ? fpsFilter : $"{fpsFilter},{vppFilter}";
+        }
+
         string SkipResult(string reason, out string? outReason)
         {
             outReason = reason;
-            return quality.EnableRtxHdr ? "d3d11vpp=nvidia-true-hdr" : string.Empty;
+            return WithFpsPrefix(quality.EnableRtxHdr ? "d3d11vpp=nvidia-true-hdr" : string.Empty);
         }
 
         if (videoW >= targetW && videoH >= targetH)
@@ -716,7 +733,7 @@ internal sealed class MpvScreenRenderer : IWallpaperProvider
         var scaleText = scale.ToString("F2", CultureInfo.InvariantCulture);
 
         if (quality.EnableIntelVsr && !quality.EnableVsr)
-            return $"d3d11vpp=scaling-mode=intel:scale={scaleText}";
+            return WithFpsPrefix($"d3d11vpp=scaling-mode=intel:scale={scaleText}");
 
         var args = new List<string>(3)
         {
@@ -724,7 +741,7 @@ internal sealed class MpvScreenRenderer : IWallpaperProvider
             $"scale={scaleText}"
         };
         if (quality.EnableRtxHdr) args.Add("nvidia-true-hdr");
-        return $"d3d11vpp={string.Join(':', args)}";
+        return WithFpsPrefix($"d3d11vpp={string.Join(':', args)}");
     }
 
     private void TearDown()

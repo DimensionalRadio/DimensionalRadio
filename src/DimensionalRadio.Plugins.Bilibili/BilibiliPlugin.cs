@@ -24,7 +24,7 @@ public sealed class BilibiliPlugin : IVideoPanelPlugin, ILoginPlugin, IOpenSourc
 
     public string PrivacyPolicy =>
         """
-        - **网络请求**：响应你主动发起的操作访问哔哩哔哩接口（视频搜索、视频信息、分P与流地址获取、扫码登录轮询）。
+        - **网络请求**：响应你主动发起的操作访问哔哩哔哩接口（视频搜索、BV 号与链接直查、视频信息、分P与流地址获取、清晰度切换重下、扫码登录轮询）。
         - **登录凭据**：扫码登录或手动填入的 Cookie 仅保存在本机，仅用于向哔哩哔哩请求你自己的数据，不会发送给任何其他服务器。
         - **本地缓存**：下载的视频仅保存在你指定的本地目录。对应网络请求受哔哩哔哩隐私政策约束。
         """;
@@ -99,6 +99,16 @@ public sealed class BilibiliPlugin : IVideoPanelPlugin, ILoginPlugin, IOpenSourc
         => DownloadCidAsync(video, PartCid(part), targetDirectory, progress, cancellationToken);
 
     public bool CanRedownload(string localPath) => TryParseBiliFileName(localPath, out _, out _);
+
+    public async Task<IReadOnlyList<string>?> GetAvailableQualitiesAsync(string localPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryParseBiliFileName(localPath, out var bvid, out var cid)) return null;
+
+        var client = Client();
+        var actualCid = cid ?? await client.GetFirstCidAsync(bvid, cancellationToken);
+        return await client.GetAvailableQualitiesAsync(bvid, actualCid, cancellationToken);
+    }
 
     /// <summary>从本地文件名（BVxxx-cid.mp4 或 BVxxx.mp4）反推视频源，按目标清晰度重新下载并替换原文件。</summary>
     public async Task<DownloadedVideo?> RedownloadQualityAsync(string localPath, string quality,

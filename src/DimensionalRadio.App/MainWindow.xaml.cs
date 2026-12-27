@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
 using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.App.Views;
 using DimensionalRadio.Core;
@@ -30,6 +31,7 @@ public partial class MainWindow : Window
     private bool _allowClose;
     private bool _isPromptingShareCode;
     private MainViewModel? _boundVm;
+    private readonly Dictionary<Type, FrameworkElement> _pageViewCache = new();
     private int _pageAnimVersion;
     private int _overlayAnimVersion;
     private int _editorAnimVersion;
@@ -73,7 +75,56 @@ public partial class MainWindow : Window
         {
             _boundVm.PropertyChanged += OnViewModelPropertyChanged;
             _boundVm.ShowEditor.PropertyChanged += OnShowEditorPropertyChanged;
+            ApplyCurrentPageView(_boundVm.CurrentPage);
         }
+        else
+        {
+            PageHost.Content = null;
+            _pageViewCache.Clear();
+        }
+    }
+
+    private FrameworkElement GetOrCreatePageView(ObservableObject page)
+    {
+        var type = page.GetType();
+        if (!_pageViewCache.TryGetValue(type, out var view))
+        {
+            view = page switch
+            {
+                DashboardViewModel => new DashboardView(),
+                LibraryViewModel => new LibraryView(),
+                ShowViewModel => new ShowView(),
+                WallpaperCenterViewModel => new WallpaperCenterView(),
+                PluginCenterViewModel => new PluginCenterView(),
+                SettingsViewModel => new SettingsView(),
+                _ => throw new NotSupportedException($"未知的主页面类型：{type.Name}")
+            };
+            _pageViewCache[type] = view;
+        }
+
+        if (!ReferenceEquals(view.DataContext, page))
+            view.DataContext = page;
+        return view;
+    }
+
+    private void ApplyCurrentPageView(ObservableObject? page)
+    {
+        if (page is null)
+        {
+            PageHost.Content = null;
+            return;
+        }
+
+        var view = GetOrCreatePageView(page);
+        if (!ReferenceEquals(PageHost.Content, view))
+            PageHost.Content = view;
+    }
+
+    private void ReleaseInactivePageViews()
+    {
+        var activeType = _boundVm?.CurrentPage?.GetType();
+        foreach (var key in _pageViewCache.Keys.Where(t => t != activeType).ToList())
+            _pageViewCache.Remove(key);
     }
 
     private void OnShowEditorPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -175,6 +226,8 @@ public partial class MainWindow : Window
         }
 
         if (e.PropertyName != nameof(MainViewModel.CurrentPage)) return;
+
+        ApplyCurrentPageView(_boundVm?.CurrentPage);
 
         // 标题与内容区双轨动画：标题立刻横向轻滑，内容等布局完成后立体舒展进场。
         PageTitleText.BeginAnimation(OpacityProperty, null);
@@ -465,6 +518,7 @@ public partial class MainWindow : Window
         App.Tray?.NotifyHidden();
 
         _boundVm?.ReleaseIdleCaches();
+        ReleaseInactivePageViews();
         ScheduleTrayWorkingSetTrim();
     }
 
@@ -544,6 +598,20 @@ public partial class MainWindow : Window
     {
         CloseQuickStagePopup();
         _boundVm?.ToggleNowPlayingCommand.Execute(null);
+    }
+
+    private void BottomPlaybackBarClicked(object sender, MouseButtonEventArgs e)
+    {
+        // 点在封面、播控按钮、播放器胶囊或展开箭头等按钮上时，交给各自命令处理，避免重复触发。
+        var node = e.OriginalSource as DependencyObject;
+        while (node is not null && !ReferenceEquals(node, BottomPlaybackBar))
+        {
+            if (node is System.Windows.Controls.Primitives.ButtonBase) return;
+            node = node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node);
+        }
+
+        _boundVm?.ToggleNowPlayingCommand.Execute(null);
+        e.Handled = true;
     }
 
     private void QuickStageExitWallpaperClicked(object sender, RoutedEventArgs e)

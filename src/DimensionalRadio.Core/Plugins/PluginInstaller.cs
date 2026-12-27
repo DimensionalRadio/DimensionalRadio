@@ -136,12 +136,8 @@ public sealed class PluginInstaller
                     if (expected is null && !IsDepsJson(entry, item.FullName))
                         throw new PluginInstallException($"安装包里有未登记的文件「{item.FullName}」，拒绝安装");
 
-                    totalExtracted += Math.Max(0, item.Length);
-                    if (totalExtracted > 256L * 1024 * 1024)
-                        throw new PluginInstallException("安装包解压后体积异常，拒绝安装");
-
                     Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
-                    item.ExtractToFile(staged, overwrite: true);
+                    ExtractEntryWithLimit(item, staged, ref totalExtracted, 256L * 1024 * 1024);
 
                     var sourceHash = Sha256OfFile(staged);
                     if (expected is not null && !string.Equals(expected, sourceHash, StringComparison.OrdinalIgnoreCase))
@@ -272,12 +268,18 @@ public sealed class PluginInstaller
         var path = AppPaths.PendingDeletePath;
         if (!File.Exists(path)) return;
 
+        var root = Path.GetFullPath(targetDirectory);
         var files = FilesOf(entry)
-            .Select(file => Path.Combine(targetDirectory, file))
+            .Select(file => Path.GetFullPath(Path.Combine(root, file)))
+            .Where(full => AppPaths.IsInside(root, full))
             .ToList();
 
-        files.Add(Path.Combine(targetDirectory,
-            (entry.File ?? string.Empty).Replace(".dll", ".deps.json", StringComparison.OrdinalIgnoreCase)));
+        if (!string.IsNullOrWhiteSpace(entry.File))
+        {
+            var depsJson = Path.GetFullPath(Path.Combine(root,
+                entry.File.Replace(".dll", ".deps.json", StringComparison.OrdinalIgnoreCase)));
+            if (AppPaths.IsInside(root, depsJson)) files.Add(depsJson);
+        }
 
         try
         {
@@ -297,12 +299,18 @@ public sealed class PluginInstaller
     /// <summary>把删不掉的文件记进待删清单，等下次启动补删。</summary>
     public void MarkForDelete(PluginEntry entry, string targetDirectory)
     {
+        var root = Path.GetFullPath(targetDirectory);
         var paths = FilesOf(entry)
-            .Select(file => Path.Combine(targetDirectory, file))
+            .Select(file => Path.GetFullPath(Path.Combine(root, file)))
+            .Where(full => AppPaths.IsInside(root, full))
             .ToList();
 
-        paths.Add(Path.Combine(targetDirectory,
-            (entry.File ?? string.Empty).Replace(".dll", ".deps.json", StringComparison.OrdinalIgnoreCase)));
+        if (!string.IsNullOrWhiteSpace(entry.File))
+        {
+            var depsJson = Path.GetFullPath(Path.Combine(root,
+                entry.File.Replace(".dll", ".deps.json", StringComparison.OrdinalIgnoreCase)));
+            if (AppPaths.IsInside(root, depsJson)) paths.Add(depsJson);
+        }
 
         MarkForDelete(paths);
     }
@@ -365,6 +373,29 @@ public sealed class PluginInstaller
         !string.IsNullOrEmpty(entry.File) &&
         string.Equals(name, entry.File.Replace(".dll", ".deps.json", StringComparison.OrdinalIgnoreCase),
             StringComparison.OrdinalIgnoreCase);
+
+    private static void ExtractEntryWithLimit(
+        ZipArchiveEntry entry,
+        string destination,
+        ref long totalExtracted,
+        long maxTotalBytes)
+    {
+        if (entry.Length > maxTotalBytes || totalExtracted + Math.Max(0, entry.Length) > maxTotalBytes)
+            throw new PluginInstallException("安装包解压后体积异常，拒绝安装");
+
+        using var source = entry.Open();
+        using var target = File.Create(destination);
+        var buffer = new byte[81920];
+        int read;
+        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            totalExtracted += read;
+            if (totalExtracted > maxTotalBytes)
+                throw new PluginInstallException("安装包解压后体积异常，拒绝安装");
+
+            target.Write(buffer, 0, read);
+        }
+    }
 
     private static string Sha256OfFile(string path)
     {

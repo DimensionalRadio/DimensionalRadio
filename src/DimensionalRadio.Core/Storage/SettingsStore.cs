@@ -159,6 +159,9 @@ public sealed class RadioSettings
     /// <summary>视频壁纸加载方式：内存缓存（按需增长，上限 128 MiB）或直接读磁盘。</summary>
     public WallpaperVideoLoadMode WallpaperVideoLoadMode { get; set; } = WallpaperVideoLoadMode.MemoryCache;
 
+    /// <summary>视频壁纸帧率上限（不限制 / 60 FPS / 30 FPS）。</summary>
+    public WallpaperVideoFpsLimit WallpaperVideoFpsLimit { get; set; } = WallpaperVideoFpsLimit.Unlimited;
+
     /// <summary>移除壁纸窗口的 Windows 默认淡入淡出过渡动画。</summary>
     public bool WallpaperDisableWindowsTransition { get; set; } = false;
 
@@ -700,6 +703,14 @@ public enum WallpaperVideoLoadMode
 {
     MemoryCache,
     Disk
+}
+
+/// <summary>视频壁纸帧率上限。数值即为目标 FPS，0 表示不限制。</summary>
+public enum WallpaperVideoFpsLimit
+{
+    Unlimited = 0,
+    Fps60 = 60,
+    Fps30 = 30
 }
 
 /// <summary>任务栏控制器与常驻歌词通知的副行显示内容。数值按存盘用，只能追加不能重排。</summary>

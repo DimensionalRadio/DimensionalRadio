@@ -164,10 +164,10 @@ public static class ShowPresetTransfer
         return result;
     }
 
-    public static ShowPreset Import(string filePath, ShowRuntime showRuntime) =>
-        ImportWithMeta(filePath, showRuntime).Preset;
+    public static ShowPreset Import(string filePath, ShowRuntime showRuntime, string? replacePresetId = null) =>
+        ImportWithMeta(filePath, showRuntime, replacePresetId).Preset;
 
-    public static ShowPresetImportResult ImportWithMeta(string filePath, ShowRuntime showRuntime)
+    public static ShowPresetImportResult ImportWithMeta(string filePath, ShowRuntime showRuntime, string? replacePresetId = null)
     {
         ArgumentNullException.ThrowIfNull(showRuntime);
         var plainBytes = DrPackageCrypto.ReadDecrypted(
@@ -237,9 +237,14 @@ public static class ShowPresetTransfer
             }
         }
 
-        var created = showRuntime.CreateCustom(package.Name, scene);
+        var existing = !string.IsNullOrWhiteSpace(replacePresetId)
+            ? showRuntime.Presets.FirstOrDefault(p => p.Id == replacePresetId && !p.IsBuiltIn)
+            : null;
+        var created = existing ?? showRuntime.CreateCustom(package.Name, scene);
         var updated = created with
         {
+            Name = string.IsNullOrWhiteSpace(package.Name) ? created.Name : package.Name.Trim(),
+            Scene = scene,
             Accent = string.IsNullOrWhiteSpace(package.AccentHex) ? created.Accent : package.AccentHex,
             Background = package.Background,
             ShowCover = package.ShowCover,

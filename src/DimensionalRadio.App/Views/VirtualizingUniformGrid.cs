@@ -97,14 +97,18 @@ internal sealed class VirtualizingUniformGrid : VirtualizingPanel, IScrollInfo
 
     protected override Size ArrangeOverride(Size finalSize)
     {
+        // 先读取 InternalChildren 触发 WPF 绑定 ItemContainerGenerator，防止页面复用挂回时空引用。
+        var children = InternalChildren;
         var generator = ItemContainerGenerator;
+        if (generator is null) return finalSize;
+
         var columns = Columns;
         var pad = ContentPadding;
         var cellWidth = Math.Max(0, finalSize.Width - pad.Left - pad.Right) / columns;
 
-        for (var i = 0; i < InternalChildren.Count; i++)
+        for (var i = 0; i < children.Count; i++)
         {
-            var child = InternalChildren[i];
+            var child = children[i];
             var itemIndex = generator.IndexFromGeneratorPosition(new GeneratorPosition(i, 0));
             if (itemIndex < 0) continue;
 
@@ -168,11 +172,15 @@ internal sealed class VirtualizingUniformGrid : VirtualizingPanel, IScrollInfo
 
     private void RealizeRange(int first, int last, double cellWidth)
     {
+        // 先读取 InternalChildren 触发 WPF 绑定 ItemContainerGenerator，防止页面复用挂回时空引用。
+        var children = InternalChildren;
         var generator = ItemContainerGenerator;
+        if (generator is null) return;
+
         var recycling = GetVirtualizationMode(this) == VirtualizationMode.Recycling;
 
         // 先回收范围外的容器，再生成新进入范围的。
-        for (var childIndex = InternalChildren.Count - 1; childIndex >= 0; childIndex--)
+        for (var childIndex = children.Count - 1; childIndex >= 0; childIndex--)
         {
             var position = new GeneratorPosition(childIndex, 0);
             var itemIndex = generator.IndexFromGeneratorPosition(position);
@@ -192,10 +200,10 @@ internal sealed class VirtualizingUniformGrid : VirtualizingPanel, IScrollInfo
         {
             for (var itemIndex = first; itemIndex <= last; itemIndex++, insertAt++)
             {
-                var child = (UIElement)generator.GenerateNext(out var newlyRealized);
-                if (newlyRealized || !InternalChildren.Contains(child))
+                if (generator.GenerateNext(out var newlyRealized) is not UIElement child) continue;
+                if (newlyRealized || !children.Contains(child))
                 {
-                    if (insertAt >= InternalChildren.Count) AddInternalChild(child);
+                    if (insertAt >= children.Count) AddInternalChild(child);
                     else InsertInternalChild(insertAt, child);
                     generator.PrepareItemContainer(child);
                 }

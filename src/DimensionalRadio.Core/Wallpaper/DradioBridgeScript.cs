@@ -7,7 +7,7 @@ namespace DimensionalRadio.Core.Wallpaper;
 /// 普通 HTML 和 Wallpaper Engine 项目都能直接拿媒体、封面、频谱、属性和暂停状态；
 /// WE 那套接口由 WeShimScript 另行注入，两边互不影响。
 /// </summary>
-internal static class DradioBridgeScript
+public static class DradioBridgeScript
 {
     public static string Build(JsonObject? properties, bool lightingEnabled, WeWebProject? project = null)
     {

@@ -16,6 +16,7 @@ public static class ShowSceneLimits
         ShowElementKind.Cover => 3,
         ShowElementKind.VinylRecord => 2,
         ShowElementKind.Progress => 2,
+        ShowElementKind.BrandLogo => 2,
         _ => MaxElements
     };
 
@@ -27,6 +28,7 @@ public static class ShowSceneLimits
         ShowElementKind.Cover => "封面",
         ShowElementKind.VinylRecord => "唱片",
         ShowElementKind.Progress => "进度条",
+        ShowElementKind.BrandLogo => "动态徽标",
         _ => "元素"
     };
 

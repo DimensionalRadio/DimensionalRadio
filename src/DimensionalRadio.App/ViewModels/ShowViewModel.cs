@@ -114,18 +114,21 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         VinylColor = ShowVinylColors.Normalize(options.VinylColor);
         EffectOpacity = options.EffectOpacity;
         ActivePresetId = _show.Definition.Id;
+        if (Definition.Layout == StageLayout.Custom)
+            SyncFromCustomScene(Definition.Scene);
         _loading = false;
         _host.Changed += OnPluginsChanged;
         SyncShowHosted();
         RebuildPresets();
+        Plaza = new ShowPlazaViewModel(runtime, this);
         _stageFx = (int)Definition.StageFx;
     }
 
     public bool IsVinyl => Definition.Id == "vinyl-session";
     public string ProgressComponentName => IsVinyl ? "频谱" : "进度";
 
-    /// <summary>唱片和警戒线都往舞台里嵌频谱面板，样式下拉这两套都露出来。</summary>
-    public bool ShowsSpectrumStyle => IsVinyl || Definition.Layout == StageLayout.Crime;
+    /// <summary>唱片、警戒线和带频谱元素的自定义演出都露频谱样式胶囊。</summary>
+    public bool ShowsSpectrumStyle => IsVinyl || Definition.Layout == StageLayout.Crime || HasCustomSpectrum;
 
     public Brush VinylColorBrush
     {
@@ -276,10 +279,48 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     public bool IsCustom => Definition.Layout == StageLayout.Custom && Definition.Scene is not null;
     public ShowScene? Scene => Definition.Scene;
     public string EditorButtonText => IsCustom ? "编辑版式" : "新建自定义演出";
-    public bool ShowsContentOptions => !IsCustom;
+
+    private bool HasCustomCover => IsCustom && Scene?.Elements.Any(e => e.Kind == ShowElementKind.Cover) == true;
+    private bool HasCustomLyrics => IsCustom && Scene?.Elements.Any(e => e.Kind is ShowElementKind.Lyrics or ShowElementKind.LyricsPanel) == true;
+    private bool HasCustomProgress => IsCustom && Scene?.Elements.Any(e => e.Kind == ShowElementKind.Progress) == true;
+    private bool HasCustomHeader => IsCustom && Scene?.Elements.Any(e => e.Kind is ShowElementKind.Header or ShowElementKind.ShowTitle or ShowElementKind.PlaybackStatus) == true;
+    private bool HasCustomSpectrum => IsCustom && Scene?.Elements.Any(e => e.Kind == ShowElementKind.Spectrum) == true;
+
+    public bool ShowsCoverToggle => !IsCustom || HasCustomCover;
+    public bool ShowsLyricsToggle => !IsCustom || HasCustomLyrics;
+    public bool ShowsProgressToggle => !IsCustom || HasCustomProgress;
+    public bool ShowsStageHeaderToggle => !IsCustom || HasCustomHeader;
+    public bool ShowsContentPillsRow => !IsCustom || HasCustomCover || HasCustomLyrics || HasCustomProgress || HasCustomHeader;
+    public bool ShowsContentOptions => !IsCustom || HasCustomCover || HasCustomLyrics || HasCustomProgress || HasCustomHeader || HasCustomSpectrum;
 
     /// <summary>点了“编辑版式 / 新建自定义”后交给主窗口开编辑器。</summary>
     public event EventHandler? EditorRequested;
+
+    public ShowPlazaViewModel Plaza { get; }
+
+    public IReadOnlyList<string> Sections { get; } = ["我的演出", "演出广场"];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsMyShowsTab))]
+    [NotifyPropertyChangedFor(nameof(IsPlazaTab))]
+    private string _selectedSection = "我的演出";
+
+    public bool IsMyShowsTab => SelectedSection == "我的演出";
+    public bool IsPlazaTab => SelectedSection == "演出广场";
+
+    partial void OnSelectedSectionChanged(string value)
+    {
+        if (value == "演出广场")
+            Plaza.EnsureLoaded();
+    }
+
+    public void SwitchToMyShowsTab() => SelectedSection = "我的演出";
+
+    public void ActivateInstalledPresetFromPlaza(string presetId)
+    {
+        SelectPreset(presetId);
+        SelectedSection = "我的演出";
+    }
 
     public ObservableCollection<ShowPresetCard> Presets { get; } = new();
 
@@ -549,7 +590,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
                     $"### 作者署名\n{displayAuthor}\n\n" +
                     $"### 版本\n{displayVersion}\n\n" +
                     $"### 演出文件\n请把刚导出的 `{System.IO.Path.GetFileName(dialog.FileName)}` 拖入此 Issue 上传，并附一张预览截图。\n");
-                Shell.OpenUrl($"https://github.com/DimensionalRadio/DimensionalRadio/issues/new?title={title}&body={body}");
+                Shell.OpenUrl($"https://github.com/DimensionalRadio/DimensionalRadio-Shows/issues/new?title={title}&body={body}");
                 try
                 {
                     Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{dialog.FileName}\"") { UseShellExecute = true });
@@ -594,10 +635,10 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         }
     }
 
-    /// <summary>确认之后把演出包写进本地套装并切过去。</summary>
-    public string ImportCustomPresetFromFile(string path)
+    /// <summary>确认之后把演出包写进本地套装并切过去；传入 replacePresetId 时原地覆盖升级旧版。</summary>
+    public string ImportCustomPresetFromFile(string path, string? replacePresetId = null)
     {
-        var imported = Core.Show.ShowPresetTransfer.Import(path, _show);
+        var imported = Core.Show.ShowPresetTransfer.Import(path, _show, replacePresetId);
         ActivePresetId = imported.Id;
         var selected = _show.Select(imported.Id);
         ApplyPreset(selected);
@@ -634,7 +675,11 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         if (!_show.UpdateCustom(updated)) return;
 
         RebuildPresets();
-        if (id == ActivePresetId) NotifyDefinition();
+        if (id == ActivePresetId)
+        {
+            SyncFromCustomScene(updated.Scene);
+            NotifyDefinition();
+        }
     }
 
     [RelayCommand(CanExecute = nameof(IsCustom))]
@@ -663,6 +708,7 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         }
         RebuildPresets();
         NotifyDefinition();
+        Plaza.SyncInstalledStates();
         (Application.Current.MainWindow as MainWindow)?.ShowToast($"已删除演出「{presetName}」");
     }
 
@@ -693,7 +739,73 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         StageOpacity = preset.Opacity;
         BackgroundOpacity = preset.BackgroundOpacity;
 
+        if (preset.Layout == StageLayout.Custom && preset.Scene is not null)
+        {
+            SyncFromCustomScene(preset.Scene);
+        }
+        else
+        {
+            var options = _show.Options;
+            ShowLyricsTranslation = options.ShowLyricsTranslation;
+            ShowLyricsRomanization = options.ShowLyricsRomanization;
+            ShowStageHeader = options.ShowStageHeader;
+            SpectrumStyle = SpectrumStyleCatalog.NormalizeName(options.SpectrumStyle);
+            SyncSpectrumStyleSelection();
+        }
+
         _loading = loading;
+    }
+
+    /// <summary>从自定义版式元素同步演出页快捷开关与频谱样式状态。</summary>
+    private void SyncFromCustomScene(ShowScene? scene)
+    {
+        if (scene is null) return;
+
+        var loading = _loading;
+        _loading = true;
+
+        var covers = scene.Elements.Where(e => e.Kind == ShowElementKind.Cover).ToList();
+        if (covers.Count > 0)
+            ShowCover = covers.Any(e => e.IsVisible);
+
+        var lyrics = scene.Elements.Where(e => e.Kind is ShowElementKind.Lyrics or ShowElementKind.LyricsPanel).ToList();
+        if (lyrics.Count > 0)
+        {
+            ShowLyrics = lyrics.Any(e => e.IsVisible);
+            ShowLyricsTranslation = lyrics.Any(e => e.ShowTranslation);
+            ShowLyricsRomanization = lyrics.Any(e => e.ShowRomanization);
+        }
+
+        var progresses = scene.Elements.Where(e => e.Kind == ShowElementKind.Progress).ToList();
+        if (progresses.Count > 0)
+            ShowProgress = progresses.Any(e => e.IsVisible);
+
+        var headers = scene.Elements.Where(e => e.Kind is ShowElementKind.Header or ShowElementKind.ShowTitle or ShowElementKind.PlaybackStatus).ToList();
+        if (headers.Count > 0)
+            ShowStageHeader = headers.Any(e => e.IsVisible);
+
+        var spectrum = scene.Elements.FirstOrDefault(e => e.Kind == ShowElementKind.Spectrum);
+        if (spectrum is not null)
+        {
+            SpectrumStyle = SpectrumStyleCatalog.NormalizeName(spectrum.SpectrumStyle);
+            SyncSpectrumStyleSelection();
+        }
+
+        _loading = loading;
+    }
+
+    /// <summary>把演出页快捷开关的改动写回当前自定义演出版式，不动内置套装全局选项。</summary>
+    private void ApplyCustomSceneOption(Action<ShowScene> mutate)
+    {
+        if (!IsCustom || _loading || Definition.Scene is null) return;
+
+        var scene = Definition.Scene.Clone();
+        mutate(scene);
+        if (!_show.UpdateCustom(Definition with { Scene = scene })) return;
+
+        OnPropertyChanged(nameof(Definition));
+        OnPropertyChanged(nameof(Scene));
+        SyncShowHosted();
     }
 
     private void RebuildPresets()
@@ -713,6 +825,11 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         DeleteCustomCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(Scene));
         OnPropertyChanged(nameof(EditorButtonText));
+        OnPropertyChanged(nameof(ShowsCoverToggle));
+        OnPropertyChanged(nameof(ShowsLyricsToggle));
+        OnPropertyChanged(nameof(ShowsProgressToggle));
+        OnPropertyChanged(nameof(ShowsStageHeaderToggle));
+        OnPropertyChanged(nameof(ShowsContentPillsRow));
         OnPropertyChanged(nameof(ShowsContentOptions));
         OnPropertyChanged(nameof(IsVinyl));
         OnPropertyChanged(nameof(ProgressComponentName));
@@ -776,9 +893,50 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         }
     }
 
+    /// <summary>按清单里的中文插件名检查当前是否缺少对应演出插件。</summary>
+    internal IReadOnlyList<string> GetMissingShowPlugins(IEnumerable<string>? requiredNames)
+    {
+        if (requiredNames is null) return [];
+
+        var plugins = _host.Loaded.OfType<IShowPanelPlugin>().ToList();
+        var hasLyrics = plugins.Any(p => p.Id.Contains("lyric", StringComparison.OrdinalIgnoreCase));
+        var hasSpectrum = plugins.Any(p => p.Id.Contains("spectrum", StringComparison.OrdinalIgnoreCase));
+        var missing = new List<string>();
+
+        foreach (var raw in requiredNames)
+        {
+            var name = raw?.Trim() ?? "";
+            if (string.IsNullOrEmpty(name)) continue;
+
+            var needLyrics = name.Contains("歌词", StringComparison.OrdinalIgnoreCase) || name.Contains("lyric", StringComparison.OrdinalIgnoreCase);
+            var needSpectrum = name.Contains("频谱", StringComparison.OrdinalIgnoreCase) || name.Contains("spectrum", StringComparison.OrdinalIgnoreCase);
+
+            if (needLyrics && !hasLyrics && !missing.Contains(name))
+                missing.Add(name);
+            else if (needSpectrum && !hasSpectrum && !missing.Contains(name))
+                missing.Add(name);
+        }
+
+        return missing;
+    }
+
+    /// <summary>按实际版式元素检查当前是否缺少对应演出插件。</summary>
+    internal IReadOnlyList<string> GetMissingShowPlugins(ShowScene? scene)
+    {
+        if (scene is null) return [];
+
+        var required = new List<string>();
+        if (scene.Elements.Any(e => e.IsVisible && e.Kind == ShowElementKind.LyricsPanel))
+            required.Add("歌词面板");
+        if (scene.Elements.Any(e => e.IsVisible && e.Kind == ShowElementKind.Spectrum))
+            required.Add("桌面频谱");
+        return GetMissingShowPlugins(required);
+    }
+
     private void OnPluginsChanged()
     {
         SyncShowHosted();
+        Plaza?.SyncPluginStates();
         // 装卸频谱或歌词面板插件后，舞台和编辑器要重新决定嵌面板还是显示缺插件提示。
         ShowPanelsRevision++;
         OnPropertyChanged(nameof(ShowPanelsRevision));
@@ -957,7 +1115,14 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     {
         OnPropertyChanged(nameof(IsCoverVisible));
         OnPropertyChanged(nameof(CoverColumnWidth));
-        Persist();
+        if (IsCustom)
+            ApplyCustomSceneOption(s =>
+            {
+                foreach (var e in s.Elements.Where(e => e.Kind == ShowElementKind.Cover))
+                    e.IsVisible = value;
+            });
+        else
+            Persist();
     }
 
     partial void OnShowLyricsChanged(bool value)
@@ -965,29 +1130,72 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
         OnPropertyChanged(nameof(IsLyricVisible));
         OnPropertyChanged(nameof(IsTranslationVisible));
         OnPropertyChanged(nameof(IsRomanizationVisible));
-        Persist();
+        if (IsCustom)
+            ApplyCustomSceneOption(s =>
+            {
+                foreach (var e in s.Elements.Where(e => e.Kind is ShowElementKind.Lyrics or ShowElementKind.LyricsPanel))
+                    e.IsVisible = value;
+            });
+        else
+            Persist();
     }
 
     partial void OnShowLyricsTranslationChanged(bool value)
     {
         OnPropertyChanged(nameof(IsTranslationVisible));
-        Persist();
+        if (IsCustom)
+            ApplyCustomSceneOption(s =>
+            {
+                foreach (var e in s.Elements.Where(e => e.Kind is ShowElementKind.Lyrics or ShowElementKind.LyricsPanel))
+                    e.ShowTranslation = value;
+            });
+        else
+            Persist();
     }
 
     partial void OnShowLyricsRomanizationChanged(bool value)
     {
         OnPropertyChanged(nameof(IsRomanizationVisible));
-        Persist();
+        if (IsCustom)
+            ApplyCustomSceneOption(s =>
+            {
+                foreach (var e in s.Elements.Where(e => e.Kind is ShowElementKind.Lyrics or ShowElementKind.LyricsPanel))
+                    e.ShowRomanization = value;
+            });
+        else
+            Persist();
     }
 
     partial void OnShowProgressChanged(bool value)
     {
         OnPropertyChanged(nameof(IsProgressVisible));
         OnPropertyChanged(nameof(IsVinylSpectrumVisible));
-        Persist();
+        if (IsCustom)
+            ApplyCustomSceneOption(s =>
+            {
+                foreach (var e in s.Elements.Where(e => e.Kind == ShowElementKind.Progress))
+                    e.IsVisible = value;
+            });
+        else
+            Persist();
     }
 
-    partial void OnShowStageHeaderChanged(bool value) => Persist();
+    private static bool IsTopHeaderDivider(ShowSceneElement e) =>
+        e.Kind == ShowElementKind.Rectangle && e.Height <= 4 && e.Width >= 200 && e.Y <= 120;
+
+    partial void OnShowStageHeaderChanged(bool value)
+    {
+        if (IsCustom)
+            ApplyCustomSceneOption(s =>
+            {
+                foreach (var e in s.Elements.Where(e =>
+                             e.Kind is ShowElementKind.Header or ShowElementKind.ShowTitle or ShowElementKind.PlaybackStatus
+                             || IsTopHeaderDivider(e)))
+                    e.IsVisible = value;
+            });
+        else
+            Persist();
+    }
 
     /// <summary>点频谱样式胶囊时调用；样式名直接取 <see cref="SpectrumStyleOptions"/> 里的名字。</summary>
     [RelayCommand]
@@ -1012,7 +1220,14 @@ public partial class ShowViewModel : ObservableObject, IRefreshable
     {
         SyncSpectrumStyleSelection();
         OnPropertyChanged(nameof(IsVinylSpectrumVisible));
-        Persist();
+        if (IsCustom)
+            ApplyCustomSceneOption(s =>
+            {
+                foreach (var e in s.Elements.Where(e => e.Kind == ShowElementKind.Spectrum))
+                    e.SpectrumStyle = value;
+            });
+        else
+            Persist();
     }
 
     partial void OnVinylColorChanged(string value)

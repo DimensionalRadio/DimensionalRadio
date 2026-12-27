@@ -81,6 +81,10 @@ public interface IVideoPanelPlugin : IVideoSourcePlugin
     /// <summary>判断是否认领该本地视频文件（支持按清晰度重下）。</summary>
     bool CanRedownload(string localPath) => false;
 
+    /// <summary>查询该本地视频当前实际可下载的清晰度档位（按画质从高到低）；返回 null 表示不支持实时查询。</summary>
+    Task<IReadOnlyList<string>?> GetAvailableQualitiesAsync(string localPath, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<string>?>(null);
+
     /// <summary>
     /// 按指定清晰度把已有本地视频重新下载并替换原文件（如 "1080P"、"720P"、"480P"、"360P"）。
     /// 不属于本插件下载的文件或不支持时返回 null。

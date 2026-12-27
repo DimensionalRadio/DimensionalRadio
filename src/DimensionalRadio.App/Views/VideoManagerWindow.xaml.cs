@@ -80,7 +80,7 @@ public sealed partial class VideoItemVm : ObservableObject
     public string FullPath { get; }
     public SceneResourceType ResourceType { get; }
     public bool IsWeb => ResourceType == SceneResourceType.Web;
-    public bool CanPreview => !IsWeb;
+    public bool CanPreview => true;
     public bool CanDelete { get; }
     public bool IsInVideoDirectory { get; }
     public bool IsWallpaperEngineCopy { get; }
@@ -206,6 +206,7 @@ public partial class VideoManagerWindow : Window
     private readonly VideoMetadataViewportLoader _metadataLoader;
     private readonly CancellationTokenSource _cts = new();
     private readonly HashSet<CancellationTokenSource> _activeRedownloads = [];
+    private readonly Dictionary<string, IReadOnlyList<string>> _qualityCache = new(StringComparer.OrdinalIgnoreCase);
     private bool _rangeScheduled;
     private ScrollViewer? _videoScroll;
 
@@ -333,39 +334,114 @@ public partial class VideoManagerWindow : Window
 
     private void PreviewClicked(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: VideoItemVm item } || item.IsBusy || item.IsWeb) return;
+        if (sender is not Button { Tag: VideoItemVm item } || item.IsBusy) return;
 
-        if (!MpvLibrary.IsAvailable())
-        {
-            ShowBanner("视频引擎缺失，无法预览，请重新安装次元电台");
-            return;
-        }
-
-        if (!File.Exists(item.FullPath))
-        {
-            ShowBanner("视频文件不存在");
-            return;
-        }
-
-        var preview = new VideoPreviewWindow(item.FullPath, item.Resolution, _runtime) { Owner = this };
-        preview.ShowDialog();
+        PreviewLauncher.ShowLocal(
+            this,
+            _runtime,
+            item.FullPath,
+            item.ResourceType,
+            title: item.FileName,
+            qualityLabel: item.Resolution,
+            modal: !item.IsWeb,
+            onError: ShowBanner);
     }
 
-    private void CompressClicked(object sender, RoutedEventArgs e)
+    private static readonly string[] DefaultQualityChoices =
+        ["4K", "1080P60", "1080P+", "1080P", "720P", "480P", "360P"];
+
+    private async void ChangeQualityClicked(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: VideoItemVm item } button || item.IsBusy) return;
 
-        var menu = new ContextMenu();
-        menu.Items.Add(MakeMenuItem("重下为 1080P", () => _ = RedownloadAsync(item, "1080P")));
-        menu.Items.Add(MakeMenuItem("重下为 720P", () => _ = RedownloadAsync(item, "720P")));
-        menu.Items.Add(MakeMenuItem("重下为 480P", () => _ = RedownloadAsync(item, "480P")));
-        menu.Items.Add(MakeMenuItem("重下为 360P", () => _ = RedownloadAsync(item, "360P")));
-        menu.PlacementTarget = button;
-        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        var provider = _host.Loaded
+            .OfType<IVideoPanelPlugin>()
+            .FirstOrDefault(p => p.CanRedownload(item.FullPath));
+        if (provider is null)
+        {
+            ShowBanner("未加载对应的视频源插件，请先在扩展中心安装哔哩哔哩视频源");
+            return;
+        }
+
+        var menu = new ContextMenu
+        {
+            PlacementTarget = button,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+        };
+
+        if (_qualityCache.TryGetValue(item.FullPath, out var cached) && cached.Count > 0)
+        {
+            foreach (var quality in cached)
+            {
+                var target = quality;
+                menu.Items.Add(MakeMenuItem($"重下为 {target}", () => _ = RedownloadAsync(item, target)));
+            }
+            menu.IsOpen = true;
+            return;
+        }
+
+        menu.Items.Add(new MenuItem { Header = "正在查询源视频可用清晰度…", IsEnabled = false });
+
+        using var queryCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        queryCts.CancelAfter(TimeSpan.FromSeconds(8));
+        var closed = false;
+        menu.Closed += (_, _) =>
+        {
+            closed = true;
+            try { queryCts.Cancel(); } catch (ObjectDisposedException) { }
+        };
         menu.IsOpen = true;
+
+        try
+        {
+            var available = await provider.GetAvailableQualitiesAsync(item.FullPath, queryCts.Token);
+            if (available is { Count: > 0 })
+                _qualityCache[item.FullPath] = available;
+            if (closed) return;
+
+            var choices = available ?? ResolveQualityChoices(item.FullPath);
+            menu.Items.Clear();
+            if (choices.Count == 0)
+            {
+                menu.Items.Add(new MenuItem { Header = "未查询到可用清晰度", IsEnabled = false });
+                return;
+            }
+
+            foreach (var quality in choices)
+            {
+                var target = quality;
+                menu.Items.Add(MakeMenuItem($"重下为 {target}", () => _ = RedownloadAsync(item, target)));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (closed) return;
+            menu.Items.Clear();
+            menu.Items.Add(new MenuItem { Header = "查询清晰度超时，请稍后重试", IsEnabled = false });
+        }
+        catch (Exception ex)
+        {
+            RadioLog.Warn($"查询源视频可用清晰度失败：{item.FileName}", ex);
+            if (closed) return;
+            menu.Items.Clear();
+            menu.Items.Add(new MenuItem { Header = "查询清晰度失败，请稍后重试", IsEnabled = false });
+        }
     }
 
-    /// <summary>交由已加载的视频源插件（如 B 站）按更低清晰度重新下载并覆盖本地文件。</summary>
+    private IReadOnlyList<string> ResolveQualityChoices(string localPath)
+    {
+        var provider = _host.Loaded
+            .OfType<IVideoPanelPlugin>()
+            .FirstOrDefault(p => p.CanRedownload(localPath));
+        var choices = provider?.Settings
+            .FirstOrDefault(s => string.Equals(s.Key, "quality", StringComparison.OrdinalIgnoreCase))
+            ?.Choices;
+        return choices is { Count: > 0 }
+            ? choices.Reverse().ToArray()
+            : DefaultQualityChoices;
+    }
+
+    /// <summary>交由已加载的视频源插件（如 B 站）按目标清晰度重新下载并覆盖本地文件。</summary>
     private async Task RedownloadAsync(VideoItemVm item, string quality)
     {
         if (item.IsBusy) return;
@@ -428,7 +504,7 @@ public partial class VideoManagerWindow : Window
         }
         catch (Exception exception)
         {
-            RadioLog.Warn($"重下低清晰度失败：{item.FileName}", exception);
+            RadioLog.Warn($"切换清晰度失败：{item.FileName}", exception);
             item.ActionStatus = $"重下失败：{exception.Message}";
         }
         finally

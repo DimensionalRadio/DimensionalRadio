@@ -38,8 +38,8 @@ public sealed class WallpaperEntry
     [JsonPropertyName("resolution")] public string Resolution { get; set; } = string.Empty;
     [JsonPropertyName("size")] public long SizeBytes { get; set; }
 
-    /// <summary>视频文件 MD5；视频必填，下载完对不上就丢弃这次文件。</summary>
-    [JsonPropertyName("md5")] public string Md5 { get; set; } = string.Empty;
+    /// <summary>视频文件 SHA-256；视频必填，下载完对不上就丢弃这次文件。</summary>
+    [JsonPropertyName("sha256")] public string Sha256 { get; set; } = string.Empty;
 
     [JsonPropertyName("kind")] public string Kind { get; set; } = "video";
     [JsonPropertyName("exclusive")] public bool Exclusive { get; set; }
@@ -158,7 +158,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     private static readonly HttpClient DownloadHttp = CreateDownloadClient();
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private sealed record DownloadedWallpaperRecord(string Path, string? Md5);
+    private sealed record DownloadedWallpaperRecord(string Path, string? Sha256);
 
     private static string DownloadIndexPath => Path.Combine(AppPaths.Root, "wallpaper-downloads.json");
 
@@ -550,6 +550,27 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         return [.. _allWallpapers];
     }
 
+    /// <summary>按壁纸中心 ID 确保素材已就绪（本地已有或内置直接复用，未下载则自动拉取并物化）。</summary>
+    public async Task<(string Path, SceneResourceType Type)?> EnsureWallpaperByIdAsync(
+        string wallpaperId,
+        CancellationToken cancel = default)
+    {
+        if (string.IsNullOrWhiteSpace(wallpaperId)) return null;
+
+        var cards = await GetOnlineCardsAsync();
+        var card = cards.FirstOrDefault(c =>
+            string.Equals(c.Entry.Id, wallpaperId.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (card is null) return null;
+
+        var path = card.HasLocalFile
+            ? card.LocalPath
+            : await DownloadCardAsync(card, cancel: cancel);
+        if (string.IsNullOrWhiteSpace(path)) return null;
+
+        var (type, resolvedPath, _) = WallpaperSource.ResolveSelection(path);
+        return string.IsNullOrWhiteSpace(resolvedPath) ? null : (resolvedPath, type);
+    }
+
     private static WallpaperCard? CreateBuiltInOfficialWebCard()
     {
         var sampleDir = Path.Combine(AppContext.BaseDirectory, "Assets", "samples", "album-stage");
@@ -902,7 +923,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     {
         var detail = SelectedWallpaper;
         if (detail?.Online is { } card) await OpenPreviewAsync(card);
-        else if (detail?.Local is { IsWeb: false } item) OpenLocalPreview(item);
+        else if (detail?.Local is { } item) OpenLocalPreview(item);
     }
 
     [RelayCommand]
@@ -951,78 +972,121 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     private async Task OpenPreviewAsync(WallpaperCard? card)
     {
         if (card is null) return;
-
-        var entry = card.Entry;
-        var isVideo = !string.Equals(entry.Kind, "image", StringComparison.OrdinalIgnoreCase) &&
-                      !string.Equals(entry.Kind, "web", StringComparison.OrdinalIgnoreCase);
-
-        var url = string.IsNullOrWhiteSpace(entry.Preview) ? entry.Cover : entry.Preview;
-        if (isVideo && string.IsNullOrWhiteSpace(entry.Preview)) url = entry.Download;
-        if (string.IsNullOrWhiteSpace(url)) return;
-
-        string? cookie = null;
-        if (QqShareClient.IsSupported(url))
-        {
-            try
-            {
-                var file = await _qq.ParseAsync(url);
-                url = file.Url;
-                cookie = file.Cookie;
-            }
-            catch (Exception exception)
-            {
-                StatusText = exception.Message;
-                return;
-            }
-        }
-
-        if (!MpvLibrary.IsAvailable())
-        {
-            StatusText = "视频引擎缺失，请重新安装";
-            return;
-        }
-
-        var window = new VideoPreviewWindow(url, null, _runtime, card.Title, loop: true, cookie: cookie)
-        {
-            Owner = Application.Current?.MainWindow
-        };
-        window.Show();
+        await PreviewCardAsync(card, Application.Current?.MainWindow);
     }
 
-    /// <summary>本地视频直接播磁盘文件；网页壁纸暂时没有独立预览窗，有设置就打开设置，没有就提示去桌面查看。</summary>
+    /// <summary>供在线场景预览窗与壁纸中心共用的预览入口：统一走 PreviewLauncher，QQ 闪传与在线 .drweb 秒弹窗异步加载。</summary>
+    public Task PreviewCardAsync(WallpaperCard card, Window? owner = null)
+    {
+        var ownerWindow = owner ?? Application.Current?.MainWindow;
+        var entry = card.Entry;
+        var isWeb = string.Equals(entry.Kind, "web", StringComparison.OrdinalIgnoreCase);
+        var isVideo = !string.Equals(entry.Kind, "image", StringComparison.OrdinalIgnoreCase) && !isWeb;
+
+        if (isWeb)
+        {
+            if (card.HasLocalFile && !string.IsNullOrWhiteSpace(card.LocalPath))
+            {
+                PreviewLauncher.ShowLocal(ownerWindow, _runtime, card.LocalPath, SceneResourceType.Web,
+                    title: card.Title, onError: msg => StatusText = msg);
+                return Task.CompletedTask;
+            }
+
+            if (string.IsNullOrWhiteSpace(entry.Download))
+            {
+                StatusText = "暂无可预览的网页壁纸文件";
+                return Task.CompletedTask;
+            }
+
+            if (card.IsExclusive && !PackageImportConfirm.EnsureExclusiveWallpaperTermsAccepted(ownerWindow))
+                return Task.CompletedTask;
+
+            new WebPreviewWindow(async ct =>
+            {
+                var source = await ResolveSourceAsync(entry, ct);
+                var tempRoot = Path.Combine(Path.GetTempPath(), $"drweb-preview-{Guid.NewGuid():N}");
+                Directory.CreateDirectory(tempRoot);
+                try
+                {
+                    var tempDrweb = Path.Combine(tempRoot, "preview.drweb");
+                    using var req = new HttpRequestMessage(HttpMethod.Get, source.Url);
+                    if (!string.IsNullOrWhiteSpace(source.Cookie))
+                        req.Headers.TryAddWithoutValidation("Cookie", source.Cookie);
+                    using var resp = await DownloadHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                    resp.EnsureSuccessStatusCode();
+                    await using (var remote = await resp.Content.ReadAsStreamAsync(ct))
+                    await using (var local = File.Create(tempDrweb))
+                    {
+                        await remote.CopyToAsync(local, ct);
+                    }
+
+                    var projectPath = await Task.Run(() =>
+                        WebWallpaperPackager.ExtractForPreview(tempDrweb, Path.Combine(tempRoot, "site")), ct);
+                    return (projectPath, tempRoot);
+                }
+                catch
+                {
+                    if (Directory.Exists(tempRoot))
+                        try { Directory.Delete(tempRoot, recursive: true); } catch { }
+                    throw;
+                }
+            }, _runtime, card.Title)
+            { Owner = ownerWindow }.Show();
+            return Task.CompletedTask;
+        }
+
+        if (card.HasLocalFile && !string.IsNullOrWhiteSpace(card.LocalPath) && isVideo)
+        {
+            PreviewLauncher.ShowLocal(ownerWindow, _runtime, card.LocalPath, SceneResourceType.Video,
+                title: card.Title, loop: true, onError: msg => StatusText = msg);
+            return Task.CompletedTask;
+        }
+
+        var url = !string.IsNullOrWhiteSpace(entry.Preview)
+            ? entry.Preview
+            : isVideo &&
+              !string.IsNullOrWhiteSpace(entry.Download) &&
+              !entry.Download.Contains(DrVidPackager.FileExtension, StringComparison.OrdinalIgnoreCase)
+                ? entry.Download
+                : entry.Cover;
+
+        if (string.IsNullOrWhiteSpace(url)) return Task.CompletedTask;
+
+        if (QqShareClient.IsSupported(url))
+        {
+            PreviewLauncher.ShowStream(
+                ownerWindow,
+                _runtime,
+                card.Title,
+                async ct =>
+                {
+                    var file = await _qq.ParseAsync(url, ct);
+                    return (file.Url, file.Cookie);
+                },
+                loop: true,
+                onError: msg => StatusText = msg);
+            return Task.CompletedTask;
+        }
+
+        PreviewLauncher.ShowDirectUrl(
+            ownerWindow, _runtime, url, card.Title, loop: true, onError: msg => StatusText = msg);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>本地壁纸预览统一交给 PreviewLauncher。</summary>
     [RelayCommand]
     private void OpenLocalPreview(VideoItemVm? item)
     {
         if (item is null || item.IsBusy) return;
-
-        if (!File.Exists(item.FullPath))
-        {
-            StatusText = "文件不存在";
-            return;
-        }
-
-        if (item.IsWeb)
-        {
-            if (item.HasWallpaperSettings)
-            {
-                OpenLocalWallpaperSettings(item);
-                return;
-            }
-            StatusText = "网页壁纸请在桌面上查看";
-            return;
-        }
-
-        if (!MpvLibrary.IsAvailable())
-        {
-            StatusText = "视频引擎缺失，请重新安装";
-            return;
-        }
-
-        var window = new VideoPreviewWindow(item.FullPath, item.Resolution, _runtime, item.FileName, loop: true)
-        {
-            Owner = Application.Current?.MainWindow
-        };
-        window.Show();
+        PreviewLauncher.ShowLocal(
+            Application.Current?.MainWindow,
+            _runtime,
+            item.FullPath,
+            item.ResourceType,
+            title: item.FileName,
+            qualityLabel: item.Resolution,
+            loop: true,
+            onError: msg => StatusText = msg);
     }
 
     /// <summary>直接打开这张本地壁纸的属性面板，省得先切桌面再去场景库找入口。</summary>
@@ -1314,7 +1378,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             {
                 lock (_indexLock)
                 {
-                    _downloadIndex[key] = new DownloadedWallpaperRecord(path, NormalizeMd5(entry.Md5 ?? string.Empty));
+                    _downloadIndex[key] = new DownloadedWallpaperRecord(path, NormalizeSha256(entry.Sha256 ?? string.Empty));
                     SaveDownloadIndex();
                 }
             }
@@ -1407,16 +1471,16 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     {
         var isVideo = !string.Equals(entry.Kind, "image", StringComparison.OrdinalIgnoreCase) &&
                       !string.Equals(entry.Kind, "web", StringComparison.OrdinalIgnoreCase);
-        if (isVideo && string.IsNullOrWhiteSpace(entry.Md5))
+        if (isVideo && string.IsNullOrWhiteSpace(entry.Sha256))
         {
-            RadioLog.Warn($"壁纸 {entry.Id} 缺少 MD5");
+            RadioLog.Warn($"壁纸 {entry.Id} 缺少 SHA-256");
             throw new InvalidDataException("壁纸核验失败，请尝试重新下载");
         }
 
-        var expectedMd5 = NormalizeMd5(entry.Md5 ?? string.Empty);
-        if (!string.IsNullOrWhiteSpace(entry.Md5) && expectedMd5 is null)
+        var expectedSha256 = NormalizeSha256(entry.Sha256 ?? string.Empty);
+        if (!string.IsNullOrWhiteSpace(entry.Sha256) && expectedSha256 is null)
         {
-            RadioLog.Warn($"壁纸 {entry.Id} 的 MD5 格式不对：{entry.Md5}");
+            RadioLog.Warn($"壁纸 {entry.Id} 的 SHA-256 格式不对：{entry.Sha256}");
             throw new InvalidDataException("壁纸核验失败，请尝试重新下载");
         }
 
@@ -1424,75 +1488,220 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(cookie))
             request.Headers.TryAddWithoutValidation("Cookie", cookie);
 
-        using var response = await DownloadHttp.SendAsync(
-            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
-
         const long MaxWallpaperBytes = 4L * 1024 * 1024 * 1024;
-        if (response.Content.Headers.ContentLength is > MaxWallpaperBytes)
-            throw new InvalidDataException("壁纸文件体积异常过大，已取消下载");
+        const long MultiPartMinBytes = 8L * 1024 * 1024;
+        const int MultiPartThreads = 4;
 
-        var mediaType = response.Content.Headers.ContentType?.MediaType;
-        if (entry.Kind != "web" && mediaType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
-            throw new InvalidDataException("下载到的不是文件");
+        var response = await DownloadHttp.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        var disposeResponse = true;
+        try
+        {
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
 
-        var fileName = PickFileName(response, suggestedName, entry, url, response.RequestMessage?.RequestUri?.ToString() ?? url);
-        var safeExisting = existingPath is not null &&
-                           AppPaths.IsInside(folder, existingPath) &&
-                           File.Exists(existingPath)
-            ? existingPath
-            : null;
-        var target = safeExisting ?? UniquePath(folder, fileName);
-        if (!AppPaths.IsInside(folder, target))
-            throw new InvalidDataException("壁纸保存路径越界，已拒绝下载");
-        var temp = target + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
+            if (response.Content.Headers.ContentLength is > MaxWallpaperBytes)
+                throw new InvalidDataException("壁纸文件体积异常过大，已取消下载");
+
+            var mediaType = response.Content.Headers.ContentType?.MediaType;
+            if (entry.Kind != "web" && mediaType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
+                throw new InvalidDataException("下载到的不是文件");
+
+            var effectiveUrl = response.RequestMessage?.RequestUri?.ToString() ?? url;
+            var fileName = PickFileName(response, suggestedName, entry, url, effectiveUrl);
+            var safeExisting = existingPath is not null &&
+                               AppPaths.IsInside(folder, existingPath) &&
+                               File.Exists(existingPath)
+                ? existingPath
+                : null;
+            var target = safeExisting ?? UniquePath(folder, fileName);
+            if (!AppPaths.IsInside(folder, target))
+                throw new InvalidDataException("壁纸保存路径越界，已拒绝下载");
+            var temp = target + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
+
+            try
+            {
+                var contentLength = response.Content.Headers.ContentLength;
+                var supportsRanges = response.Headers.AcceptRanges.Any(v =>
+                    string.Equals(v, "bytes", StringComparison.OrdinalIgnoreCase));
+
+                if (contentLength is >= MultiPartMinBytes && supportsRanges)
+                {
+                    response.Dispose();
+                    disposeResponse = false;
+
+                    var ok = await TryDownloadMultiPartAsync(
+                        effectiveUrl, cookie, temp, contentLength.Value, MultiPartThreads, progress, cancellationToken);
+                    if (ok)
+                    {
+                        progress.Report(1);
+                        if (expectedSha256 is not null)
+                        {
+                            var actual = await ComputeFileSha256Async(temp, cancellationToken);
+                            if (!string.Equals(actual, expectedSha256, StringComparison.Ordinal))
+                            {
+                                RadioLog.Warn($"壁纸 {entry.Id} SHA-256 不匹配：仓库 {expectedSha256}，实际 {actual}");
+                                throw new InvalidDataException("壁纸核验失败，请尝试重新下载");
+                            }
+                        }
+
+                        return MoveIntoPlace(temp, target, folder, fileName);
+                    }
+
+                    // 服务端声明支持 Range 但未返回 206，回退单线程下载。
+                    using var fallbackReq = new HttpRequestMessage(HttpMethod.Get, effectiveUrl);
+                    if (!string.IsNullOrWhiteSpace(cookie))
+                        fallbackReq.Headers.TryAddWithoutValidation("Cookie", cookie);
+                    response = await DownloadHttp.SendAsync(
+                        fallbackReq, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                    disposeResponse = true;
+                    if (!response.IsSuccessStatusCode)
+                        throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
+                }
+
+                var total = response.Content.Headers.ContentLength ?? entry.SizeBytes;
+                await using var remote = await response.Content.ReadAsStreamAsync(cancellationToken);
+                using var sha256 = expectedSha256 is null ? null : IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+                var buffer = new byte[81920];
+                long copied = 0;
+
+                // 先把手里的文件流关掉再 Move，Windows 不允许移动自己还开着的文件
+                await using (var local = File.Create(temp))
+                {
+                    int read;
+                    while ((read = await remote.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0)
+                    {
+                        copied += read;
+                        if (copied > MaxWallpaperBytes)
+                            throw new InvalidDataException("壁纸文件体积异常过大，已取消下载");
+
+                        await local.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                        sha256?.AppendData(buffer, 0, read);
+                        if (total > 0) progress.Report(Math.Clamp((double)copied / total, 0, 1));
+                    }
+                }
+
+                progress.Report(1);
+                if (copied == 0) throw new InvalidDataException("下载内容为空");
+
+                if (sha256 is not null)
+                {
+                    var actual = Convert.ToHexString(sha256.GetHashAndReset()).ToLowerInvariant();
+                    if (!string.Equals(actual, expectedSha256, StringComparison.Ordinal))
+                    {
+                        RadioLog.Warn($"壁纸 {entry.Id} SHA-256 不匹配：仓库 {expectedSha256}，实际 {actual}");
+                        throw new InvalidDataException("壁纸核验失败，请尝试重新下载");
+                    }
+                }
+
+                return MoveIntoPlace(temp, target, folder, fileName);
+            }
+            catch
+            {
+                if (File.Exists(temp)) try { File.Delete(temp); } catch { }
+                throw;
+            }
+        }
+        finally
+        {
+            if (disposeResponse) response.Dispose();
+        }
+    }
+
+    private static async Task<bool> TryDownloadMultiPartAsync(
+        string url,
+        string? cookie,
+        string tempPath,
+        long totalBytes,
+        int threads,
+        IProgress<double> progress,
+        CancellationToken cancellationToken)
+    {
+        if (totalBytes <= 0 || totalBytes > 4L * 1024 * 1024 * 1024 || threads <= 0)
+            return false;
+
+        using var rangeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var token = rangeCts.Token;
+        var chunkSize = (totalBytes + threads - 1) / threads;
+        long totalCopied = 0;
+        var fallbackNeeded = 0;
 
         try
         {
-            var total = response.Content.Headers.ContentLength ?? entry.SizeBytes;
-            await using var remote = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using var md5 = expectedMd5 is null ? null : IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+            using var handle = File.OpenHandle(
+                tempPath, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite, FileOptions.Asynchronous);
+            RandomAccess.SetLength(handle, totalBytes);
 
-            var buffer = new byte[81920];
-            long copied = 0;
-
-            // 先把手里的文件流关掉再 Move，Windows 不允许移动自己还开着的文件
-            await using (var local = File.Create(temp))
+            var partTasks = new List<Task>(threads);
+            for (var i = 0; i < threads; i++)
             {
-                int read;
-                while ((read = await remote.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0)
-                {
-                    copied += read;
-                    if (copied > MaxWallpaperBytes)
-                        throw new InvalidDataException("壁纸文件体积异常过大，已取消下载");
+                var start = i * chunkSize;
+                if (start >= totalBytes) break;
+                var end = Math.Min(totalBytes - 1, start + chunkSize - 1);
 
-                    await local.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-                    md5?.AppendData(buffer, 0, read);
-                    if (total > 0) progress.Report(Math.Clamp((double)copied / total, 0, 1));
-                }
+                partTasks.Add(Task.Run(async () =>
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                    req.Headers.Range = new RangeHeaderValue(start, end);
+                    if (!string.IsNullOrWhiteSpace(cookie))
+                        req.Headers.TryAddWithoutValidation("Cookie", cookie);
+
+                    using var resp = await DownloadHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, token);
+                    if (resp.StatusCode != System.Net.HttpStatusCode.PartialContent)
+                    {
+                        Interlocked.Exchange(ref fallbackNeeded, 1);
+                        rangeCts.Cancel();
+                        return;
+                    }
+
+                    var contentRange = resp.Content.Headers.ContentRange;
+                    if (contentRange is not null && (contentRange.From != start || contentRange.To != end))
+                    {
+                        Interlocked.Exchange(ref fallbackNeeded, 1);
+                        rangeCts.Cancel();
+                        return;
+                    }
+
+                    await using var stream = await resp.Content.ReadAsStreamAsync(token);
+                    var buffer = new byte[81920];
+                    var offset = start;
+                    int read;
+                    while ((read = await stream.ReadAsync(buffer.AsMemory(), token)) > 0)
+                    {
+                        if (offset + read > end + 1)
+                        {
+                            Interlocked.Exchange(ref fallbackNeeded, 1);
+                            rangeCts.Cancel();
+                            return;
+                        }
+
+                        await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, read), offset, token);
+                        offset += read;
+                        var now = Interlocked.Add(ref totalCopied, read);
+                        progress.Report(Math.Clamp((double)now / totalBytes, 0, 1));
+                    }
+                }, token));
             }
 
-            progress.Report(1);
-            if (copied == 0) throw new InvalidDataException("下载内容为空");
-
-            if (md5 is not null)
-            {
-                var actual = Convert.ToHexString(md5.GetHashAndReset()).ToLowerInvariant();
-                if (!string.Equals(actual, expectedMd5, StringComparison.Ordinal))
-                {
-                    RadioLog.Warn($"壁纸 {entry.Id} MD5 不匹配：仓库 {expectedMd5}，实际 {actual}");
-                    throw new InvalidDataException("壁纸核验失败，请尝试重新下载");
-                }
-            }
-
-            return MoveIntoPlace(temp, target, folder, fileName);
+            await Task.WhenAll(partTasks);
+            return fallbackNeeded == 0 && Interlocked.Read(ref totalCopied) == totalBytes;
         }
-        catch
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && fallbackNeeded != 0)
         {
-            if (File.Exists(temp)) try { File.Delete(temp); } catch { }
-            throw;
+            return false;
         }
+    }
+
+    private static async Task<string> ComputeFileSha256Async(string path, CancellationToken cancellationToken)
+    {
+        using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[81920];
+        await using var stream = File.OpenRead(path);
+        int read;
+        while ((read = await stream.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0)
+            sha256.AppendData(buffer, 0, read);
+        return Convert.ToHexString(sha256.GetHashAndReset()).ToLowerInvariant();
     }
 
     /// <summary>旧文件被播放器占着就换个名字落盘，别让整次下载白费。</summary>
@@ -1506,6 +1715,8 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             var alternate = UniquePath(folder, fileName);
+            if (!AppPaths.IsInside(folder, alternate))
+                throw new InvalidDataException("壁纸保存路径越界");
             File.Move(temp, alternate, overwrite: false);
             return alternate;
         }
@@ -1630,7 +1841,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
     /// <summary>
     /// 以磁盘上真实存在的文件为准对账在线壁纸：索引只负责认出文件对应哪条壁纸，
-    /// 索引里的路径没了就按文件名、大小和仓库 MD5 从现有文件里把它找回来。
+    /// 索引里的路径没了就按文件名、大小和仓库 SHA-256 从现有文件里把它找回来。
     /// </summary>
     private void RestoreDownloadedStates()
     {
@@ -1649,12 +1860,12 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
 
                 var entry = card.Entry;
                 var key = IndexKey(entry);
-                var expectedMd5 = NormalizeMd5(entry.Md5 ?? string.Empty);
+                var expectedSha256 = NormalizeSha256(entry.Sha256 ?? string.Empty);
                 string? matched = null;
 
                 if (!string.IsNullOrEmpty(key) && _downloadIndex.TryGetValue(key, out var record))
                 {
-                    if (File.Exists(record.Path) && Md5MatchesExpected(expectedMd5, record.Md5))
+                    if (File.Exists(record.Path) && Sha256MatchesExpected(expectedSha256, record.Sha256))
                     {
                         matched = record.Path;
                         claimed.Add(matched);
@@ -1671,7 +1882,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 if (!string.IsNullOrEmpty(key) && ready is not null &&
                     !string.Equals(ready, matched, StringComparison.OrdinalIgnoreCase))
                 {
-                    _downloadIndex[key] = new DownloadedWallpaperRecord(ready, expectedMd5);
+                    _downloadIndex[key] = new DownloadedWallpaperRecord(ready, expectedSha256);
                     dirty = true;
                 }
             }
@@ -1682,8 +1893,8 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 if (card.IsBuiltIn || card.IsDownloading || card.LocalPath is not null) continue;
 
                 var entry = card.Entry;
-                var expectedMd5 = NormalizeMd5(entry.Md5 ?? string.Empty);
-                var matched = FindExistingMatch(entry, files, claimed, expectedMd5);
+                var expectedSha256 = NormalizeSha256(entry.Sha256 ?? string.Empty);
+                var matched = FindExistingMatch(entry, files, claimed, expectedSha256);
                 card.LocalPath = TryMaterializeDownloadedWeb(entry, matched);
 
                 if (card.LocalPath is null) continue;
@@ -1691,7 +1902,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
                 var key = IndexKey(entry);
                 if (!string.IsNullOrEmpty(key))
                 {
-                    _downloadIndex[key] = new DownloadedWallpaperRecord(card.LocalPath, expectedMd5);
+                    _downloadIndex[key] = new DownloadedWallpaperRecord(card.LocalPath, expectedSha256);
                     dirty = true;
                 }
             }
@@ -1705,53 +1916,53 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
     /// <summary>已经解开并登记的网页壁纸，下载目录里不该再留着原来的 .drweb。</summary>
     private void DeleteInstalledDownloadPackages()
     {
-        List<string> installedMd5s;
+        List<string> installedSha256s;
         lock (_indexLock)
         {
-            installedMd5s = _downloadIndex.Values
+            installedSha256s = _downloadIndex.Values
                 .Where(record =>
                     !string.IsNullOrWhiteSpace(record.Path) &&
                     File.Exists(record.Path) &&
                     AppPaths.IsInside(AppPaths.WebWallpapersDirectory, record.Path))
-                .Select(record => record.Md5)
-                .Where(md5 => !string.IsNullOrWhiteSpace(md5))
-                .Select(md5 => md5!)
+                .Select(record => record.Sha256)
+                .Where(hash => !string.IsNullOrWhiteSpace(hash))
+                .Select(hash => hash!)
                 .ToList();
         }
 
-        WebWallpaperPackager.DeleteInstalledPackages(_runtime.Settings.VideoDirectory, installedMd5s);
+        WebWallpaperPackager.DeleteInstalledPackages(_runtime.Settings.VideoDirectory, installedSha256s);
     }
 
-    private static bool Md5MatchesExpected(string? expectedMd5, string? recordedMd5) =>
-        expectedMd5 is null || string.IsNullOrEmpty(recordedMd5) ||
-        string.Equals(expectedMd5, recordedMd5, StringComparison.OrdinalIgnoreCase);
+    private static bool Sha256MatchesExpected(string? expectedSha256, string? recordedSha256) =>
+        expectedSha256 is null || string.IsNullOrEmpty(recordedSha256) ||
+        string.Equals(expectedSha256, recordedSha256, StringComparison.OrdinalIgnoreCase);
 
     private sealed class LocalWallpaperFile(string fullPath, long size)
     {
-        private bool _md5Read;
-        private string? _md5;
+        private bool _sha256Read;
+        private string? _sha256;
 
         public string FullPath { get; } = fullPath;
         public string Stem { get; } = Path.GetFileNameWithoutExtension(fullPath);
         public long Size { get; } = size;
 
-        /// <summary>只有文件名对不上时才读内容算 MD5，同一轮对账里每份文件最多算一次。</summary>
-        public string? ReadMd5()
+        /// <summary>只有文件名对不上时才读内容算 SHA-256，同一轮对账里每份文件最多算一次。</summary>
+        public string? ReadSha256()
         {
-            if (_md5Read) return _md5;
-            _md5Read = true;
+            if (_sha256Read) return _sha256;
+            _sha256Read = true;
 
             try
             {
                 using var stream = File.OpenRead(FullPath);
-                _md5 = Convert.ToHexString(MD5.HashData(stream)).ToLowerInvariant();
+                _sha256 = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
             }
             catch
             {
-                _md5 = null;
+                _sha256 = null;
             }
 
-            return _md5;
+            return _sha256;
         }
     }
 
@@ -1789,7 +2000,7 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         WallpaperEntry entry,
         List<LocalWallpaperFile> files,
         HashSet<string> claimed,
-        string? expectedMd5)
+        string? expectedSha256)
     {
         if (files.Count == 0) return null;
 
@@ -1812,14 +2023,14 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
             }
         }
 
-        // 用户可能给文件改过名：名字对不上时，用仓库登记的大小和 MD5 确认身份。
-        if (expectedMd5 is null) return null;
+        // 用户可能给文件改过名：名字对不上时，用仓库登记的大小和 SHA-256 确认身份。
+        if (expectedSha256 is null) return null;
 
         foreach (var file in files)
         {
             if (claimed.Contains(file.FullPath) || file.Size <= 0) continue;
             if (entry.SizeBytes > 0 && file.Size != entry.SizeBytes) continue;
-            if (string.Equals(file.ReadMd5(), expectedMd5, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(file.ReadSha256(), expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
                 claimed.Add(file.FullPath);
                 return file.FullPath;
@@ -1871,11 +2082,11 @@ public sealed partial class WallpaperCenterViewModel : ObservableObject
         }
     }
 
-    /// <summary>允许仓库里写大写、空格或连字符，最后都收成 32 位小写十六进制。</summary>
-    private static string? NormalizeMd5(string value)
+    /// <summary>允许仓库里写大写、空格或连字符，最后都收成 64 位小写十六进制 SHA-256。</summary>
+    private static string? NormalizeSha256(string value)
     {
         var compact = new string(value.Where(char.IsAsciiHexDigit).ToArray()).ToLowerInvariant();
-        return compact.Length == 32 ? compact : null;
+        return compact.Length == 64 ? compact : null;
     }
 
     /// <summary>封面按视口需要才下到内存再解，别让 Image 自己拉 URL —— 换源和缓存都不受控。</summary>

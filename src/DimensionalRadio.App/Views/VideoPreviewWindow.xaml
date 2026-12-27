@@ -29,12 +29,18 @@
 
         <!-- 标题栏 -->
         <Grid Grid.Row="0" Margin="20,0,10,0">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,48,0">
                 <TextBlock x:Name="TitleText" FontSize="{StaticResource Fs14}" FontWeight="SemiBold"
-                           TextTrimming="CharacterEllipsis" MaxWidth="640" VerticalAlignment="Center" />
+                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                           MaxWidth="360" VerticalAlignment="Center" />
                 <Border x:Name="QualityBadge" CornerRadius="{StaticResource R6}" Padding="7,2" Margin="10,0,0,0"
                         Background="#2638BDF8" VerticalAlignment="Center" Visibility="Collapsed">
                     <TextBlock x:Name="QualityText" FontSize="{StaticResource Fs11}" Foreground="#7DD3FC" />
+                </Border>
+                <Border x:Name="HealthBadge" CornerRadius="{StaticResource R6}" Padding="8,2" Margin="10,0,0,0"
+                        Background="#29F59E0B" VerticalAlignment="Center" Visibility="Collapsed">
+                    <TextBlock x:Name="HealthText" FontSize="{StaticResource Fs11}" Foreground="#FCD34D"
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="320" />
                 </Border>
             </StackPanel>
             <Button HorizontalAlignment="Right" VerticalAlignment="Center"

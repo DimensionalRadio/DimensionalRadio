@@ -44,7 +44,7 @@ public static class LyricQuality
         {
             // 只有一段的“逐字”跟整行时间轴没区别，至少两段才算真的逐字。
             if (line.Words.Count >= 2) wordLines++;
-            if (!string.IsNullOrWhiteSpace(line.Translation)) translationLines++;
+            if (IsChineseTranslation(line.Translation)) translationLines++;
             if (!string.IsNullOrWhiteSpace(line.Romanization)) romanizationLines++;
         }
 
@@ -55,6 +55,25 @@ public static class LyricQuality
             (int)Math.Round(TranslationScore * translationLines / total),
             (int)Math.Round(RomanizationScore * romanizationLines / total),
             (int)Math.Round(TimelineScore * TimelineFit(lines, durationSeconds)));
+    }
+
+    /// <summary>仅将中文译文计入译文质量分，英文/日文/韩文等外语译文不拿译文加分。</summary>
+    private static bool IsChineseTranslation(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+
+        int cjk = 0, kana = 0, hangul = 0;
+        foreach (var ch in text)
+        {
+            if (ch is (>= '\u4E00' and <= '\u9FFF') or (>= '\u3400' and <= '\u4DBF'))
+                cjk++;
+            else if (ch is >= '\u3040' and <= '\u30FF')
+                kana++;
+            else if (ch is >= '\uAC00' and <= '\uD7AF')
+                hangul++;
+        }
+
+        return cjk > 0 && cjk > kana && cjk > hangul;
     }
 
     private static double TimelineFit(IReadOnlyList<LyricLine> lines, double? durationSeconds)

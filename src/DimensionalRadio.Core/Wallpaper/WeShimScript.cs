@@ -7,7 +7,7 @@ namespace DimensionalRadio.Core.Wallpaper;
 /// 给 Wallpaper Engine 网页壁纸注入的兼容垫片。页面脚本运行前执行，
 /// 只提供 WE 的监听/查询接口，不向页面暴露宿主能力。
 /// </summary>
-internal static class WeShimScript
+public static class WeShimScript
 {
     public static string Build(WeWebProject project, JsonObject? effectiveProperties, bool initiallyPaused, bool lightingEnabled)
     {

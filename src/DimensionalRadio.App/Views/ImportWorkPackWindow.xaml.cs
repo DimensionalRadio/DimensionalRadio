@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using DimensionalRadio.App.ViewModels;
 using DimensionalRadio.Core.Storage;
 using DimensionalRadio.Core.Wallpaper;
 using DimensionalRadio.Plugins;
@@ -31,14 +32,15 @@ public partial class ImportWorkPackWindow : Window
         string Author,
         string Duration,
         ImageSource? Image,
-        string? LocalAssetPath = null,
-        bool IsMoreCard = false);
+        string? LocalAssetPath = null);
 
     private readonly List<CoverPreviewItem> _previews = [];
+    private readonly WallpaperCenterViewModel? _wallpaperCenter;
     private CancellationTokenSource? _coverCts;
     private WorkPackManifest? _previewManifest;
     private string? _tempExtractDir;
     private string _summaryLine = string.Empty;
+    private int _totalSceneCount;
     private int _totalVideoRefs;
     private int _previewIndex;
     private bool _hasBrowsedStack;
@@ -47,8 +49,12 @@ public partial class ImportWorkPackWindow : Window
     public string? SelectedFilePath { get; private set; }
     public bool OverwriteConflicts => ConflictOverwriteRadio.IsChecked == true;
 
-    public ImportWorkPackWindow(string? detectedShareCode = null, string? detectedPackFilePath = null)
+    public ImportWorkPackWindow(
+        string? detectedShareCode = null,
+        string? detectedPackFilePath = null,
+        WallpaperCenterViewModel? wallpaperCenter = null)
     {
+        _wallpaperCenter = wallpaperCenter;
         InitializeComponent();
         Closed += (_, _) =>
         {
@@ -207,7 +213,18 @@ public partial class ImportWorkPackWindow : Window
             ConflictPanel.Visibility = Visibility.Collapsed;
         }
 
-        // 离线 .drpack 优先直接从包内素材抽帧并支持滚轮/点击切换预览；超过 10 个时第 10 张为「查看全部详情」入口。
+        _totalSceneCount = scenes.Length;
+        if (_totalSceneCount > 1)
+        {
+            PreviewVideoButton.Content = $"查看全部（{_totalSceneCount}）";
+            PreviewVideoButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PreviewVideoButton.Visibility = Visibility.Collapsed;
+        }
+
+        // 离线 .drpack 优先直接从包内素材抽帧并支持滚轮/点击切换预览；最多预加载 10 张真实封面循环翻看。
         var assetScenes = scenes.Where(s => !string.IsNullOrWhiteSpace(s.AssetFile)).ToArray();
         if (!string.IsNullOrWhiteSpace(SelectedFilePath) &&
             assetScenes.Length > 0 &&
@@ -215,18 +232,16 @@ public partial class ImportWorkPackWindow : Window
              SelectedFilePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
         {
             _totalVideoRefs = assetScenes.Length;
-            var takeCount = assetScenes.Length > MaxCoverPreviews ? MaxCoverPreviews - 1 : assetScenes.Length;
-            _ = LoadOfflineAssetPreviewsAsync(SelectedFilePath, assetScenes.Take(takeCount).ToArray(), hasMore: assetScenes.Length > MaxCoverPreviews);
+            _ = LoadOfflineAssetPreviewsAsync(SelectedFilePath, assetScenes.Take(MaxCoverPreviews).ToArray());
         }
         else if (bvRefs.Length > 0)
         {
             _totalVideoRefs = bvRefs.Length;
-            var takeCount = bvRefs.Length > MaxCoverPreviews ? MaxCoverPreviews - 1 : bvRefs.Length;
-            _ = LoadVideoCoverPreviewsAsync(bvRefs.Take(takeCount).ToArray(), hasMore: bvRefs.Length > MaxCoverPreviews);
+            _ = LoadVideoCoverPreviewsAsync(bvRefs.Take(MaxCoverPreviews).ToArray());
         }
     }
 
-    private async Task LoadOfflineAssetPreviewsAsync(string packPath, WorkPackScene[] assetScenes, bool hasMore)
+    private async Task LoadOfflineAssetPreviewsAsync(string packPath, WorkPackScene[] assetScenes)
     {
         var cts = new CancellationTokenSource();
         _coverCts = cts;
@@ -266,14 +281,6 @@ public partial class ImportWorkPackWindow : Window
             {
             }
         }
-
-        if (!cts.IsCancellationRequested && hasMore)
-        {
-            _previews.Add(new CoverPreviewItem(
-                string.Empty, "全部场景", $"查看全部（共 {_totalVideoRefs} 个）",
-                string.Empty, "查看详情", null, IsMoreCard: true));
-            UpdateCoverStackUi(animate: false, direction: 0);
-        }
     }
 
     private string EnsureTempExtractDir()
@@ -285,7 +292,7 @@ public partial class ImportWorkPackWindow : Window
     private void OpenScenesDetail()
     {
         if (_previewManifest is null) return;
-        var detail = new PackScenesDetailWindow(_previewManifest, SelectedFilePath, EnsureTempExtractDir())
+        var detail = new PackScenesDetailWindow(_previewManifest, SelectedFilePath, EnsureTempExtractDir(), _wallpaperCenter)
         {
             Owner = this
         };
@@ -324,24 +331,23 @@ public partial class ImportWorkPackWindow : Window
 
     private void PreviewVideoClicked(object sender, RoutedEventArgs e)
     {
-        if (_previews.Count == 0 || _previewIndex >= _previews.Count) return;
-        var current = _previews[_previewIndex];
-        if (current.IsMoreCard)
+        if (_totalSceneCount > 1)
         {
             OpenScenesDetail();
             return;
         }
+        if (_previews.Count == 0 || _previewIndex >= _previews.Count) return;
+        var current = _previews[_previewIndex];
         if (string.IsNullOrWhiteSpace(current.LocalAssetPath) || !File.Exists(current.LocalAssetPath)) return;
-
-        if (!MpvLibrary.IsAvailable())
-        {
-            ConfirmWindow.Alert(this, "视频引擎缺失", "未找到内置 libmpv，请重新安装次元电台。");
-            return;
-        }
-
         if (App.Runtime is not { } runtime) return;
-        var preview = new VideoPreviewWindow(current.LocalAssetPath, current.Title, runtime) { Owner = this };
-        preview.ShowDialog();
+
+        PreviewLauncher.ShowLocal(
+            this,
+            runtime,
+            current.LocalAssetPath,
+            DimensionalRadio.Core.Models.SceneResourceType.Video,
+            title: current.Title,
+            modal: true);
     }
 
     private void CleanupTempExtractDir()
@@ -359,71 +365,84 @@ public partial class ImportWorkPackWindow : Window
         }
     }
 
-    private async Task LoadVideoCoverPreviewsAsync(string[] videoRefs, bool hasMore = false)
+    private async Task LoadVideoCoverPreviewsAsync(string[] videoRefs)
     {
         var plugins = App.Host?.Loaded.OfType<IVideoPanelPlugin>().ToArray() ?? [];
         if (plugins.Length == 0) return;
 
         var cts = new CancellationTokenSource();
         _coverCts = cts;
-        var foundAny = false;
-        var hadNetworkError = false;
+        var foundAny = 0;
+        var hadNetworkError = 0;
+        using var gate = new SemaphoreSlim(4, 4);
 
-        foreach (var videoRef in videoRefs)
+        var tasks = videoRefs.Select(async videoRef =>
         {
-            if (cts.IsCancellationRequested) return;
-
-            foreach (var plugin in plugins)
+            var acquired = false;
+            try
             {
+                await gate.WaitAsync(cts.Token);
+                acquired = true;
                 if (cts.IsCancellationRequested) return;
 
-                try
+                foreach (var plugin in plugins)
                 {
-                    var results = await plugin.SearchAsync(videoRef, cts.Token);
                     if (cts.IsCancellationRequested) return;
 
-                    // 严格按视频编号精确匹配，避免目标视频失效时误取搜索接口返回的不相关推荐视频。
-                    var matched = results.FirstOrDefault(v => string.Equals(v.Id, videoRef, StringComparison.OrdinalIgnoreCase));
-                    if (matched is null) continue;
+                    try
+                    {
+                        var results = await plugin.SearchAsync(videoRef, cts.Token);
+                        if (cts.IsCancellationRequested) return;
 
-                    foundAny = true;
-                    if (string.IsNullOrWhiteSpace(matched.CoverUrl)) break;
+                        // 严格按视频编号精确匹配，避免目标视频失效时误取搜索接口返回的不相关推荐视频。
+                        var matched = results.FirstOrDefault(v => string.Equals(v.Id, videoRef, StringComparison.OrdinalIgnoreCase));
+                        if (matched is null) continue;
 
-                    var bitmap = await DownloadCoverBitmapAsync(matched.CoverUrl, cts.Token);
-                    if (cts.IsCancellationRequested || bitmap is null) break;
+                        Interlocked.Exchange(ref foundAny, 1);
+                        if (string.IsNullOrWhiteSpace(matched.CoverUrl)) break;
 
-                    _previews.Add(new CoverPreviewItem(
-                        videoRef,
-                        ResolveSourceDisplayName(plugin.Name),
-                        matched.Title ?? string.Empty,
-                        matched.Author ?? string.Empty,
-                        matched.Duration ?? string.Empty,
-                        bitmap));
+                        var bitmap = await DownloadCoverBitmapAsync(matched.CoverUrl, cts.Token);
+                        if (cts.IsCancellationRequested || bitmap is null) break;
 
-                    // 首张一到立刻渲染，后续卡片陆续入堆并刷新堆叠层次与角标。
-                    UpdateCoverStackUi(animate: false, direction: 0);
-                    break;
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-                catch
-                {
-                    hadNetworkError = true;
+                        var item = new CoverPreviewItem(
+                            videoRef,
+                            ResolveSourceDisplayName(plugin.Name),
+                            matched.Title ?? string.Empty,
+                            matched.Author ?? string.Empty,
+                            matched.Duration ?? string.Empty,
+                            bitmap);
+
+                        await Dispatcher.InvokeAsync(() =>
+                        {
+                            if (cts.IsCancellationRequested) return;
+                            _previews.Add(item);
+                            // 首张一到立刻渲染，后续卡片陆续入堆并刷新堆叠层次与角标。
+                            UpdateCoverStackUi(animate: false, direction: 0);
+                        });
+                        break;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                    catch
+                    {
+                        Interlocked.Exchange(ref hadNetworkError, 1);
+                    }
                 }
             }
-        }
+            catch (OperationCanceledException)
+            {
+            }
+            finally
+            {
+                if (acquired) gate.Release();
+            }
+        }).ToArray();
 
-        if (!cts.IsCancellationRequested && hasMore)
-        {
-            _previews.Add(new CoverPreviewItem(
-                string.Empty, "全部场景", $"查看全部（共 {_totalVideoRefs} 个）",
-                string.Empty, "查看详情", null, IsMoreCard: true));
-            UpdateCoverStackUi(animate: false, direction: 0);
-        }
+        await Task.WhenAll(tasks);
 
-        if (!cts.IsCancellationRequested && !foundAny && !hadNetworkError && videoRefs.Length == 1)
+        if (!cts.IsCancellationRequested && foundAny == 0 && hadNetworkError == 0 && videoRefs.Length == 1)
         {
             PreviewDetail.Text = $"{_summaryLine}\n视频源：{videoRefs[0]}（可能已失效，导入后可重选视频）";
         }
@@ -446,13 +465,6 @@ public partial class ImportWorkPackWindow : Window
 
     private void OnCoverClicked(object sender, MouseButtonEventArgs e)
     {
-        if (_previews.Count == 0) return;
-        if (_previewIndex < _previews.Count && _previews[_previewIndex].IsMoreCard)
-        {
-            e.Handled = true;
-            OpenScenesDetail();
-            return;
-        }
         if (_previews.Count <= 1) return;
         e.Handled = true;
         StepPreview(1);
@@ -487,43 +499,40 @@ public partial class ImportWorkPackWindow : Window
                 new DoubleAnimation(direction * 14, 0, duration) { EasingFunction = CoverEase });
         }
 
-        if (current.IsMoreCard)
+        if (_previews.Count > 1)
         {
-            PreviewDurationText.Text = "点击查看详情";
+            var badgeCount = Math.Max(_totalVideoRefs, _previews.Count);
+            PreviewDurationText.Text = _hasBrowsedStack
+                ? $"{_previewIndex + 1}/{_previews.Count}"
+                : $"+{badgeCount}";
             PreviewDurationBadge.Visibility = Visibility.Visible;
-            PreviewDetail.Text = $"{_summaryLine}\n共 {_totalVideoRefs} 个场景，点击封面或下方按钮查看全部";
-            PreviewVideoButton.Content = $"查看全部（{_totalVideoRefs}）";
+        }
+        else if (!string.IsNullOrWhiteSpace(current.Duration))
+        {
+            PreviewDurationText.Text = current.Duration;
+            PreviewDurationBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PreviewDurationBadge.Visibility = Visibility.Collapsed;
+        }
+
+        if (!string.IsNullOrWhiteSpace(current.Author))
+        {
+            PreviewDetail.Text = $"{_summaryLine}\n引用视频：{current.SourceName} · {current.Author}";
+        }
+        else if (!string.IsNullOrWhiteSpace(current.LocalAssetPath))
+        {
+            PreviewDetail.Text = $"{_summaryLine}\n当前预览：{current.Title}";
+        }
+
+        if (_totalSceneCount > 1)
+        {
+            PreviewVideoButton.Content = $"查看全部（{_totalSceneCount}）";
             PreviewVideoButton.Visibility = Visibility.Visible;
         }
         else
         {
-            if (_previews.Count > 1)
-            {
-                var badgeCount = Math.Max(_totalVideoRefs, _previews.Count);
-                PreviewDurationText.Text = _hasBrowsedStack
-                    ? $"{_previewIndex + 1}/{_previews.Count}"
-                    : $"+{badgeCount}";
-                PreviewDurationBadge.Visibility = Visibility.Visible;
-            }
-            else if (!string.IsNullOrWhiteSpace(current.Duration))
-            {
-                PreviewDurationText.Text = current.Duration;
-                PreviewDurationBadge.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                PreviewDurationBadge.Visibility = Visibility.Collapsed;
-            }
-
-            if (!string.IsNullOrWhiteSpace(current.Author))
-            {
-                PreviewDetail.Text = $"{_summaryLine}\n引用视频：{current.SourceName} · {current.Author}";
-            }
-            else if (!string.IsNullOrWhiteSpace(current.LocalAssetPath))
-            {
-                PreviewDetail.Text = $"{_summaryLine}\n当前预览：{current.Title}";
-            }
-
             var canPlayVideo = !string.IsNullOrWhiteSpace(current.LocalAssetPath) && IsVideoAsset(current.LocalAssetPath);
             PreviewVideoButton.Content = "预览包内视频";
             PreviewVideoButton.Visibility = canPlayVideo ? Visibility.Visible : Visibility.Collapsed;

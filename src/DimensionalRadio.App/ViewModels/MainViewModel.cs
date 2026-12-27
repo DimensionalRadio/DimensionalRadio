@@ -380,14 +380,24 @@ public partial class MainViewModel : ObservableObject
         if (value is not null) NavigateTo(value);
     }
 
-    /// <summary>侧栏切页，页面状态只在一处更新。</summary>
+    private int _navRefreshVersion;
+
+    /// <summary>侧栏切页，页面状态只在一处更新；刷新延后至空闲优先级并防抖，连点菜单时不阻塞动画。</summary>
     private void NavigateTo(NavEntry entry)
     {
         CurrentPage = entry.Page;
         Show.SetActive(!IsNowPlayingOpen && entry.Page is ShowViewModel);
         PageTitle = entry.Label;
 
-        if (entry.Page is IRefreshable refreshable) refreshable.Refresh();
+        var version = ++_navRefreshVersion;
+        if (entry.Page is IRefreshable refreshable)
+        {
+            Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                if (version == _navRefreshVersion && ReferenceEquals(CurrentPage, entry.Page))
+                    refreshable.Refresh();
+            });
+        }
     }
 
     private void OnStateChanged(object? sender, RadioState state) =>

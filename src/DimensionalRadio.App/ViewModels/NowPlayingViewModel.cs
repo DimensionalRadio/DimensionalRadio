@@ -162,6 +162,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         }
 
         PanelFrameUpdated?.Invoke(_lyricsBoard.CurrentPanelFrame);
+        UpdateFullLyricsEmptyState();
     }
 
     /// <summary>和底部条共用同一个进度对象，两处显示不会打架。</summary>
@@ -215,6 +216,55 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
     [ObservableProperty] private bool _hasLyricSources;
     [ObservableProperty] private bool _isLyricsView;
     [ObservableProperty] private bool _hasLyricsPanelPlugin;
+    [ObservableProperty] private bool _hasFullLyrics;
+    [ObservableProperty] private string _fullLyricsEmptyText = "暂无播放中的歌曲";
+
+    public bool ShowFullLyricsEmpty => HasLyricsPanelPlugin && !HasFullLyrics;
+    public bool ShowInstallLyricsSourceAction => ShowFullLyricsEmpty && HasSession && !HasLyricSources;
+    public bool CanBindSelectedScene => HasWorkScenes && HasSession;
+
+    partial void OnHasWorkScenesChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanBindSelectedScene));
+    }
+
+    partial void OnHasLyricsPanelPluginChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowFullLyricsEmpty));
+        OnPropertyChanged(nameof(ShowInstallLyricsSourceAction));
+    }
+
+    partial void OnHasFullLyricsChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowFullLyricsEmpty));
+        OnPropertyChanged(nameof(ShowInstallLyricsSourceAction));
+    }
+
+    partial void OnHasSessionChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowInstallLyricsSourceAction));
+        OnPropertyChanged(nameof(CanBindSelectedScene));
+    }
+
+    partial void OnHasLyricSourcesChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowInstallLyricsSourceAction));
+    }
+
+    private void UpdateFullLyricsEmptyState()
+    {
+        var hasLines = _lyricsBoard.CurrentPanelFrame?.Document?.Lines is { Count: > 0 };
+        HasFullLyrics = hasLines;
+        if (hasLines) return;
+
+        FullLyricsEmptyText = !HasSession
+            ? "暂无播放中的歌曲"
+            : !HasLyricSources
+                ? "未安装歌词源扩展"
+                : _lyricsBoard.StatusText == "正在找歌词…"
+                    ? "正在搜索歌词…"
+                    : "当前歌曲暂无歌词";
+    }
 
     /// <summary>歌词页下方信息框的来源标识；当前显示的是哪一路（光玉寄语或网易云热评）。</summary>
     [ObservableProperty] private NoteCardSource _noteSource = NoteCardSources.NetEaseHot;
@@ -286,6 +336,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
             LyricSourceLabel = $"歌词源：自动（{_lyricsBoard.CurrentSource}）";
         else
             LyricSourceLabel = "歌词源：自动";
+        UpdateFullLyricsEmptyState();
     }
 
     /// <summary>设置页改了「正在播放显示热评」：关掉就撤掉请求和数据收框，打开再按当前曲目重新拉。</summary>
@@ -567,6 +618,26 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
     }
 
     [RelayCommand]
+    private async Task BindSelectedSceneAsync()
+    {
+        if (_runtime.State.TrackId is null)
+        {
+            ShowFeedback("当前没有可绑定的歌曲");
+            return;
+        }
+
+        if (SelectedScene is null)
+        {
+            ShowFeedback("先在下拉里选一个场景");
+            return;
+        }
+
+        var sceneName = SelectedScene.Name;
+        var error = await _runtime.BindCurrentTrackToSceneAsync(SelectedScene.Id);
+        ShowFeedback(error is null ? $"已绑定到场景「{sceneName}」" : error);
+    }
+
+    [RelayCommand]
     private void OpenCurrentWallpaperProperties()
     {
         var scene = _runtime.State.CurrentScene;
@@ -704,6 +775,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
             HasLyricLine = false;
             HasLyricLine2 = false;
         }
+        UpdateFullLyricsEmptyState();
     }
 
     private void ApplyWorkFilter()
@@ -766,6 +838,7 @@ public partial class NowPlayingViewModel : ObservableObject, IRefreshable
         HasSession = playback.HasSession;
         IsPlaying = playing;
         PlaybackText = !playback.HasSession ? "无媒体" : playing ? "播放中" : "已暂停";
+        UpdateFullLyricsEmptyState();
 
         // 封面字节没变就不重建 BitmapImage，避免普通状态刷新重复触发淡入动画。
         if (!ReferenceEquals(_lastArtworkBytes, playback.Artwork))

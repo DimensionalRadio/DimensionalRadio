@@ -86,7 +86,7 @@ public sealed partial class WallpaperDetailVm : ObservableObject, IDisposable
     public string DesktopText => _online?.DesktopText ?? _local?.DesktopText ?? "设为桌面";
     public bool CanSetDesktop => _online?.CanSetDesktop ?? _local?.CanOperate ?? false;
 
-    public bool CanPreview => _online is not null || (_local is { IsWeb: false, CanOperate: true });
+    public bool CanPreview => _online is not null || (_local is { CanOperate: true });
     public string PreviewText => _online is not null ? "预览" : "播放预览";
 
     public bool ShowDownload => _online is { } card && !string.IsNullOrWhiteSpace(card.Entry.Download);

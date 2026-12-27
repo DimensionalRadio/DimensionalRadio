@@ -738,6 +738,30 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
+                                    <TextBlock Text="视频帧率限制" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="不限制" Command="{Binding SelectWallpaperVideoFpsLimitCommand}"
+                                                CommandParameter="{x:Static storage:WallpaperVideoFpsLimit.Unlimited}"
+                                                Style="{StaticResource SettingsTabButton}" Tag="{Binding IsWallpaperVideoFpsUnlimited}"
+                                                Padding="10,5" Margin="0,0,4,0" />
+                                        <Button Content="60 FPS" Command="{Binding SelectWallpaperVideoFpsLimitCommand}"
+                                                CommandParameter="{x:Static storage:WallpaperVideoFpsLimit.Fps60}"
+                                                Style="{StaticResource SettingsTabButton}" Tag="{Binding IsWallpaperVideoFps60}"
+                                                Padding="10,5" Margin="0,0,4,0" />
+                                        <Button Content="30 FPS" Command="{Binding SelectWallpaperVideoFpsLimitCommand}"
+                                                CommandParameter="{x:Static storage:WallpaperVideoFpsLimit.Fps30}"
+                                                Style="{StaticResource SettingsTabButton}" Tag="{Binding IsWallpaperVideoFps30}"
+                                                Padding="10,5" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource BorderBrush}" />
+
+                                <Grid Margin="0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock Text="移除 Windows 默认淡入淡出" FontSize="{StaticResource Fs13}" VerticalAlignment="Center" />
                                     <CheckBox Grid.Column="1" Style="{StaticResource Check}" IsChecked="{Binding WallpaperDisableWindowsTransition}" />
                                 </Grid>

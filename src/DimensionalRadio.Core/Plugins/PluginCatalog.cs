@@ -148,6 +148,48 @@ public sealed class PluginCatalog
         };
     }
 
+    /// <summary>按首选镜像把 GitHub Raw 或 Release 地址展开成可回退的候选下载链接。</summary>
+    public static IReadOnlyList<string> BuildMirrorCandidateUrls(string url, PluginMirror preferredMirror)
+    {
+        var trimmed = url?.Trim() ?? string.Empty;
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+            return string.IsNullOrEmpty(trimmed) ? [] : [trimmed];
+
+        if (string.Equals(uri.Host, "raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase))
+        {
+            var segments = uri.AbsolutePath.Trim('/').Split('/', 4, StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 4)
+            {
+                var repo = $"{segments[0]}/{segments[1]}";
+                var branch = segments[2];
+                var path = segments[3];
+                return new[]
+                    {
+                        preferredMirror,
+                        PluginMirror.JsDelivr,
+                        PluginMirror.JsdMirror,
+                        PluginMirror.Bili33,
+                        PluginMirror.GhProxy,
+                        PluginMirror.GitHub
+                    }
+                    .Distinct()
+                    .Select(mirror => BuildRawUrl(mirror, repo, branch, path))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+        }
+
+        if (string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            var proxied = $"https://gh-proxy.com/{trimmed}";
+            return preferredMirror == PluginMirror.GitHub
+                ? [trimmed, proxied]
+                : [proxied, trimmed];
+        }
+
+        return [trimmed];
+    }
+
     /// <summary>按选定的镜像拼插件清单地址。</summary>
     public static string BuildUrl(PluginMirror mirror) => BuildRawUrl(mirror, Repository, Branch, IndexPath);
 

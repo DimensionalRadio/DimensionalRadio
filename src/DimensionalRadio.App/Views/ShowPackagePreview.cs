@@ -29,7 +29,8 @@ internal static class ShowPackagePreview
             {
                 Width = ShowSceneView.StageWidth,
                 Height = ShowSceneView.StageHeight,
-                UseSampleText = true
+                UseSampleText = true,
+                RenderPluginPlaceholdersAsSample = true
             };
             stage.Children.Add(view);
 
