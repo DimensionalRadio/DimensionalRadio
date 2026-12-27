@@ -2016,8 +2016,15 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
                 return;
             }
 
-            if (noPluginCount > 0 && succeeded == 0)
-                ShowFeedback($"已导入场景，安装视频源插件后可自动下载素材（待下载 {noPluginCount} 个）");
+            if (noPluginCount > 0 && succeeded == 0 && failed == 0)
+                ShowFeedback($"已导入场景，未安装视频源插件（跳过 {noPluginCount} 个视频场景），安装插件后可在详情页点「重装」补下");
+            else if (noPluginCount > 0)
+            {
+                var summary = failed == 0
+                    ? $"场景素材已就绪（成功 {succeeded} 个）"
+                    : $"素材下载完成：成功 {succeeded} 个，失败 {failed} 个";
+                ShowFeedback($"{summary}，未安装视频源插件跳过 {noPluginCount} 个");
+            }
             else if (failed == 0 && succeeded > 0)
                 ShowFeedback($"场景素材已就绪（共 {succeeded} 个）");
             else if (succeeded > 0 || failed > 0)
@@ -2036,6 +2043,9 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
             _downloads.Finish(task, "失败", failed: true);
         }
     }
+
+    /// <summary>当前是否已加载至少一个视频源插件（如哔哩哔哩视频源）。</summary>
+    public bool HasVideoPanelPlugin => _host.Loaded.OfType<IVideoPanelPlugin>().Any();
 
     private static string? FindExistingVideoByRef(string videoDir, string sourceRef)
     {
@@ -2080,7 +2090,10 @@ public partial class LibraryViewModel : ObservableObject, IRefreshable
                 var downloaded = await plugin.DownloadPartAsync(
                     matched, parts[0], targetDirectory, cancellationToken: cancellationToken);
                 if (!string.IsNullOrWhiteSpace(downloaded.Path) && File.Exists(downloaded.Path))
+                {
+                    VideoQualityIndex.Record(downloaded.Path, downloaded.Quality);
                     return downloaded.Path;
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

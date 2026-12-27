@@ -64,7 +64,8 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
 
                 item.MetadataLoading = true;
                 item.MetadataAttempted = true;
-                _queue.Enqueue(new Job(item, item.MetadataGeneration, string.IsNullOrEmpty(item.Resolution)));
+                _queue.Enqueue(new Job(item, item.MetadataGeneration,
+                    string.IsNullOrEmpty(item.Resolution) || string.IsNullOrEmpty(item.StreamSpecText)));
                 EnsureWorkerLocked();
             }
 
@@ -128,6 +129,7 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
             ImageSource? thumb = null;
             string? resolution = null;
             string? duration = null;
+            string? streamSpec = null;
             try
             {
                 if (item.IsWeb)
@@ -173,11 +175,12 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
                     }
 
                     thumb ??= ShellVideoInfo.TryGetThumbnail(item.FullPath);
-                    if (job.LoadResolution || string.IsNullOrEmpty(item.Duration))
+                    if (job.LoadResolution || string.IsNullOrEmpty(item.Duration) || string.IsNullOrEmpty(item.StreamSpecText))
                     {
-                        var info = ShellVideoInfo.TryGetMediaInfo(item.FullPath);
+                        var info = ShellVideoInfo.TryGetMediaDetails(item.FullPath);
                         resolution = info.Resolution;
                         duration = info.Duration;
+                        streamSpec = ShellVideoInfo.FormatStreamSpec(info.Fps, info.BitrateBps);
                     }
                 }
             }
@@ -193,12 +196,13 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
             var thumbResult = thumb;
             var resolutionResult = resolution;
             var durationResult = duration;
+            var streamSpecResult = streamSpec;
             _dispatcher.BeginInvoke(new Action(() =>
-                ApplyResult(item, job.Generation, thumbResult, resolutionResult, durationResult)));
+                ApplyResult(item, job.Generation, thumbResult, resolutionResult, durationResult, streamSpecResult)));
         }
     }
 
-    private void ApplyResult(VideoItemVm item, int generation, ImageSource? thumb, string? resolution, string? duration)
+    private void ApplyResult(VideoItemVm item, int generation, ImageSource? thumb, string? resolution, string? duration, string? streamSpec)
     {
         if (_disposed) return;
         if (Volatile.Read(ref item.MetadataGeneration) != generation) return;
@@ -207,6 +211,7 @@ internal sealed class VideoMetadataViewportLoader : IDisposable
         if (thumb is not null) item.Thumbnail = thumb;
         if (!string.IsNullOrEmpty(resolution)) item.Resolution = resolution;
         if (!string.IsNullOrEmpty(duration)) item.Duration = duration;
+        if (!string.IsNullOrEmpty(streamSpec)) item.StreamSpecText = streamSpec;
     }
 
     private static void ReleaseItem(VideoItemVm item)

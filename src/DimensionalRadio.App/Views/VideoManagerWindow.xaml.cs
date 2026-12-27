@@ -57,6 +57,8 @@ public sealed partial class VideoItemVm : ObservableObject
         IsExclusive = DrVidPackager.IsDrVidFile(fullPath);
         IsAiGenerated = drVidInfo?.AiGenerated == true;
         DrVidFpsText = drVidInfo is { Fps: > 0 } ? $"{drVidInfo.Fps:0.#} fps" : string.Empty;
+        if (resourceType != SceneResourceType.Web)
+            _recordedQuality = VideoQualityIndex.TryGet(fullPath, bytes) ?? string.Empty;
         if (drVidInfo is not null)
         {
             if (drVidInfo.Width > 0 && drVidInfo.Height > 0)
@@ -127,22 +129,34 @@ public sealed partial class VideoItemVm : ObservableObject
     /// <summary>卡片左下角那一行：视频显示大小和分辨率，网页显示作者与版本。</summary>
     public string CardMetaText => IsWeb
         ? WebMetaText
-        : string.IsNullOrEmpty(Resolution) ? SizeText : $"{SizeText} · {Resolution}";
+        : string.IsNullOrEmpty(DisplayQuality) ? SizeText : $"{SizeText} · {DisplayQuality}";
 
     [ObservableProperty] private long _bytes;
     [ObservableProperty] private string _resolution = string.Empty;
+    [ObservableProperty] private string _recordedQuality = string.Empty;
+    [ObservableProperty] private string _streamSpecText = string.Empty;
     [ObservableProperty] private string _duration = string.Empty;
     [ObservableProperty] private ImageSource? _thumbnail;
     [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private double _redownloadProgress;
     [ObservableProperty] private string _actionStatus = string.Empty;
     [ObservableProperty] private bool _isDesktop;
 
+    public string DisplayQuality => !string.IsNullOrEmpty(RecordedQuality) ? RecordedQuality : Resolution;
     public string SizeText => StorageCategoryVm.FormatBytes(Bytes);
     public bool HasDuration => !string.IsNullOrWhiteSpace(Duration);
-    public bool HasResolution => !string.IsNullOrWhiteSpace(Resolution);
-    public string MetaText => string.IsNullOrEmpty(Resolution)
-        ? $"· {ModifiedLocal:yyyy-MM-dd HH:mm}"
-        : $"· {Resolution} · {ModifiedLocal:yyyy-MM-dd HH:mm}";
+    public bool HasResolution => !string.IsNullOrWhiteSpace(DisplayQuality);
+    public string MetaText
+    {
+        get
+        {
+            var parts = new List<string>(3);
+            if (!string.IsNullOrEmpty(DisplayQuality)) parts.Add(DisplayQuality);
+            if (!string.IsNullOrEmpty(StreamSpecText)) parts.Add(StreamSpecText);
+            parts.Add($"{ModifiedLocal:yyyy-MM-dd HH:mm}");
+            return $"· {string.Join(" · ", parts)}";
+        }
+    }
     public bool CanOperate => !IsBusy;
     public bool HasActionStatus => !string.IsNullOrWhiteSpace(ActionStatus);
     public string DesktopText => IsDesktop ? "退出桌面" : "设为桌面";
@@ -155,9 +169,23 @@ public sealed partial class VideoItemVm : ObservableObject
 
     partial void OnResolutionChanged(string value)
     {
+        OnPropertyChanged(nameof(DisplayQuality));
         OnPropertyChanged(nameof(HasResolution));
         OnPropertyChanged(nameof(MetaText));
         OnPropertyChanged(nameof(CardMetaText));
+    }
+
+    partial void OnRecordedQualityChanged(string value)
+    {
+        OnPropertyChanged(nameof(DisplayQuality));
+        OnPropertyChanged(nameof(HasResolution));
+        OnPropertyChanged(nameof(MetaText));
+        OnPropertyChanged(nameof(CardMetaText));
+    }
+
+    partial void OnStreamSpecTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(MetaText));
     }
 
     partial void OnDurationChanged(string value)
@@ -173,8 +201,17 @@ public sealed partial class VideoItemVm : ObservableObject
     public void BeginRedownload(CancellationTokenSource cts, string quality)
     {
         _redownloadCts = cts;
+        RedownloadProgress = 0;
         IsBusy = true;
         ActionStatus = $"正在获取 {quality} 视频流…";
+    }
+
+    public void ReportRedownloadProgress(double ratio, string quality)
+    {
+        var clamped = Math.Clamp(ratio, 0, 1);
+        RedownloadProgress = clamped * 100;
+        var pct = (int)Math.Round(clamped * 100);
+        ActionStatus = pct >= 98 ? $"正在封装 {quality}…" : $"正在下载 {quality}… {pct}%";
     }
 
     public void CancelRedownload()
@@ -187,6 +224,7 @@ public sealed partial class VideoItemVm : ObservableObject
         if (!ReferenceEquals(_redownloadCts, cts)) return;
         _redownloadCts = null;
         cts.Dispose();
+        RedownloadProgress = 0;
         IsBusy = false;
     }
 
@@ -371,11 +409,7 @@ public partial class VideoManagerWindow : Window
 
         if (_qualityCache.TryGetValue(item.FullPath, out var cached) && cached.Count > 0)
         {
-            foreach (var quality in cached)
-            {
-                var target = quality;
-                menu.Items.Add(MakeMenuItem($"重下为 {target}", () => _ = RedownloadAsync(item, target)));
-            }
+            PopulateQualityMenu(menu, item, cached);
             menu.IsOpen = true;
             return;
         }
@@ -407,11 +441,7 @@ public partial class VideoManagerWindow : Window
                 return;
             }
 
-            foreach (var quality in choices)
-            {
-                var target = quality;
-                menu.Items.Add(MakeMenuItem($"重下为 {target}", () => _ = RedownloadAsync(item, target)));
-            }
+            PopulateQualityMenu(menu, item, choices);
         }
         catch (OperationCanceledException)
         {
@@ -464,8 +494,7 @@ public partial class VideoManagerWindow : Window
             var progress = new Progress<double>(ratio =>
             {
                 if (cts.IsCancellationRequested || !ReferenceEquals(item.ActiveRedownload, cts)) return;
-                var pct = (int)Math.Round(Math.Clamp(ratio, 0, 1) * 100);
-                item.ActionStatus = $"正在下载 {quality}… {pct}%";
+                item.ReportRedownloadProgress(ratio, quality);
             });
 
             DownloadedVideo? result = null;
@@ -482,10 +511,14 @@ public partial class VideoManagerWindow : Window
                 return;
             }
 
+            VideoQualityIndex.Record(result.Path, result.Quality);
             var newBytes = File.Exists(item.FullPath) ? new FileInfo(item.FullPath).Length : originalBytes;
             item.Bytes = newBytes;
-            var newRes = await RunOnStaAsync(() => ShellVideoInfo.TryGetResolution(item.FullPath));
-            if (!string.IsNullOrEmpty(newRes)) item.Resolution = newRes;
+            item.RecordedQuality = VideoQualityIndex.TryGet(item.FullPath, newBytes) ?? result.Quality;
+            var details = await RunOnStaAsync(() => ShellVideoInfo.TryGetMediaDetails(item.FullPath));
+            if (!string.IsNullOrEmpty(details.Resolution)) item.Resolution = details.Resolution;
+            if (!string.IsNullOrEmpty(details.Duration)) item.Duration = details.Duration;
+            item.StreamSpecText = ShellVideoInfo.FormatStreamSpec(details.Fps, details.BitrateBps);
             HasChanges = true;
             item.ActionStatus = $"已切换为 {result.Quality}：{StorageCategoryVm.FormatBytes(originalBytes)} → {StorageCategoryVm.FormatBytes(newBytes)}";
             UpdateSummary();
@@ -621,6 +654,24 @@ public partial class VideoManagerWindow : Window
     {
         StatusBanner.Text = text;
         StatusBanner.Visibility = Visibility.Visible;
+    }
+
+    private void PopulateQualityMenu(ContextMenu menu, VideoItemVm item, IReadOnlyList<string> choices)
+    {
+        foreach (var quality in choices)
+        {
+            var target = quality;
+            var isCurrent = !string.IsNullOrEmpty(item.RecordedQuality) &&
+                            string.Equals(item.RecordedQuality, target, StringComparison.OrdinalIgnoreCase);
+            if (isCurrent)
+            {
+                menu.Items.Add(new MenuItem { Header = $"{target}（当前）", IsEnabled = false });
+            }
+            else
+            {
+                menu.Items.Add(MakeMenuItem($"重下为 {target}", () => _ = RedownloadAsync(item, target)));
+            }
+        }
     }
 
     private static MenuItem MakeMenuItem(string header, Action click)

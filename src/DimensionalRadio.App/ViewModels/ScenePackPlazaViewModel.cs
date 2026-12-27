@@ -463,7 +463,29 @@ public sealed partial class ScenePackPlazaViewModel : ObservableObject
 
             List<string>? workNames = null;
             if (WorkPackService.TryInspectPackFile(tempPath, out var manifest, out _) && manifest is not null)
+            {
                 workNames = manifest.Works.Select(w => w.Name.Trim()).Where(n => n.Length > 0).Distinct().ToList();
+
+                var videoSourceCount = manifest.Works
+                    .SelectMany(w => w.Scenes)
+                    .Count(s => string.IsNullOrWhiteSpace(s.AssetFile) &&
+                                !string.IsNullOrWhiteSpace(s.SourceRef) &&
+                                !s.SourceRef.Trim().StartsWith("wp:", StringComparison.OrdinalIgnoreCase));
+                if (videoSourceCount > 0 && !_library.HasVideoPanelPlugin)
+                {
+                    var proceed = ConfirmWindow.Show(
+                        Application.Current?.MainWindow,
+                        "缺少视频源插件",
+                        $"「{card.Name}」包含 {videoSourceCount} 个 B 站视频场景，当前尚未安装或启用「哔哩哔哩视频源」插件。\n继续安装仅导入作品与歌曲关联，不会下载视频；安装插件后可在详情页点「重装」补下素材。",
+                        "继续安装",
+                        "取消");
+                    if (!proceed)
+                    {
+                        StatusText = "已取消安装";
+                        return;
+                    }
+                }
+            }
 
             var result = await _library.ImportOnlinePackAsync(tempPath, card.Name, overwriteConflicts: card.IsInstalled);
             if (result is null)
@@ -490,13 +512,13 @@ public sealed partial class ScenePackPlazaViewModel : ObservableObject
 
             var verb = isUpgrade ? "已更新" : "已安装";
             StatusText = $"{verb}「{card.Name}」";
-            (Application.Current.MainWindow as MainWindow)?.ShowToast($"{verb}场景套装「{card.Name}」");
+            (Application.Current?.MainWindow as MainWindow)?.ShowToast($"{verb}场景套装「{card.Name}」");
         }
         catch (Exception ex)
         {
             RadioLog.Warn($"在线场景套装安装失败：{card.Name}", ex);
             StatusText = $"安装失败：{FriendlyError.Format(ex)}";
-            (Application.Current.MainWindow as MainWindow)?.ShowToast(StatusText);
+            (Application.Current?.MainWindow as MainWindow)?.ShowToast(StatusText);
         }
         finally
         {

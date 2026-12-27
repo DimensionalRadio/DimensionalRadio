@@ -17,9 +17,11 @@ internal static class ShellVideoInfo
     private static readonly Guid IidShellItemImageFactory = new("BCC18B79-BA16-442F-80C4-8A59C30C463B");
     private static readonly Guid IidShellItem2 = new("7E9FB0D3-919F-4307-AB2E-9B1860310C93");
 
-    // System.Video.FrameWidth / System.Video.FrameHeight / System.Media.Duration（资源管理器“详细信息”同款属性键）
+    // System.Video.FrameWidth / FrameHeight / FrameRate / EncodingBitrate / System.Media.Duration（资源管理器“详细信息”同款属性键）
     private static readonly PropertyKey PkeyVideoFrameWidth = new(new Guid("64440491-4C8B-11D1-8B70-080036B11A03"), 3);
     private static readonly PropertyKey PkeyVideoFrameHeight = new(new Guid("64440491-4C8B-11D1-8B70-080036B11A03"), 4);
+    private static readonly PropertyKey PkeyVideoFrameRate = new(new Guid("64440491-4C8B-11D1-8B70-080036B11A03"), 6);
+    private static readonly PropertyKey PkeyVideoEncodingBitrate = new(new Guid("64440491-4C8B-11D1-8B70-080036B11A03"), 8);
     private static readonly PropertyKey PkeyMediaDuration = new(new Guid("64440490-4C8B-11D1-8B70-080036B11A03"), 3);
 
     public static ImageSource? TryGetThumbnail(string filePath, int width = 240, int height = 136)
@@ -85,7 +87,13 @@ internal static class ShellVideoInfo
 
     public static (string? Resolution, string? Duration) TryGetMediaInfo(string filePath)
     {
-        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return (null, null);
+        var details = TryGetMediaDetails(filePath);
+        return (details.Resolution, details.Duration);
+    }
+
+    public static (string? Resolution, string? Duration, int Fps, long BitrateBps) TryGetMediaDetails(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return (null, null, 0, 0);
 
         if (DrVidPackager.IsDrVidFile(filePath))
         {
@@ -98,11 +106,15 @@ internal static class ShellVideoInfo
                 var dur = info.DurationSeconds > 0
                     ? FormatDuration(TimeSpan.FromSeconds(info.DurationSeconds))
                     : null;
-                return (res, dur);
+                var fps = info.Fps > 0 ? (int)Math.Round(info.Fps) : 0;
+                long bitrate = 0;
+                if (info.DurationSeconds > 0)
+                    bitrate = (long)(new FileInfo(filePath).Length * 8.0 / info.DurationSeconds);
+                return (res, dur, fps, bitrate);
             }
             catch
             {
-                return (null, null);
+                return (null, null, 0, 0);
             }
         }
 
@@ -110,7 +122,7 @@ internal static class ShellVideoInfo
         try
         {
             var hr = SHCreateItemFromParsingName(filePath, IntPtr.Zero, IidShellItem2, out var unk);
-            if (hr != 0 || unk is null) return (null, null);
+            if (hr != 0 || unk is null) return (null, null, 0, 0);
 
             item = (IShellItem2)unk;
             string? resolution = null;
@@ -123,20 +135,47 @@ internal static class ShellVideoInfo
             }
 
             string? duration = null;
+            double durationSeconds = 0;
             var keyDur = PkeyMediaDuration;
             if (item.GetUInt64(ref keyDur, out var ticks100ns) == 0 && ticks100ns > 0)
-                duration = FormatDuration(TimeSpan.FromTicks((long)ticks100ns));
+            {
+                var span = TimeSpan.FromTicks((long)ticks100ns);
+                duration = FormatDuration(span);
+                durationSeconds = span.TotalSeconds;
+            }
 
-            return (resolution, duration);
+            var fps = 0;
+            var keyFps = PkeyVideoFrameRate;
+            if (item.GetUInt32(ref keyFps, out var millifps) == 0 && millifps > 0)
+                fps = (int)Math.Round(millifps / 1000.0);
+
+            long bitrate = 0;
+            var keyBitrate = PkeyVideoEncodingBitrate;
+            if (item.GetUInt32(ref keyBitrate, out var bps) == 0 && bps > 0)
+                bitrate = bps;
+            else if (durationSeconds > 0)
+                bitrate = (long)(new FileInfo(filePath).Length * 8.0 / durationSeconds);
+
+            return (resolution, duration, fps, bitrate);
         }
         catch
         {
-            return (null, null);
+            return (null, null, 0, 0);
         }
         finally
         {
             if (item is not null) Marshal.ReleaseComObject(item);
         }
+    }
+
+    /// <summary>拼接直观的码率与高帧率信息，帮助区分同为 1080P 的普通/高码率/60fps 规格。</summary>
+    public static string FormatStreamSpec(int fps, long bitrateBps)
+    {
+        var parts = new List<string>(2);
+        if (fps >= 45) parts.Add($"{fps}fps");
+        if (bitrateBps >= 1_000_000) parts.Add($"{bitrateBps / 1_000_000.0:F1} Mbps");
+        else if (bitrateBps > 0) parts.Add($"{bitrateBps / 1000} kbps");
+        return string.Join(" · ", parts);
     }
 
     private static BitmapImage? DecodeEmbeddedImage(byte[]? bytes, int decodeWidth)

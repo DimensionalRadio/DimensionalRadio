@@ -568,6 +568,7 @@ public partial class BiliVideoPickerWindow : Window
                     : await _source.DownloadAsync(video, folder, progress, linkedCts.Token);
 
                 linkedCts.Token.ThrowIfCancellationRequested();
+                VideoQualityIndex.Record(result.Path, result.Quality);
                 job.Path = result.Path;
                 job.Progress = 1;
                 job.State = PickerDownloadState.Completed;

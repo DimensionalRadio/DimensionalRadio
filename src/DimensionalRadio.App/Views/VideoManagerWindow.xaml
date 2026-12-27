@@ -127,10 +127,15 @@
                                                            Foreground="{Binding BadgeForeground}"
                                                            TextTrimming="CharacterEllipsis" MaxWidth="360" />
                                             </Border>
-                                            <TextBlock Text="{Binding ActionStatus}" Style="{StaticResource Caption}"
-                                                       Margin="10,0,0,0" VerticalAlignment="Center"
-                                                       Visibility="{Binding HasActionStatus, Converter={StaticResource BoolToVisibility}}" />
                                         </StackPanel>
+
+                                        <ProgressBar Style="{StaticResource ThinProgress}" Height="4" Margin="0,6,0,0"
+                                                     Minimum="0" Maximum="100" Value="{Binding RedownloadProgress}"
+                                                     Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}" />
+                                        <TextBlock Text="{Binding ActionStatus}" Style="{StaticResource Caption}"
+                                                   Margin="0,4,0,0" TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding ActionStatus}"
+                                                   Visibility="{Binding HasActionStatus, Converter={StaticResource BoolToVisibility}}" />
                                     </StackPanel>
 
                                     <!-- 右侧操作 -->
